@@ -20,13 +20,11 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
-[ダウンロード](https://github.com/H0yeR404/weims-vgpu/releases/latest) · [クイックスタート](#クイックスタート--windows--121) · [Guest Tools](#guest-toolsクリップボードファイル共有フォルダ) · [ソースからビルド](#ソースからビルド) · [検証環境](#検証環境)
+[ダウンロード](https://github.com/H0yeR404/weims-vgpu/releases/latest) · [クイックスタート](#クイックスタート--windows--122) · [Guest Tools](#guest-toolsクリップボードファイル共有フォルダ) · [ソースからビルド](#ソースからビルド) · [検証環境](#検証環境)
 
 </div>
 
-> 最新正式版：**1.2.1** — ポインターが VM の画面内にある間は Windows キーが Command として働き、VM の実行中にフルスクリーンを切り替えられ、VM を iMac または MacBook Pro にできます。[ダウンロード](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.1)
->
-> プレビュー：**1.2.2-pre.2** — macOS 15 のゲストで共有フォルダーがマウントできなかった問題への修正と、macOS の「ファイル共有」がオフであることの通知。[ダウンロード](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.2-pre.2)
+> 最新正式版：**1.2.2** — macOS 15 のゲストで共有フォルダーがマウントできなかった問題への修正と、macOS の「ファイル共有」がオフであることの通知。[ダウンロード](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.2)
 
 ![macOS Tahoe on Windows](docs/images/macos-tahoe.png)
 
@@ -41,7 +39,7 @@
 | **Mac のモデル** | VM は iMac（27 インチ、2020）または MacBook Pro（16 インチ、2019）になります。 |
 | **コマンドライン** | Manager でできることは `Weims.Cli.exe` からもできます。 |
 
-## クイックスタート — Windows · 1.2.1
+## クイックスタート — Windows · 1.2.2
 
 > 管理アプリは開発中です。自動準備から Tahoe 復旧画面までを本機で確認しましたが、新規インストールからデスクトップまでの全工程は未検証です。
 
@@ -49,7 +47,7 @@
 
 ### インストールと VM 作成
 
-1. [正式リリース](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.1)から `Weims-Manager-1.2.1-Setup-x64.exe` またはポータブル ZIP を取得します。インストーラーとアプリには Weims アイコンが含まれます。正式版の Weims Manager フォルダーにインストールします。既定は英語とライトテーマで、サイドバーから言語と外観を即時に切り替えられます。
+1. [正式リリース](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.2)から `Weims-Manager-1.2.2-Setup-x64.exe` またはポータブル ZIP を取得します。インストーラーとアプリには Weims アイコンが含まれます。正式版の Weims Manager フォルダーにインストールします。既定は英語とライトテーマで、サイドバーから言語と外観を即時に切り替えられます。
 2. **Weims Manager → Create VM** で新しい保存先、名前、容量（既定 **200 GiB**）を選びます。Apple からの Tahoe 復旧イメージ自動取得を有効のままにするか、互換性のある `BaseSystem.dmg` / `.img` を選択します。完全な ISO と ARM macOS には対応しません。
 3. **Create** を押すと PowerShell、QEMU/Reims、検証付き Apple 復旧イメージの取得、固有のマシン識別情報を持つ OpenCore、OVMF、対応グラフィックスドライバーと ROM の準備、イメージ変換、空ディスク作成を行います。WSL 操作、EFI 編集、ファームウェアのコピー、SMC キー入力は不要です。既存の保存先は上書きしません。スパースディスクの容量は実空き容量の予約ではありません。
 4. 起動し、OpenCore で復旧項目を選びます（非表示の場合は **Space**）。**ディスクユーティリティ → すべてのデバイスを表示**で容量を確認し、**新規の空システムディスクだけ**を **GUID パーティションマップ / APFS** で消去します。復旧ディスクや OpenCore ディスクを消去しないでください。
@@ -73,13 +71,13 @@ macOS は VM を iMac（27 インチ、2020）として、またこのバージ�
 
 既存の VM は実際の `state/config.json` を `start` に渡します。ディスクを作り直さないでください。以前のバージョンで作成した VM は、最初の起動時にブートイメージを作り直し、現在のランタイムのグラフィックスドライバーを入れます。Mac の識別情報は変わらず、元のイメージは `OpenCore.img.previous` として残ります。実行環境がない場合は先に `setup` を実行します。GUI と CLI は同じ設定を使用します。更新時に保持したカスタムフォルダーを優先し、それがなければ既存の `%LOCALAPPDATA%\Weims\Manager-Preview` を再利用します。新規インストールは `%LOCALAPPDATA%\Weims\Manager` を使用します。`--data-dir` で別の設定フォルダーを指定できます。同じディスクを二重起動しないでください。`shutdown` は macOS にすべてのアプリを終了してシステムを終了するよう要求します。未保存の書類がある場合は macOS が先に確認し、ゲストの電源が切れると QEMU は終了します。`stop` は 1.1.0 以前で起動し、終了後も QEMU が残った VM にのみ必要です。
 
-[1.2.1 リリースノート](https://github.com/H0yeR404/weims-vgpu/blob/v1.2.1/docs/release-1.2.1.ja.md)。このバージョンにはランタイム 1.2.1 が付属します。1.2.0 から更新した後は、Manager の上部に表示される **Update runtime now** をクリックしてください。Windows キーの Command 動作、実行中のフルスクリーン切り替え、MacBook Pro の機種には新しいランタイムが必要です。1.2.0 より古いランタイムは更新が必須で、更新するまで VM は起動できません。
+[1.2.2 リリースノート](https://github.com/H0yeR404/weims-vgpu/blob/v1.2.2/docs/release-1.2.2.ja.md)。このバージョンにはランタイム 1.2.1 が付属します。1.2.0 から更新した後は、Manager の上部に表示される **Update runtime now** をクリックしてください。Windows キーの Command 動作、実行中のフルスクリーン切り替え、MacBook Pro の機種には新しいランタイムが必要です。1.2.0 より古いランタイムは更新が必須で、更新するまで VM は起動できません。
 
 ## 外観、言語、ソフトウェア更新
 
 サイドバーの **Appearance → Light / Dark** で現在のウィンドウと開いているセットアップ画面がすぐに切り替わります。選択は保存され、再起動や未保存設定の破棄は不要です。Windows のハイコントラスト設定が優先されます。既定の言語は英語で、英語と中国語も即時に切り替えられます。
 
-**Software updates → Check for updates** でリリースノートを確認し、**Update now** を選択します。公式インストーラーを取得して SHA256 を検証します。インストール前にすべての QEMU VM とほかの Manager を閉じてください。アプリの更新時のみ Manager を再起動します。1.1.0、1.1.1、1.2.0 は既存の更新機能から 1.2.1 に更新でき、プレビュー版 1.2.0-pre.1 にも表示されます。1.0.1 は一度だけ手動インストールが必要です。
+**Software updates → Check for updates** でリリースノートを確認し、**Update now** を選択します。公式インストーラーを取得して SHA256 を検証します。インストール前にすべての QEMU VM とほかの Manager を閉じてください。アプリの更新時のみ Manager を再起動します。1.1.0 以降は既存の更新機能から 1.2.2 に更新でき、プレビュー版にも表示されます。1.0.1 は一度だけ手動インストールが必要です。
 
 **Update channel** で、更新の確認時に表示されるリリースを選びます。**Stable releases** は正式版のみ、**Preview and stable releases** は両方を表示します。選択していない場合、正式版の Manager は正式版チャンネル、プレビュー版の Manager はプレビュー版チャンネルになります。プレビュー版は Weims Manager Preview という名前で正式版と並んでインストールされ、同じ設定を使います。プレビュー版チャンネルから正式版チャンネルに戻してもダウングレードはされません。インストール済みのプレビュー版は、それより新しい正式版が出るまでそのままです。
 

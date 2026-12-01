@@ -20,13 +20,11 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
-[Download](https://github.com/H0yeR404/weims-vgpu/releases/latest) · [Quick Start](#quick-start--windows--121) · [Guest Tools](#guest-tools-clipboard-files-and-shared-folders) · [Build from source](#build-from-source) · [Tested environment](#tested-environment)
+[Download](https://github.com/H0yeR404/weims-vgpu/releases/latest) · [Quick Start](#quick-start--windows--122) · [Guest Tools](#guest-tools-clipboard-files-and-shared-folders) · [Build from source](#build-from-source) · [Tested environment](#tested-environment)
 
 </div>
 
-> Latest release: **1.2.1** — the Windows key works as Command while the pointer is inside the VM, full screen switches while the VM runs, and a VM can be an iMac or a MacBook Pro. [Download](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.1)
->
-> Preview: **1.2.2-pre.2** — a fix for shared folders that a macOS 15 guest could not mount, and Guest Tools says when macOS File Sharing is off. [Download](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.2-pre.2)
+> Latest release: **1.2.2** — a fix for shared folders that a macOS 15 guest could not mount, and Guest Tools says when macOS File Sharing is off. [Download](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.2)
 
 ![macOS Tahoe on Windows](docs/images/macos-tahoe.png)
 
@@ -41,7 +39,7 @@
 | **Mac models** | A VM is an iMac (27-inch, 2020) or a MacBook Pro (16-inch, 2019). |
 | **Command line** | Everything Manager does, from `Weims.Cli.exe`. |
 
-## Quick Start — Windows · 1.2.1
+## Quick Start — Windows · 1.2.2
 
 > The manager is still under development. Automatic preparation has reached the Tahoe recovery menu on the test host; a complete fresh installation to the desktop has not been validated.
 
@@ -49,7 +47,7 @@ Requirements: Windows 10 2004+/11 x64, BIOS/UEFI virtualization, **Windows Hyper
 
 ### Install and create a VM
 
-1. Download `Weims-Manager-1.2.1-Setup-x64.exe` from the [release](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.1), or extract the portable ZIP. The installer and app use the Weims icon. The installer uses the stable Weims Manager application folder. English and light appearance are the defaults; language and appearance can be changed immediately in the sidebar.
+1. Download `Weims-Manager-1.2.2-Setup-x64.exe` from the [release](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.2), or extract the portable ZIP. The installer and app use the Weims icon. The installer uses the stable Weims Manager application folder. English and light appearance are the defaults; language and appearance can be changed immediately in the sidebar.
 2. Open **Weims Manager → Create VM**. Choose a new VM location, name and disk capacity (default **200 GiB**). Keep automatic Apple Tahoe recovery download enabled, or select your own compatible `BaseSystem.dmg` / `.img`. Full ISO and ARM macOS are not supported.
 3. Click **Create**. The app prepares PowerShell and QEMU/Reims, downloads and verifies Apple recovery, generates OpenCore with a new machine identity, prepares OVMF and matching graphics drivers/ROM, converts recovery media, and creates the empty disk. No manual WSL, EFI editing, firmware copying or SMC-key entry is needed. Existing destinations are rejected. Sparse capacity does not reserve physical disk space.
 4. Start the VM. In OpenCore select recovery (press **Space** if hidden). In **Disk Utility → View → Show All Devices**, erase **only the new empty system disk**, identified by its capacity, as **GUID Partition Map / APFS**. Never erase the recovery or OpenCore disks.
@@ -73,13 +71,13 @@ Run in Windows PowerShell from the application's installation/extraction directo
 
 For an existing VM, use its actual `state/config.json` with `start`; do not recreate its disk. A VM made with an earlier version gets its boot image made again at its first start, with this runtime's graphics drivers and the same Mac identity; the previous image stays beside it as `OpenCore.img.previous`. Run `setup` first if this profile has no runtime. GUI and CLI use the same profile: an updater-retained custom profile takes precedence; otherwise an existing `%LOCALAPPDATA%\Weims\Manager-Preview` is reused, or `%LOCALAPPDATA%\Weims\Manager` is used for fresh stable installs. Use `--data-dir` to choose another profile. Please do not launch the same disk twice. `shutdown` asks macOS to quit all apps and shut down; macOS asks about unsaved documents first, and QEMU exits when the guest has powered off. `stop` is only needed for a VM started by 1.1.0 or older whose QEMU stayed behind after shutdown.
 
-[1.2.1 release notes](https://github.com/H0yeR404/weims-vgpu/blob/v1.2.1/docs/release-1.2.1.md). This version comes with runtime 1.2.1. After upgrading from 1.2.0, click **Update runtime now** at the top of Manager: the Windows key as Command, switching full screen while the VM runs and the MacBook Pro model need the new runtime. A runtime older than 1.2.0 must be updated before VMs can start.
+[1.2.2 release notes](https://github.com/H0yeR404/weims-vgpu/blob/v1.2.2/docs/release-1.2.2.md). This version comes with runtime 1.2.1. After upgrading from 1.2.0, click **Update runtime now** at the top of Manager: the Windows key as Command, switching full screen while the VM runs and the MacBook Pro model need the new runtime. A runtime older than 1.2.0 must be updated before VMs can start.
 
 ## Appearance, language and updates
 
 Choose **Appearance → Light / Dark** in the sidebar. The current window and open setup windows change immediately; the choice is saved without restarting or discarding unsaved configuration. Windows high contrast takes precedence. English remains the default language, and English/Chinese also switch immediately.
 
-In **Software updates → Check for updates**, read the release notes and select **Update now**. The official installer is downloaded and SHA256-verified. Close all QEMU VMs and other Manager windows before installation; only the software update restarts Manager. 1.1.0, 1.1.1 and 1.2.0 users can update to 1.2.1 through their existing updater, and the 1.2.0-pre.1 preview is offered it too. Users of 1.0.1 need to download the installer manually once.
+In **Software updates → Check for updates**, read the release notes and select **Update now**. The official installer is downloaded and SHA256-verified. Close all QEMU VMs and other Manager windows before installation; only the software update restarts Manager. Users of 1.1.0 and later can update to 1.2.2 through their existing updater, and the previews are offered it too. Users of 1.0.1 need to download the installer manually once.
 
 The **Update channel** decides what a check offers: **Stable releases** offers stable releases only, **Preview and stable releases** offers both. Until you choose, a stable Manager is on the stable channel and a preview Manager on the preview channel. A preview installs as Weims Manager Preview beside the stable app and uses the same settings. Going back from the preview channel to the stable one does not downgrade: the installed preview stays until a stable release newer than it exists.
 

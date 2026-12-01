@@ -1,5 +1,15 @@
 # Validation scope
 
+## Shared folders on a macOS 15 guest and the File Sharing reminder, 1.2.2, 2026-12-02
+
+1.2.2 is 1.2.1 with two changes: the share server names itself WEIMS in its NTLM challenge instead of the Windows computer's name, and Guest Tools 0.3.1 says when macOS's File Sharing is off as a shared folder fails to mount.
+
+- **Why the name.** A user's macOS 15 guest failed every mount with "Authentication error (80)". A trace of the share server on that host showed each connection negotiating, receiving the challenge and logging off, three times, without ever sending the answer that carries the password. The computer's name is the only part of the challenge that differs between hosts. That this was the cause is an inference: the fix has not been confirmed on that guest.
+- **Automated tests, on the 1.2.2 build.** 138 core, 88 WPF, 31 update, 345 broker and 27 integration checks, the last two groups against the built QEMU without a guest. Two broker checks cover the change: a client that sends WEIMS as its domain logs on, and the challenge carries WEIMS and not the computer's name.
+- **A real guest, on 1.2.2-pre.2 (2026-12-01),** whose broker and Guest Tools are those of 1.2.2: macOS 26.7.2 with File Sharing off, on the host in the main README. Guest Tools updated itself from 0.3.0 to 0.3.1. A shared folder mounted through the new share server. With its Windows folder renamed, the mount failed and the reminder appeared in the helper's log, in Manager's status and in the Guest Tools menu, whose entry opened the Sharing settings; with the folder back, the mount came back and the entry went away.
+
+Not checked: a guest on the 1.2.2 build itself, a macOS 15 guest, a failed mount with File Sharing on, the Chinese wording of the reminder, Intel and AMD GPUs, and an update from an installed 1.2.1 or preview to 1.2.2.
+
 ## Mac models, 2026-11-29
 
 Checked on one Windows 11 host (NVIDIA GeForce RTX 4090 Laptop GPU) with a macOS 26.7.2 guest, an installed system on a test copy of its disk, with a runtime built from this tree. The guest had no network: QEMU's user network in restricted mode.

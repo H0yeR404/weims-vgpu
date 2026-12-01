@@ -20,13 +20,11 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
-[下载](https://github.com/H0yeR404/weims-vgpu/releases/latest) · [快速开始](#windows-快速开始--121) · [Guest Tools](#guest-tools剪贴板文件和共享文件夹) · [从源码构建](#从源码构建) · [测试环境](#本机测试环境)
+[下载](https://github.com/H0yeR404/weims-vgpu/releases/latest) · [快速开始](#windows-快速开始--122) · [Guest Tools](#guest-tools剪贴板文件和共享文件夹) · [从源码构建](#从源码构建) · [测试环境](#本机测试环境)
 
 </div>
 
-> 最新正式版：**1.2.1** — 鼠标在虚拟机画面内时 Windows 键相当于 Command，运行中可切换全屏，虚拟机可以是 iMac 或 MacBook Pro。[下载](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.1)
->
-> 预览版：**1.2.2-pre.2** — 针对一台 macOS 15 虚拟机挂载不上共享文件夹的修复，Guest Tools 还会提示 macOS 的“文件共享”没开。[下载](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.2-pre.2)
+> 最新正式版：**1.2.2** — 针对一台 macOS 15 虚拟机挂载不上共享文件夹的修复，Guest Tools 还会提示 macOS 的“文件共享”没开。[下载](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.2)
 
 ![macOS Tahoe on Windows](docs/images/macos-tahoe.png)
 
@@ -41,7 +39,7 @@
 | **Mac 机型** | 虚拟机可以是 iMac（27 英寸，2020）或 MacBook Pro（16 英寸，2019）。 |
 | **命令行** | Manager 能做的事，`Weims.Cli.exe` 都能做。 |
 
-## Windows 快速开始 · 1.2.1
+## Windows 快速开始 · 1.2.2
 
 > 交互软件仍在开发中。本机已验证自动准备并进入 Tahoe 恢复界面，尚未验证从全新安装到桌面的完整流程。
 
@@ -49,7 +47,7 @@
 
 ### 安装并创建虚拟机
 
-1. 从[正式发布页面](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.1)下载 `Weims-Manager-1.2.1-Setup-x64.exe`，或解压便携 ZIP。安装包与应用均带有 Weims 图标。安装到正式版 Weims Manager 应用目录。默认英文和浅色，侧栏可即时切换语言与外观。
+1. 从[正式发布页面](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.2)下载 `Weims-Manager-1.2.2-Setup-x64.exe`，或解压便携 ZIP。安装包与应用均带有 Weims 图标。安装到正式版 Weims Manager 应用目录。默认英文和浅色，侧栏可即时切换语言与外观。
 2. 打开 **Weims Manager → 创建虚拟机**，选择新目录、名称和容量（默认 **200 GiB**）。保留从 Apple 自动下载 Tahoe 恢复镜像，也可选择已有的兼容 `BaseSystem.dmg` / `.img`。不支持完整 ISO 或 ARM macOS。
 3. 点击**创建**：自动准备 PowerShell、QEMU/Reims，下载并验证 Apple 恢复镜像，生成具有独立机器身份的 OpenCore，准备 OVMF、配套显卡驱动和 ROM，转换恢复镜像并创建空白磁盘。无需手动操作 WSL、编辑 EFI、复制固件或输入 SMC 密钥。已有目标目录会被拒绝；稀疏磁盘容量不代表已预留实际空间。
 4. 启动虚拟机，在 OpenCore 中选择恢复项（隐藏时按**空格**）。进入**磁盘工具 → 显示所有设备**，按容量辨认并仅抹掉**新建的空白系统磁盘**，格式选择 **GUID 分区图 / APFS**。不要抹掉恢复盘或 OpenCore 盘。
@@ -73,13 +71,13 @@ macOS 会把虚拟机当作 iMac（27 英寸，2020），使用本版本的运�
 
 已有的虚拟机直接将其实际 `state/config.json` 传给 `start`，不要重新创建磁盘。用早先版本创建的虚拟机，第一次启动时会重新制作引导镜像，换上当前运行组件的图形驱动，Mac 身份保持不变；原镜像保留在旁边，名为 `OpenCore.img.previous`。当前设置尚无运行环境时先执行 `setup`。GUI 与 CLI 共用设置目录：优先使用更新器保留的自定义目录；否则复用已有的 `%LOCALAPPDATA%\Weims\Manager-Preview`，全新正式版使用 `%LOCALAPPDATA%\Weims\Manager`。可通过 `--data-dir` 指定其他目录。不要重复启动同一磁盘。`shutdown` 请求 macOS 退出所有应用并关机，有未保存的文档时 macOS 会先询问；客户机关机后 QEMU 自动退出。`stop` 只用于 1.1.0 及更早版本启动、关机后仍残留的 QEMU。
 
-[1.2.1 发布说明](https://github.com/H0yeR404/weims-vgpu/blob/v1.2.1/docs/release-1.2.1.zh-CN.md)。本版配套运行组件 1.2.1。从 1.2.0 升级后，请点击管理器顶部的**立即更新运行组件**：Windows 键作为 Command、运行中切换全屏和 MacBook Pro 机型都需要新的运行组件。早于 1.2.0 的运行组件必须更新，更新之前虚拟机无法启动。
+[1.2.2 发布说明](https://github.com/H0yeR404/weims-vgpu/blob/v1.2.2/docs/release-1.2.2.zh-CN.md)。本版配套运行组件 1.2.1。从 1.2.0 升级后，请点击管理器顶部的**立即更新运行组件**：Windows 键作为 Command、运行中切换全屏和 MacBook Pro 机型都需要新的运行组件。早于 1.2.0 的运行组件必须更新，更新之前虚拟机无法启动。
 
 ## 外观、语言与软件更新
 
 在侧栏选择 **外观 → 浅色 / 深色**，当前窗口与已打开的安装向导立即生效，选择会保存，无需重启，也不会丢失未保存的配置。Windows 高对比度设置优先。默认语言仍为英文，中英文也可即时切换。
 
-打开 **软件更新 → 检查更新**，查看更新说明后点击 **一键更新**。软件下载官方安装包并校验 SHA256。安装前需关闭所有 QEMU 虚拟机和其他 Manager 窗口；只有软件升级需要重启管理器。1.1.0、1.1.1 和 1.2.0 可通过现有更新器升级到 1.2.1，预览版 1.2.0-pre.1 也会收到它；1.0.1 用户需手动下载安装一次。
+打开 **软件更新 → 检查更新**，查看更新说明后点击 **一键更新**。软件下载官方安装包并校验 SHA256。安装前需关闭所有 QEMU 虚拟机和其他 Manager 窗口；只有软件升级需要重启管理器。1.1.0 及之后的版本可通过现有更新器升级到 1.2.2，预览版也会收到它；1.0.1 用户需手动下载安装一次。
 
 **更新频道**决定检查更新时会收到什么：**正式版**只收到正式版，**预览版和正式版**两种都收到。没有选过时，正式版管理器在正式版频道，预览版管理器在预览版频道。预览版以 Weims Manager Preview 的名字安装，与正式版并存，共用同一份设置。从预览版频道换回正式版频道不会降级：已装的预览版会保留到出现比它新的正式版为止。
 
