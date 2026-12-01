@@ -36,6 +36,20 @@ public sealed class ShareServer(BrokerStatus status, RateLimit limit, Action<str
     {
         public void Start(int port) => Start(IPAddress.Loopback, SMBTransportType.DirectTCPTransport, port, false, true, true, null);
     }
+    /// <summary>
+    /// The library's NTLM, with a fixed plain name for the server in its challenge instead of this computer's name.
+    /// macOS puts that name into its answer as the domain. A macOS 15 guest gave up after every challenge from one
+    /// host and never answered (it logged off instead), and this name is the only part of the challenge that
+    /// differs from one host to the next. The password is checked against the domain the client sends, whatever
+    /// it is, so the name changes nothing for clients that log on now. The computer's name no longer reaches
+    /// whatever connects either.
+    /// </summary>
+    public sealed class Accounts(GetUserPassword password) : IndependentNTLMAuthenticationProvider(password)
+    {
+        public const string ServerName = "WEIMS";
+        public override string GetServerName() => ServerName;
+    }
+
     /// <summary>For finding out what a client asks: with WEIMS_SMB_TRACE=1 every request is logged, file names included.</summary>
     static readonly bool Trace = Environment.GetEnvironmentVariable("WEIMS_SMB_TRACE") == "1";
     /// <param name="Transfer">The transfer share is served too.</param>
@@ -156,7 +170,7 @@ public sealed class ShareServer(BrokerStatus status, RateLimit limit, Action<str
 
         string user = "weims-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant();
         string password = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-        var accounts = new IndependentNTLMAuthenticationProvider(name => string.Equals(name, user, StringComparison.OrdinalIgnoreCase) ? password : null);
+        var accounts = new Accounts(name => string.Equals(name, user, StringComparison.OrdinalIgnoreCase) ? password : null);
         int first = controlPort() + 1 - Integration.PortBase;
         for (int i = 0; i < Integration.PortCount - 1; i++)
         {

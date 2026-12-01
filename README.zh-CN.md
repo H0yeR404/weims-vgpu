@@ -1,6 +1,8 @@
 # weims-vgpu
 
 > 最新正式版：**1.2.1** — 鼠标在虚拟机画面内时 Windows 键相当于 Command，运行中可切换全屏，虚拟机可以是 iMac 或 MacBook Pro。[下载](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.1)
+>
+> 预览版：**1.2.2-pre.1** — 针对一台 macOS 15 虚拟机挂载不上共享文件夹的修复。[下载](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.2-pre.1)
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 

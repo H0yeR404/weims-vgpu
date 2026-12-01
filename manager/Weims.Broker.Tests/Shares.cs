@@ -7,6 +7,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
 using SMBLibrary;
+using SMBLibrary.Authentication.NTLM;
 using SMBLibrary.Client;
 using SMBLibrary.Win32;
 using Weims.Broker;
@@ -223,6 +224,13 @@ static class Shares
 
             var client = new PortClient();
             Check(client.ConnectTo(port) && client.Login("", user, password) == NTStatus.STATUS_SUCCESS, "the name and password log on (NTLMv2)");
+            var asMacOS = new PortClient();
+            Check(asMacOS.ConnectTo(port) && asMacOS.Login(ShareServer.Accounts.ServerName, user, password) == NTStatus.STATUS_SUCCESS, "they log on with the server's name as the domain too, which is what macOS sends");
+            asMacOS.Disconnect();
+            new ShareServer.Accounts(_ => null).GetChallengeMessage(out _, new NegotiateMessage { NegotiateFlags = NegotiateFlags.UnicodeEncoding | NegotiateFlags.ExtendedSessionSecurity }.GetBytes(), out var challengeBytes);
+            var challenge = new ChallengeMessage(challengeBytes);
+            Check(challenge.TargetName == "WEIMS" && challenge.TargetInfo.All(p => p.Key == AVPairKey.EOL || Encoding.Unicode.GetString(p.Value) == "WEIMS")
+                && !Encoding.Unicode.GetString(challengeBytes).Contains(Environment.MachineName, StringComparison.OrdinalIgnoreCase), "the challenge names the server WEIMS and not this computer");
             var listed = client.ListShares(out var listStatus);
             Check(listStatus == NTStatus.STATUS_SUCCESS && listed.Contains("Work") && listed.Contains("Library") && !listed.Contains("Missing"), "the served folders are listed as shares");
             var work = client.TreeConnect("Work", out var treeStatus);
