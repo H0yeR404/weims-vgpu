@@ -1,12 +1,45 @@
+<div align="center">
+
+<img src="manager/Weims.Manager/Assets/weims.svg" width="96" alt="Weims アイコン">
+
 # weims-vgpu
+
+**グラフィックスアクセラレーション付きの macOS Tahoe を Windows のウインドウで。準備はワンクリック。**
+
+[![Release](https://img.shields.io/github/v/release/H0yeR404/weims-vgpu?style=flat-square&label=release&color=2ea44f)](https://github.com/H0yeR404/weims-vgpu/releases/latest)
+[![Preview](https://img.shields.io/github/v/release/H0yeR404/weims-vgpu?include_prereleases&style=flat-square&label=preview&color=f59e0b)](https://github.com/H0yeR404/weims-vgpu/releases)
+[![Downloads](https://img.shields.io/github/downloads/H0yeR404/weims-vgpu/total?style=flat-square&color=0969da)](https://github.com/H0yeR404/weims-vgpu/releases)
+[![Stars](https://img.shields.io/github/stars/H0yeR404/weims-vgpu?style=flat-square&color=eac54f)](https://github.com/H0yeR404/weims-vgpu/stargazers)
+[![License](https://img.shields.io/badge/license-GPL--2.0--or--later-blue?style=flat-square)](LICENSE)
+
+![Host](https://img.shields.io/badge/host-Windows%2010%20%2F%2011%20x64-0078D4?style=flat-square)
+![Guest](https://img.shields.io/badge/guest-macOS%2026%20Tahoe-000000?style=flat-square&logo=apple&logoColor=white)
+![Hypervisor](https://img.shields.io/badge/hypervisor-QEMU%20%2B%20WHPX-FF6600?style=flat-square&logo=qemu&logoColor=white)
+![Graphics](https://img.shields.io/badge/graphics-Metal%20%E2%86%92%20Vulkan%201.3-AC162C?style=flat-square&logo=vulkan&logoColor=white)
+![Manager](https://img.shields.io/badge/manager-.NET%2010-512BD4?style=flat-square&logo=dotnet&logoColor=white)
+
+[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
+
+[ダウンロード](https://github.com/H0yeR404/weims-vgpu/releases/latest) · [クイックスタート](#クイックスタート--windows--121) · [Guest Tools](#guest-toolsクリップボードファイル共有フォルダ) · [ソースからビルド](#ソースからビルド) · [検証環境](#検証環境)
+
+</div>
 
 > 最新正式版：**1.2.1** — ポインターが VM の画面内にある間は Windows キーが Command として働き、VM の実行中にフルスクリーンを切り替えられ、VM を iMac または MacBook Pro にできます。[ダウンロード](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.1)
 >
 > プレビュー：**1.2.2-pre.2** — macOS 15 のゲストで共有フォルダーがマウントできなかった問題への修正と、macOS の「ファイル共有」がオフであることの通知。[ダウンロード](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.2-pre.2)
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
-
 ![macOS Tahoe on Windows](docs/images/macos-tahoe.png)
+
+## 主な機能
+
+| | |
+| --- | --- |
+| **グラフィックスアクセラレーション** | macOS は Metal で描画し、お使いの GPU 上で Vulkan に変換されます。検証機でのウインドウドラッグ測定は 56 fps。 |
+| **ワンクリックセットアップ** | Manager が実行環境と Apple のリカバリをダウンロードし、ブートイメージとディスクを作成します。WSL も EFI の編集も不要です。 |
+| **扱いやすいウインドウ** | macOS の解像度はウインドウに追従し、ポインターは自由に出入りでき、VM の実行中にフルスクリーンを切り替えられます。 |
+| **Guest Tools** | クリップボードの共有、ファイルのコピーとペースト、この PC のフォルダの macOS へのマウント。 |
+| **Mac のモデル** | VM は iMac（27 インチ、2020）または MacBook Pro（16 インチ、2019）になります。 |
+| **コマンドライン** | Manager でできることは `Weims.Cli.exe` からもできます。 |
 
 ## クイックスタート — Windows · 1.2.1
 

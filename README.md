@@ -1,12 +1,45 @@
+<div align="center">
+
+<img src="manager/Weims.Manager/Assets/weims.svg" width="96" alt="Weims icon">
+
 # weims-vgpu
+
+**GPU-accelerated macOS Tahoe in a window on Windows, set up with one click.**
+
+[![Release](https://img.shields.io/github/v/release/H0yeR404/weims-vgpu?style=flat-square&label=release&color=2ea44f)](https://github.com/H0yeR404/weims-vgpu/releases/latest)
+[![Preview](https://img.shields.io/github/v/release/H0yeR404/weims-vgpu?include_prereleases&style=flat-square&label=preview&color=f59e0b)](https://github.com/H0yeR404/weims-vgpu/releases)
+[![Downloads](https://img.shields.io/github/downloads/H0yeR404/weims-vgpu/total?style=flat-square&color=0969da)](https://github.com/H0yeR404/weims-vgpu/releases)
+[![Stars](https://img.shields.io/github/stars/H0yeR404/weims-vgpu?style=flat-square&color=eac54f)](https://github.com/H0yeR404/weims-vgpu/stargazers)
+[![License](https://img.shields.io/badge/license-GPL--2.0--or--later-blue?style=flat-square)](LICENSE)
+
+![Host](https://img.shields.io/badge/host-Windows%2010%20%2F%2011%20x64-0078D4?style=flat-square)
+![Guest](https://img.shields.io/badge/guest-macOS%2026%20Tahoe-000000?style=flat-square&logo=apple&logoColor=white)
+![Hypervisor](https://img.shields.io/badge/hypervisor-QEMU%20%2B%20WHPX-FF6600?style=flat-square&logo=qemu&logoColor=white)
+![Graphics](https://img.shields.io/badge/graphics-Metal%20%E2%86%92%20Vulkan%201.3-AC162C?style=flat-square&logo=vulkan&logoColor=white)
+![Manager](https://img.shields.io/badge/manager-.NET%2010-512BD4?style=flat-square&logo=dotnet&logoColor=white)
+
+[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
+
+[Download](https://github.com/H0yeR404/weims-vgpu/releases/latest) · [Quick Start](#quick-start--windows--121) · [Guest Tools](#guest-tools-clipboard-files-and-shared-folders) · [Build from source](#build-from-source) · [Tested environment](#tested-environment)
+
+</div>
 
 > Latest release: **1.2.1** — the Windows key works as Command while the pointer is inside the VM, full screen switches while the VM runs, and a VM can be an iMac or a MacBook Pro. [Download](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.1)
 >
 > Preview: **1.2.2-pre.2** — a fix for shared folders that a macOS 15 guest could not mount, and Guest Tools says when macOS File Sharing is off. [Download](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.2-pre.2)
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
-
 ![macOS Tahoe on Windows](docs/images/macos-tahoe.png)
+
+## What you get
+
+| | |
+| --- | --- |
+| **Accelerated graphics** | macOS draws with Metal, translated to Vulkan on your GPU; 56 fps in a window-drag test on the tested machine. |
+| **One-click setup** | Manager downloads the runtime and Apple's recovery, makes the boot image and the disk. No WSL, no EFI editing. |
+| **A window that behaves** | macOS's resolution follows the window, the pointer moves in and out freely, full screen switches while the VM runs. |
+| **Guest Tools** | Shared clipboard, copy and paste of files, and folders of this PC mounted in macOS. |
+| **Mac models** | A VM is an iMac (27-inch, 2020) or a MacBook Pro (16-inch, 2019). |
+| **Command line** | Everything Manager does, from `Weims.Cli.exe`. |
 
 ## Quick Start — Windows · 1.2.1
 

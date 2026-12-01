@@ -1,12 +1,45 @@
+<div align="center">
+
+<img src="manager/Weims.Manager/Assets/weims.svg" width="96" alt="Weims 图标">
+
 # weims-vgpu
+
+**在 Windows 的窗口里运行带图形加速的 macOS Tahoe，一键完成准备。**
+
+[![Release](https://img.shields.io/github/v/release/H0yeR404/weims-vgpu?style=flat-square&label=release&color=2ea44f)](https://github.com/H0yeR404/weims-vgpu/releases/latest)
+[![Preview](https://img.shields.io/github/v/release/H0yeR404/weims-vgpu?include_prereleases&style=flat-square&label=preview&color=f59e0b)](https://github.com/H0yeR404/weims-vgpu/releases)
+[![Downloads](https://img.shields.io/github/downloads/H0yeR404/weims-vgpu/total?style=flat-square&color=0969da)](https://github.com/H0yeR404/weims-vgpu/releases)
+[![Stars](https://img.shields.io/github/stars/H0yeR404/weims-vgpu?style=flat-square&color=eac54f)](https://github.com/H0yeR404/weims-vgpu/stargazers)
+[![License](https://img.shields.io/badge/license-GPL--2.0--or--later-blue?style=flat-square)](LICENSE)
+
+![Host](https://img.shields.io/badge/host-Windows%2010%20%2F%2011%20x64-0078D4?style=flat-square)
+![Guest](https://img.shields.io/badge/guest-macOS%2026%20Tahoe-000000?style=flat-square&logo=apple&logoColor=white)
+![Hypervisor](https://img.shields.io/badge/hypervisor-QEMU%20%2B%20WHPX-FF6600?style=flat-square&logo=qemu&logoColor=white)
+![Graphics](https://img.shields.io/badge/graphics-Metal%20%E2%86%92%20Vulkan%201.3-AC162C?style=flat-square&logo=vulkan&logoColor=white)
+![Manager](https://img.shields.io/badge/manager-.NET%2010-512BD4?style=flat-square&logo=dotnet&logoColor=white)
+
+[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
+
+[下载](https://github.com/H0yeR404/weims-vgpu/releases/latest) · [快速开始](#windows-快速开始--121) · [Guest Tools](#guest-tools剪贴板文件和共享文件夹) · [从源码构建](#从源码构建) · [测试环境](#本机测试环境)
+
+</div>
 
 > 最新正式版：**1.2.1** — 鼠标在虚拟机画面内时 Windows 键相当于 Command，运行中可切换全屏，虚拟机可以是 iMac 或 MacBook Pro。[下载](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.1)
 >
 > 预览版：**1.2.2-pre.2** — 针对一台 macOS 15 虚拟机挂载不上共享文件夹的修复，Guest Tools 还会提示 macOS 的“文件共享”没开。[下载](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.2-pre.2)
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
-
 ![macOS Tahoe on Windows](docs/images/macos-tahoe.png)
+
+## 功能一览
+
+| | |
+| --- | --- |
+| **图形加速** | macOS 用 Metal 绘图，在你的显卡上转换成 Vulkan；测试机上拖动窗口测得 56 fps。 |
+| **一键准备** | Manager 下载运行环境和 Apple 的恢复系统，生成引导镜像和磁盘。不需要 WSL，不用改 EFI。 |
+| **好用的窗口** | macOS 的分辨率跟随窗口，鼠标自由进出，运行中可切换全屏。 |
+| **Guest Tools** | 共享剪贴板，复制粘贴文件，把这台电脑的文件夹挂载到 macOS。 |
+| **Mac 机型** | 虚拟机可以是 iMac（27 英寸，2020）或 MacBook Pro（16 英寸，2019）。 |
+| **命令行** | Manager 能做的事，`Weims.Cli.exe` 都能做。 |
 
 ## Windows 快速开始 · 1.2.1
 
