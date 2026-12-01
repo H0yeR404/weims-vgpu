@@ -2,7 +2,7 @@
 
 > 最新正式版：**1.2.1** — ポインターが VM の画面内にある間は Windows キーが Command として働き、VM の実行中にフルスクリーンを切り替えられ、VM を iMac または MacBook Pro にできます。[ダウンロード](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.1)
 >
-> プレビュー：**1.2.2-pre.1** — macOS 15 のゲストで共有フォルダーがマウントできなかった問題への修正。[ダウンロード](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.2-pre.1)
+> プレビュー：**1.2.2-pre.2** — macOS 15 のゲストで共有フォルダーがマウントできなかった問題への修正と、macOS の「ファイル共有」がオフであることの通知。[ダウンロード](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.2-pre.2)
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 

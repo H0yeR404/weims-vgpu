@@ -2,7 +2,7 @@
 
 > Latest release: **1.2.1** — the Windows key works as Command while the pointer is inside the VM, full screen switches while the VM runs, and a VM can be an iMac or a MacBook Pro. [Download](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.1)
 >
-> Preview: **1.2.2-pre.1** — a fix for shared folders that a macOS 15 guest could not mount. [Download](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.2-pre.1)
+> Preview: **1.2.2-pre.2** — a fix for shared folders that a macOS 15 guest could not mount, and Guest Tools says when macOS File Sharing is off. [Download](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.2-pre.2)
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 

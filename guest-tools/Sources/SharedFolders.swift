@@ -282,6 +282,8 @@ final class SharedFolders {
         discard(stale)
         let wanted = offer.shares.filter { share in !mounted.contains { $0.name == share.name } }
         report(mounted, failed, wanted.isEmpty)
+        // Looked up once, at the first folder that could not be mounted.
+        var fileSharingOff: Bool?
         // One after another: two requests at once took the mount service longer than two in a row.
         for (index, share) in wanted.enumerated() {
             let started = Date()
@@ -291,11 +293,35 @@ final class SharedFolders {
                 mounted.append((share.name, path))
                 Log.write("mounted shared folder \"\(share.name)\"\(share.readOnly ? " read-only" : "") at \(path) in \(seconds) s")
             } else {
-                failed.append((share.name, problem))
-                Log.write("could not mount shared folder \"\(share.name)\" after \(seconds) s: \(problem)")
+                if fileSharingOff == nil { fileSharingOff = !fileSharingOn() }
+                let off = fileSharingOff == true
+                failed.append((share.name, off ? problem + " " + fileSharingHint : problem))
+                Log.write("could not mount shared folder \"\(share.name)\" after \(seconds) s: \(problem)" + (off ? "; this Mac's File Sharing is off" : ""))
             }
             report(mounted, failed, index == wanted.count - 1)
         }
+    }
+
+    /// Added to the reason a folder could not be mounted, shown in Manager and in the menu, while this Mac's own
+    /// File Sharing is off.
+    static let fileSharingHint = L("“System Settings → General → Sharing → File Sharing” is off.", "“系统设置 → 通用 → 共享 → 文件共享”没开。")
+
+    /// Whether this Mac serves files over SMB itself (System Settings → General → Sharing → File Sharing): launchd
+    /// then listens on port 445 of the loopback. The connection is closed at once, before anything is sent.
+    private static func fileSharingOn() -> Bool {
+        let probe = socket(AF_INET, SOCK_STREAM, 0)
+        guard probe >= 0 else { return true }
+        defer { close(probe) }
+        var on: Int32 = 1
+        setsockopt(probe, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = UInt16(445).bigEndian
+        address.sin_addr.s_addr = inet_addr(loopback)
+        return withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(probe, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        } == 0
     }
 
     private static var leavingPaths = Set<String>()

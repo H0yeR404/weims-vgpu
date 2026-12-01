@@ -11,7 +11,7 @@ import CryptoKit
 import Foundation
 import Network
 
-let helperVersion = "0.3.0"
+let helperVersion = "0.3.1"
 let protocolVersion = 1
 let helperCapabilities = ["clipboard-text", "self-update", "shares", "files"]
 let hostAddress = "10.0.2.2"
@@ -332,6 +332,8 @@ final class Client {
     /// The host's shared folders; see SharedFolders.swift.
     private let folders = SharedFolders()
     var onFolders: (([SharedFolders.Mounted]) -> Void)?
+    /// Whether a folder could not be mounted while this Mac's own File Sharing is off.
+    var onFileSharingOff: ((Bool) -> Void)?
     /// Before the helper goes: the shared folders are unmounted while they still can be.
     func end() { folders.end() }
     var isPaired: Bool { pairing != nil }
@@ -348,6 +350,7 @@ final class Client {
         folders.onChange = { [weak self] mounted, failed in
             guard let self = self else { return }
             self.onFolders?(mounted.filter { !self.folders.isHidden($0.name) })
+            self.onFileSharingOff?(failed.contains { $0.error.hasSuffix(SharedFolders.fileSharingHint) })
             self.placeFiles()
             guard self.phase == .session, let link = self.link else { return }
             link.send(["type": "shares_state", "mounted": mounted.map { $0.name }, "failed": failed.map { ["name": $0.name, "error": $0.error] }])
@@ -1029,6 +1032,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let client = Client()
     var item: NSStatusItem!
     let statusLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    /// Shown while a shared folder could not be mounted and File Sharing is off; opens the Sharing settings.
+    let fileSharingLine = NSMenuItem(title: SharedFolders.fileSharingHint, action: #selector(openSharingSettings), keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -1036,6 +1041,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         statusLine.isEnabled = false
         menu.addItem(statusLine)
+        fileSharingLine.target = self
+        fileSharingLine.isHidden = true
+        menu.addItem(fileSharingLine)
         menu.addItem(.separator())
         menu.addItem(withTitle: L("Pair with Host…", "与宿主配对…"), action: #selector(pair), keyEquivalent: "").target = self
         menu.addItem(.separator())
@@ -1043,6 +1051,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.menu = menu
         client.onStatus = { [weak self] text in self?.statusLine.title = text }
         client.onFolders = { [weak self] mounts in self?.showFolders(mounts) }
+        client.onFileSharingOff = { [weak self] off in self?.fileSharingLine.isHidden = !off }
         // After an install from the install disk the helper pairs by itself; say so, because the first
         // thing macOS shows is its own question about the local network.
         client.onInstall = { [weak self] event in
@@ -1130,7 +1139,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var folderItems: [NSMenuItem] = []
     private var termination: DispatchSourceSignal?
 
-    /// One menu entry for each mounted shared folder, between the status line and the pairing entry.
+    @objc func openSharingSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Sharing-Settings.extension") { NSWorkspace.shared.open(url) }
+    }
+
+    /// One menu entry for each mounted shared folder, between the status lines and the pairing entry.
     private func showFolders(_ mounts: [SharedFolders.Mounted]) {
         guard let menu = item.menu else { return }
         for old in folderItems { menu.removeItem(old) }
@@ -1141,7 +1154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return entry
         }
         if !folderItems.isEmpty { folderItems.append(.separator()) }
-        for (offset, entry) in folderItems.enumerated() { menu.insertItem(entry, at: 2 + offset) }
+        for (offset, entry) in folderItems.enumerated() { menu.insertItem(entry, at: 3 + offset) }
     }
 
     @objc func openFolder(_ sender: NSMenuItem) {
