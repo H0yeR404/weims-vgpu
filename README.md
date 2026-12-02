@@ -45,6 +45,8 @@
 
 Requirements: Windows 10 2004+/11 x64, BIOS/UEFI virtualization, **Windows Hypervisor Platform (WHPX)** enabled (restart Windows after enabling it), and a GPU and driver supporting Vulkan 1.3. Enable WHPX in **Turn Windows features on or off**. The app does not enable firmware virtualization or Windows features for you. WSL2, MSYS2, Rust and the .NET SDK are **not needed for the packaged app**. Internet access to GitHub, Apple and upstream download servers is required.
 
+> **Windows 10:** VMs may fail to start there with `WHPX: Failed to create a virtual processor, hr=80070057`. Two users have reported it since 1.2.0; it has not been reproduced or fixed yet. Windows 11 is recommended for now.
+
 ### Install and create a VM
 
 1. Download `Weims-Manager-1.2.2-Setup-x64.exe` from the [release](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.2), or extract the portable ZIP. The installer and app use the Weims icon. The installer uses the stable Weims Manager application folder. English and light appearance are the defaults; language and appearance can be changed immediately in the sidebar.

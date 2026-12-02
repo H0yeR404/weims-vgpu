@@ -6,6 +6,8 @@
 
 要求：Windows 10 2004+/11 x64、BIOS/UEFI 开启虚拟化、开启 **Windows 虚拟机监控程序平台（WHPX）** 并重启，以及支持 Vulkan 1.3 的显卡与驱动。在“启用或关闭 Windows 功能”中启用 WHPX。软件不会自动修改 BIOS 或启用 Windows 功能。使用安装包**无需 WSL2、MSYS2、Rust 或 .NET SDK**。需要访问 GitHub、Apple 和上游下载服务器。
 
+> **Windows 10**：虚拟机在 Windows 10 上可能无法启动，日志里是 `WHPX: Failed to create a virtual processor, hr=80070057`。1.2.0 以来有两位用户报告，目前还没有复现，也没有修复。暂时建议使用 Windows 11。
+
 ### 安装并创建虚拟机
 
 1. 从[正式发布页面](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.2)下载 `Weims-Manager-1.2.2-Setup-x64.exe`，或解压便携 ZIP。安装包与应用均带有 Weims 图标。安装到正式版 Weims Manager 应用目录。默认英文和浅色，侧栏可即时切换语言与外观。

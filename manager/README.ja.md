@@ -6,6 +6,8 @@
 
 必要環境：Windows 10 2004+/11 x64、BIOS/UEFI の仮想化、**Windows ハイパーバイザー プラットフォーム（WHPX）**、Vulkan 1.3 対応の GPU とドライバー。「Windows の機能の有効化または無効化」で WHPX を有効にして再起動してください。アプリは BIOS や Windows 機能を自動変更しません。配布版には **WSL2、MSYS2、Rust、.NET SDK は不要**です。GitHub、Apple、上流のダウンロードサーバーへの接続が必要です。
 
+> **Windows 10**：Windows 10 では VM が起動せず、ログに `WHPX: Failed to create a virtual processor, hr=80070057` と出ることがあります。1.2.0 以降 2 件の報告があり、まだ再現も修正もできていません。当面は Windows 11 を推奨します。
+
 ### インストールと VM 作成
 
 1. [正式リリース](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.2)から `Weims-Manager-1.2.2-Setup-x64.exe` またはポータブル ZIP を取得します。インストーラーとアプリには Weims アイコンが含まれます。正式版の Weims Manager フォルダーにインストールします。既定は英語とライトテーマで、サイドバーから言語と外観を即時に切り替えられます。
