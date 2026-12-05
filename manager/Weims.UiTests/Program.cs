@@ -47,6 +47,9 @@ internal static class Program
             var save=Descendants(w).OfType<Button>().Single(b=>Equals(b.Content,"保存显示设置")); save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
             Check(VmConfig.Load(config.ConfigPath).Resolution=="2560x1440","display save accepts tested 1440p through actual button handler");
             Check(!((CheckBox)w.FindName("FreePointer")).IsEnabled,"unsupported free pointer disabled");
+            var systemKeys=(ComboBox)w.FindName("SystemKeys");
+            Check(!systemKeys.IsEnabled && Equals(systemKeys.SelectedValue,"host") && ((TextBlock)w.FindName("SystemKeysHint")).Text.Contains("更新运行组件"),"system keys stay Windows's and cannot be changed for a runtime without them");
+            Check(((CheckBox)w.FindName("Microphone")).IsChecked==false && !VmConfig.Load(config.ConfigPath).Data.ContainsKey("microphone"),"the microphone is off unless asked for, and saving display settings writes no key for it");
             Check(((Button)w.FindName("FullScreenButton")).Visibility==Visibility.Collapsed,"full-screen button hidden for a runtime without it");
             Check(VmWindow.Find(Environment.ProcessId).Contains(new System.Windows.Interop.WindowInteropHelper(w).Handle),"a process's visible top-level window is found as a display window");
             model.CanEdit=false; Pump(); Check(!save.IsEnabled,"running-state configuration disabled");

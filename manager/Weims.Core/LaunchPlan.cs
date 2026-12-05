@@ -13,15 +13,19 @@ public sealed record LaunchPlan(List<string> Arguments, Dictionary<string, strin
     /// <summary>
     /// The command line follows the one upstream's reims-ctl gives an x86-64 guest on Windows (its qemu.rs):
     /// guest RAM is QEMU's shared RAM backend, which the library maps views of, and sound is two virtio
-    /// devices with an HDA codec for OpenCore's chime. <paramref name="soundOutput"/> says whether Windows
-    /// has an output device; unset, the host is asked.
+    /// devices with an HDA codec for OpenCore's chime. <paramref name="soundOutput"/> and
+    /// <paramref name="soundInput"/> say whether Windows has an output and a recording device; unset, the host
+    /// is asked.
     /// </summary>
-    public static LaunchPlan Build(VmConfig c, EngineSettings engine, string run, string osk, string name, bool? soundOutput = null)
+    public static LaunchPlan Build(VmConfig c, EngineSettings engine, string run, string osk, string name, bool? soundOutput = null, bool? soundInput = null)
     {
         c.Validate(); engine.Validate();
         osk = ResolveOsk(osk);
         if (osk.Length != 64 || osk.Any(ch => ch <= 32 || ch > 126 || ch == ',')) throw new InvalidDataException(Text.Get("WEIMS_OSK 覆盖值应为 64 个 ASCII 字符，不能包含空格或换行。移除该环境变量即可使用内置默认值。", "WEIMS_OSK must contain 64 ASCII characters without spaces or line breaks. Remove the override to use the built-in default."));
         if (c.FreePointer && !engine.SupportsFreePointer) throw new InvalidOperationException(Text.Get("当前运行组件不支持自由鼠标。请用“一键准备运行环境”安装本项目的运行组件，或关闭此选项。", "This runtime does not support free pointer. Install this project's runtime with One-click setup, or disable the option."));
+        // The guest's microphone is Windows' default recording device only where the VM asks for it and both
+        // devices exist: DirectSound opens the output with the input, and ends QEMU where there is none.
+        bool output = soundOutput ?? SoundOutput(), microphone = c.Microphone && output && (soundInput ?? SoundInput());
         // QMP must not listen on TCP: the guest reaches the host's loopback ports through user-mode networking.
         // There is no -no-shutdown: QEMU exits when the guest powers off. With it, QEMU stayed behind as a
         // black window that kept the VM locked and its forwarded port taken until someone closed it.
@@ -39,21 +43,30 @@ public sealed record LaunchPlan(List<string> Arguments, Dictionary<string, strin
             "-netdev", $"user,id=net0,ipv6=off,hostfwd=tcp:127.0.0.1:{c.SshPort}-:22", "-device", $"virtio-net-pci,netdev=net0,id=net0,mac={c.Mac},addr=0x3",
             "-vga", "none", "-device", $"reims-graphics-pci,id=gfx,bus=pcie.0,addr=0x4,romfile={Q(c.Rom)},resolution={c.Resolution}",
             "-device", "qemu-xhci,id=xhci,addr=0x5,conditional-intr-mapping=on,p2=7,p3=7", "-device", "usb-kbd,id=kbd,bus=xhci.0", "-device", "usb-tablet,id=tablet,bus=xhci.0",
-            // DirectSound ends QEMU at its start where Windows has no output device. The guest's input
-            // records silence: the host's microphone is not given to the guest.
-            "-audiodev", (soundOutput ?? SoundOutput() ? "dsound" : "none") + ",id=snd0", "-audiodev", "none,id=sndin",
+            // DirectSound ends QEMU at its start where Windows has no output device. Unless the VM is given
+            // the microphone, the guest's input records silence, from an audiodev of its own.
+            "-audiodev", (output ? "dsound" : "none") + ",id=snd0", "-audiodev", "none,id=sndin",
             "-device", "virtio-sound-pci,id=audio,audiodev=snd0,addr=0x7,streams=1",
-            "-device", "virtio-sound-pci,id=audioin,audiodev=sndin,addr=0x8,streams=1,input-streams=1",
+            "-device", $"virtio-sound-pci,id=audioin,audiodev={(microphone ? "snd0" : "sndin")},addr=0x8,streams=1,input-streams=1",
             "-device", "ich9-intel-hda,id=hda,addr=0x1b", "-device", "hda-output,bus=hda.0,audiodev=snd0",
             "-display", "none", "-monitor", "none", "-serial", $"file:{Q(Path.Combine(run, "serial.log"))}", "-msg", "timestamp=on",
             "-qmp", $"unix:{Q(qmpSocket)},server=on,wait=off"
         };
         if (c.RecoveryAttached) a.AddRange(new[] { "-drive", $"id=recovery,if=none,format=raw,snapshot=on,file={Q(c.Recovery)}", "-device", "ide-hd,bus=sata.4,drive=recovery" });
+        // A VM that is given the system keys gets the media keys among them on a consumer control: macOS acts
+        // on a USB keyboard's own mute usage and on neither of its volume usages, and the keyboard has none for
+        // the playback keys. A VM that is not given them starts with the devices it had before.
+        if (c.SystemKeys != "host" && engine.SupportsMediaKeys)
+            a.InsertRange(a.IndexOf("usb-tablet,id=tablet,bus=xhci.0") + 1, new[] { "-device", "usb-media-keys,id=mediakeys,bus=xhci.0" });
         var env = new Dictionary<string, string> {
             ["PATH"] = Path.GetDirectoryName(engine.Qemu) + ";" + engine.RuntimeBin + ";" + System.Environment.GetEnvironmentVariable("PATH"),
             ["VK_LOADER_LAYERS_DISABLE"] = "~implicit~", ["REIMS_VGPU_LOG"] = "info", ["REIMS_VGPU_WINDOW_BORDERLESS"] = c.Borderless ? "1" : "0",
             ["REIMS_VGPU_WINDOW_FREE_POINTER"] = c.FreePointer ? "1" : "0"
         };
+        // A runtime without the capability (EngineSettings.SupportsSystemKeys) does not read the variable, and
+        // Windows keeps its keys: a start is not refused for it, since Manager offers no way to change the
+        // setting on such a runtime.
+        if (c.SystemKeys != "host") env["REIMS_VGPU_WINDOW_SYSTEM_KEYS"] = c.SystemKeys;
         foreach (var layer in new[] { "DISABLE_RTSS_LAYER", "DISABLE_VULKAN_OW_OVERLAY_LAYER", "DISABLE_VULKAN_OW_OBS_CAPTURE", "DISABLE_VK_LAYER_VALVE_steam_overlay_1", "DISABLE_VK_LAYER_VALVE_steam_fossilize_1", "DISABLE_VULKAN_OBS_CAPTURE" }) env[layer] = "1";
         return new(a, env, name, qmpSocket);
     }
@@ -63,6 +76,8 @@ public sealed record LaunchPlan(List<string> Arguments, Dictionary<string, strin
         foreach (var a in Arguments) p.ArgumentList.Add(a);
         foreach (var pair in Environment) p.Environment[pair.Key] = pair.Value;
         foreach (var key in new[] { "REIMS_VGPU_WINDOW", "REIMS_WHPX_PF_INTERCEPT", "REIMS_WHPX_MMIO_BQL", "REIMS_WHPX_STATS", "WEIMS_OSK" }) p.Environment.Remove(key);
+        // Manager's own environment must not turn the system keys on for a VM that does not ask for them.
+        if (!Environment.ContainsKey("REIMS_VGPU_WINDOW_SYSTEM_KEYS")) p.Environment.Remove("REIMS_VGPU_WINDOW_SYSTEM_KEYS");
         return p;
     }
     static bool SoundOutput()
@@ -70,5 +85,11 @@ public sealed record LaunchPlan(List<string> Arguments, Dictionary<string, strin
         try { return waveOutGetNumDevs() > 0; }
         catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { return false; }
     }
+    static bool SoundInput()
+    {
+        try { return waveInGetNumDevs() > 0; }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { return false; }
+    }
     [System.Runtime.InteropServices.DllImport("winmm.dll")] static extern uint waveOutGetNumDevs();
+    [System.Runtime.InteropServices.DllImport("winmm.dll")] static extern uint waveInGetNumDevs();
 }

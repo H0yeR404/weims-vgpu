@@ -60,6 +60,16 @@ try
     var withSound = LaunchPlan.Build(c, engine, temp, new string('s',64), "test-vm", true).Arguments; var silent = LaunchPlan.Build(c, engine, temp, new string('s',64), "test-vm", false).Arguments;
     Check(withSound.Contains("dsound,id=snd0") && silent.Contains("none,id=snd0") && !silent.Any(a => a.StartsWith("dsound")), "sound goes to DirectSound only where Windows has an output device");
     Check(withSound.Contains("virtio-sound-pci,id=audioin,audiodev=sndin,addr=0x8,streams=1,input-streams=1") && withSound.Contains("none,id=sndin"), "the host microphone is not given to the guest");
+    const string micOn = "virtio-sound-pci,id=audioin,audiodev=snd0,addr=0x8,streams=1,input-streams=1", micOff = "virtio-sound-pci,id=audioin,audiodev=sndin,addr=0x8,streams=1,input-streams=1";
+    Check(!c.Microphone && LaunchPlan.Build(c, engine, temp, new string('s',64), "test-vm", true, true).Arguments.SequenceEqual(withSound), "a VM that does not ask for the microphone starts as before, recording device or not");
+    c.Microphone = true;
+    var recording = LaunchPlan.Build(c, engine, temp, new string('s',64), "test-vm", true, true).Arguments;
+    Check(recording.Contains(micOn) && !recording.Contains(micOff) && recording.Contains("dsound,id=snd0"), "a VM that asks for the microphone records from DirectSound");
+    Check(LaunchPlan.Build(c, engine, temp, new string('s',64), "test-vm", true, false).Arguments.SequenceEqual(withSound), "without a recording device the guest records silence");
+    Check(LaunchPlan.Build(c, engine, temp, new string('s',64), "test-vm", false, true).Arguments.SequenceEqual(silent), "without an output device DirectSound is not opened for the microphone either");
+    c.Save(); Check(VmConfig.Load(c.ConfigPath).Microphone, "the microphone setting persists");
+    c.Data["microphone"] = "yes"; Reject(() => c.Validate(), "a microphone value that is no boolean is rejected"); Check(!c.Microphone, "and reads as off");
+    c.Microphone = false; c.Save();
     // The guest reaches host loopback TCP through user-mode networking, so QMP must never listen on TCP.
     Check(!plan.Arguments.Contains("-no-shutdown"), "QEMU exits when the guest powers off instead of staying behind");
     int qmpAt = plan.Arguments.IndexOf("-qmp");
@@ -98,6 +108,32 @@ try
     Check(engine.SupportsFullScreen && engine.SupportsSuperKey, "runtime record names full screen and the Windows key");
     JsonFiles.Write(record, new { format=1, capabilities=new[] { "free-pointer" }, qemu_bytes=new FileInfo(engine.Qemu).Length });
     Check(!engine.SupportsFullScreen && !engine.SupportsSuperKey, "a 1.2.0 runtime record names neither");
+    var keysOff = LaunchPlan.Build(c,engine,temp,"","test");
+    Check(c.SystemKeys=="host" && !keysOff.Environment.ContainsKey("REIMS_VGPU_WINDOW_SYSTEM_KEYS"), "the system keys stay Windows's by default");
+    Environment.SetEnvironmentVariable("REIMS_VGPU_WINDOW_SYSTEM_KEYS", "focused");
+    Check(!keysOff.StartInfo(engine.Qemu,temp).Environment.ContainsKey("REIMS_VGPU_WINDOW_SYSTEM_KEYS"), "Manager's own environment does not give a VM the system keys");
+    Environment.SetEnvironmentVariable("REIMS_VGPU_WINDOW_SYSTEM_KEYS", null);
+    c.SystemKeys="focused"; Check(!engine.SupportsSystemKeys && LaunchPlan.Build(c,engine,temp,"","test").Environment["REIMS_VGPU_WINDOW_SYSTEM_KEYS"]=="focused", "a runtime that does not know the system keys still starts the VM: it ignores the variable");
+    JsonFiles.Write(record, new { format=1, capabilities=new[] { "free-pointer", "full-screen", "super-key", "system-keys" }, qemu_bytes=new FileInfo(engine.Qemu).Length });
+    foreach (var mode in new[] { "focused", "fullscreen" })
+    {
+        c.SystemKeys=mode; c.Validate(); var keysOn = LaunchPlan.Build(c,engine,temp,"","test");
+        Check(engine.SupportsSystemKeys && keysOn.Environment["REIMS_VGPU_WINDOW_SYSTEM_KEYS"]==mode && keysOn.StartInfo(engine.Qemu,temp).Environment["REIMS_VGPU_WINDOW_SYSTEM_KEYS"]==mode, "system keys reach the window: " + mode);
+    }
+    const string mediaKeys = "usb-media-keys,id=mediakeys,bus=xhci.0";
+    Check(!LaunchPlan.Build(c,engine,temp,"","test").Arguments.Contains(mediaKeys), "a runtime whose QEMU has no media keys device is not asked for one");
+    JsonFiles.Write(record, new { format=1, capabilities=new[] { "free-pointer", "full-screen", "super-key", "system-keys", "media-keys" }, qemu_bytes=new FileInfo(engine.Qemu).Length });
+    var withMedia = LaunchPlan.Build(c,engine,temp,"","test").Arguments;
+    int tabletAt = withMedia.IndexOf("usb-tablet,id=tablet,bus=xhci.0");
+    Check(engine.SupportsMediaKeys && withMedia[tabletAt + 1] == "-device" && withMedia[tabletAt + 2] == mediaKeys, "a VM given the system keys gets the media keys device after the tablet");
+    c.SystemKeys="host";
+    var withoutMedia = LaunchPlan.Build(c,engine,temp,"","test").Arguments;
+    Check(!withoutMedia.Contains(mediaKeys) && withoutMedia.SequenceEqual(withMedia.Where((_, i) => i != tabletAt + 1 && i != tabletAt + 2)), "a VM that keeps the system keys with Windows starts with the devices it had before");
+    c.SystemKeys="fullscreen";
+    c.Save(); Check(VmConfig.Load(c.ConfigPath).SystemKeys=="fullscreen", "the system keys setting persists");
+    c.SystemKeys="always"; Reject(()=>c.Validate(), "an unknown system keys mode is rejected");
+    c.SystemKeys="host"; c.Save();
+    JsonFiles.Write(record, new { format=1, capabilities=new[] { "free-pointer" }, qemu_bytes=new FileInfo(engine.Qemu).Length });
     File.Delete(record); c.FreePointer=false;
     Check(VmWindow.Find(Environment.ProcessId).Count==0 && VmWindow.Ask(Environment.ProcessId, VmWindow.FullScreen.Toggle)==0, "a process without windows has no display window to ask");
     Reject(()=>VmService.ToggleFullScreen(c), "full screen refused for a VM that is not running");

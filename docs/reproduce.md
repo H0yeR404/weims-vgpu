@@ -1,6 +1,8 @@
 # Building the runtime and Manager from source
 
-The runtime is upstream [Reims vGPU](https://github.com/steelbrain/reims-vgpu) at the commit `sources.json` names, with one patch, `manager/patches/window.patch`. The patch adds the free pointer, gives the guest the Windows key while the pointer is over its image, makes the window take a size the guest fills after you resize it, and switches full screen while the VM runs, with a bar at the top of the screen. QEMU is that commit's `vendor/qemu` submodule and metal2vulkan one of its Cargo dependencies; the build fetches both at the revisions the commit names, and neither is patched.
+The runtime is upstream [Reims vGPU](https://github.com/steelbrain/reims-vgpu) at the commit `sources.json` names, with two patches. `manager/patches/window.patch` adds the free pointer, gives the guest the Windows key while the pointer is over its image, makes the window take a size the guest fills after you resize it, switches full screen while the VM runs, with a bar at the top of the screen, and can give the guest the keys Windows acts on itself. `manager/patches/qemu.patch` is for QEMU, that commit's `vendor/qemu` submodule: it adds `usb-media-keys`, a USB consumer control that a keyboard's volume, mute and playback keys go to, because macOS does not act on the volume keys of QEMU's USB keyboard. metal2vulkan is one of the commit's Cargo dependencies; the build fetches it at the revision the commit names, and it is not patched.
+
+The QEMU patch is this project's own and is not offered to the QEMU project, whose policy declines contributions made with AI tools (`docs/devel/code-provenance.rst` in QEMU's tree).
 
 Releases up to 1.2.0-pre.1 used a Windows port of an earlier Reims that this project carried as three large patches. Upstream has supported Windows hosts itself since 2026-11-15, so the port is gone from the tree. Its sources are in the tags of those releases.
 
@@ -28,7 +30,7 @@ pwsh -File scripts/fetch.ps1
 pwsh -File scripts/build.ps1
 ```
 
-`fetch.ps1` fetches `sources/reims-vgpu` and `sources/reims-util` at the pinned commits, checks each patch's SHA-256 and applies it. It refuses a source directory that already exists.
+`fetch.ps1` fetches `sources/reims-vgpu`, QEMU into its `vendor/qemu`, and `sources/reims-util` at the pinned commits, checks each patch's SHA-256 and applies it. It refuses a source directory that already exists.
 
 `build.ps1` runs upstream's own installer, `sources/reims-vgpu/scripts/install-ctl.sh`, in the CLANG64 shell. That builds the graphics library, links QEMU with it, collects the DLLs QEMU loads, and installs upstream's own `reims-util` beside its reims-ctl, which this project does not use. What the installer would put in your user profile goes under `build/upstream` instead, so a reims-ctl you installed for yourself is not touched. `build.ps1` then builds `reims-util` from `sources/reims-util`, which carries `manager/patches/util.patch`, on the toolchain the installer set up. The logs are `logs/upstream-build.log` and `logs/util-build.log`. A first build took about ten minutes on the tested host; later ones rebuild only what changed.
 

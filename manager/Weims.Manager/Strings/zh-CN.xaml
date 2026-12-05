@@ -256,4 +256,13 @@
 <sys:String x:Key="Mac5">macOS 把这台虚拟机当作哪款 Mac。以后可以在“硬件与网络”页更换。使用自己的引导文件（见下）时，机型由那些文件决定。</sys:String>
 <sys:String x:Key="G21">在 Windows 和 macOS 之间复制粘贴文件</sys:String>
 <sys:String x:Key="G22">在 Windows 里复制的文件和文件夹，在 macOS 里粘贴时直接从这台电脑读取，不限大小。在 macOS 里复制的，在你离开虚拟机窗口时取回，每次最多 256 MiB，取回后才能在 Windows 里粘贴；更大的请用共享文件夹。</sys:String>
+<sys:String x:Key="K1">系统按键</sys:String>
+<sys:String x:Key="K2">留给 Windows</sys:String>
+<sys:String x:Key="K3">虚拟机窗口激活时交给 macOS</sys:String>
+<sys:String x:Key="K4">仅全屏时交给 macOS</sys:String>
+<sys:String x:Key="K5">交给 macOS 的按键：Win 键、Alt+Tab、Alt+Esc、Ctrl+Esc、PrtSc，以及音量加、音量减、静音、播放/暂停、上一首、下一首和停止。PrtSc 变成 macOS 的截图快捷键 ⌘⇧5；音量和播放键由 macOS 自己处理，Windows 的音量和播放器不受影响。屏幕亮度键仍归 Windows，Ctrl+Alt+Del 和 Win+L 始终归 Windows。按键交给 macOS 时不能用 Alt+Tab 切走：用鼠标点别的窗口，全屏时按 Ctrl+Alt+Enter 退出全屏。</sys:String>
+<sys:String x:Key="K6">当前运行组件不能把系统按键交给虚拟机，更新运行组件后可用。</sys:String>
+<sys:String x:Key="A1">声音</sys:String>
+<sys:String x:Key="A2">把这台电脑的麦克风给虚拟机</sys:String>
+<sys:String x:Key="A3">开启后 macOS 用 Windows 的默认录音设备录音；关闭时 macOS 录到的是静音。macOS 里的应用第一次录音时仍会各自请求麦克风权限。Windows 没有录音设备或输出设备时，虚拟机照常启动，录到的是静音。</sys:String>
 </ResourceDictionary>

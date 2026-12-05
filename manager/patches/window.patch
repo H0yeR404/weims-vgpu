@@ -1,56 +1,139 @@
 diff --git a/crates/reims-vgpu-window/src/env.rs b/crates/reims-vgpu-window/src/env.rs
-index 0380618f5..cea0541f1 100644
+index 0380618f5..1a83e7039 100644
 --- a/crates/reims-vgpu-window/src/env.rs
 +++ b/crates/reims-vgpu-window/src/env.rs
-@@ -10,6 +10,9 @@
+@@ -10,6 +10,13 @@
  //!   place of AppKit's, in a build with the `macos-sdl` feature, on by default (one without it
  //!   logs that, and opens AppKit's). Default: AppKit's. Linux has SDL3's alone, and reads no
  //!   value.
 +//! - `REIMS_VGPU_WINDOW_FREE_POINTER`: `1`, `true`, `yes` or `on`, in any case, keeps a click in
 +//!   the image from capturing input: the pointer is never held over the image, and the host keeps
 +//!   its own shortcuts. Default: a click captures.
++//! - `REIMS_VGPU_WINDOW_SYSTEM_KEYS`: on Windows, `focused` gives the guest the keys Windows
++//!   takes for itself (the Windows keys, Alt+Tab, Alt+Esc, Ctrl+Esc, Print Screen, and the
++//!   volume, mute and playback keys) while the window has the keyboard; `fullscreen` does so only
++//!   while the window is also full screen. Either in any case. Default: Windows keeps them.
  
  use std::sync::OnceLock;
  
-@@ -19,6 +22,8 @@ pub const BORDERLESS_VAR: &str = "REIMS_VGPU_WINDOW_BORDERLESS";
+@@ -19,6 +26,10 @@ pub const BORDERLESS_VAR: &str = "REIMS_VGPU_WINDOW_BORDERLESS";
  pub const SCREENS_VAR: &str = "REIMS_VGPU_WINDOW_SCREENS";
  /// The window implementation's variable (macOS).
  pub const IMPL_VAR: &str = "REIMS_VGPU_WINDOW_IMPL";
 +/// The free pointer switch's variable.
 +pub const FREE_POINTER_VAR: &str = "REIMS_VGPU_WINDOW_FREE_POINTER";
++/// The system keys' variable (Windows).
++pub const SYSTEM_KEYS_VAR: &str = "REIMS_VGPU_WINDOW_SYSTEM_KEYS";
  
  /// What the variables say.
  #[derive(Clone, Debug, Default, PartialEq)]
-@@ -29,6 +34,8 @@ pub struct Settings {
+@@ -29,6 +40,32 @@ pub struct Settings {
      pub screens: Vec<usize>,
      /// Which window a display opens on macOS.
      pub window_impl: WindowImpl,
 +    /// A click in the image does not capture input.
 +    pub free_pointer: bool,
++    /// When the keys Windows takes for itself are the guest's.
++    pub system_keys: SystemKeys,
++}
++
++/// When the keys Windows takes for itself go to the guest (`REIMS_VGPU_WINDOW_SYSTEM_KEYS`).
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub enum SystemKeys {
++    /// Never: they are Windows's.
++    #[default]
++    Host,
++    /// While the window has the keyboard.
++    Focused,
++    /// While the window has the keyboard and is full screen.
++    FullScreen,
++}
++
++/// When a value gives the guest the system keys: `focused` or `fullscreen`, in any case and
++/// spaces aside; any other value, never.
++pub fn parse_system_keys(value: Option<&str>) -> SystemKeys {
++    match value.map(str::trim) {
++        Some(value) if value.eq_ignore_ascii_case("focused") => SystemKeys::Focused,
++        Some(value) if value.eq_ignore_ascii_case("fullscreen") => SystemKeys::FullScreen,
++        _ => SystemKeys::Host,
++    }
  }
  
  /// Which window a display opens on macOS (`REIMS_VGPU_WINDOW_IMPL`). Linux has SDL3's alone.
-@@ -56,6 +63,7 @@ pub fn parse(borderless: Option<&str>, screens: Option<&str>) -> Settings {
+@@ -56,6 +93,8 @@ pub fn parse(borderless: Option<&str>, screens: Option<&str>) -> Settings {
          borderless: borderless.is_some_and(parse_switch),
          screens: screens.and_then(parse_screens).unwrap_or_default(),
          window_impl: WindowImpl::AppKit,
 +        free_pointer: false,
++        system_keys: SystemKeys::Host,
      }
  }
  
-@@ -84,6 +92,7 @@ pub fn settings() -> &'static Settings {
+@@ -84,6 +123,8 @@ pub fn settings() -> &'static Settings {
          let (borderless, screens) = (var(BORDERLESS_VAR), var(SCREENS_VAR));
          Settings {
              window_impl: parse_impl(var(IMPL_VAR).as_deref()),
 +            free_pointer: var(FREE_POINTER_VAR).as_deref().is_some_and(parse_switch),
++            system_keys: parse_system_keys(var(SYSTEM_KEYS_VAR).as_deref()),
              ..parse(borderless.as_deref(), screens.as_deref())
          }
      })
+@@ -139,6 +180,25 @@ mod tests {
+         assert_eq!(parse_impl(None), WindowImpl::AppKit);
+     }
+ 
++    /// The system keys are the guest's for focused and fullscreen, in any case; else the host's
++    #[test]
++    fn the_system_keys_are_the_host_s_unless_a_mode_is_named() {
++        for focused in ["focused", "FOCUSED", " Focused "] {
++            assert_eq!(parse_system_keys(Some(focused)), SystemKeys::Focused);
++        }
++        for full in ["fullscreen", "FullScreen", " fullscreen "] {
++            assert_eq!(parse_system_keys(Some(full)), SystemKeys::FullScreen);
++        }
++        for other in ["", "1", "on", "true", "full-screen", "always", "host"] {
++            assert_eq!(
++                parse_system_keys(Some(other)),
++                SystemKeys::Host,
++                "{other:?}"
++            );
++        }
++        assert_eq!(parse_system_keys(None), SystemKeys::Host);
++    }
++
+     /// The settings are read once and kept
+     #[test]
+     fn the_settings_are_read_once() {
+diff --git a/crates/reims-vgpu-window/src/native/sdl_thread.rs b/crates/reims-vgpu-window/src/native/sdl_thread.rs
+index a0f4bfdf3..e2c91f7f0 100644
+--- a/crates/reims-vgpu-window/src/native/sdl_thread.rs
++++ b/crates/reims-vgpu-window/src/native/sdl_thread.rs
+@@ -10,7 +10,7 @@
+ //! thread, and the host's screens as SDL lists them.
+ 
+ mod input;
+-mod keymap;
++pub(crate) mod keymap;
+ mod render;
+ pub(crate) mod sdl;
+ mod ui;
 diff --git a/crates/reims-vgpu-window/src/native/sdl_thread/input.rs b/crates/reims-vgpu-window/src/native/sdl_thread/input.rs
-index 619ad1fb2..606ba6e84 100644
+index 619ad1fb2..1415034b7 100644
 --- a/crates/reims-vgpu-window/src/native/sdl_thread/input.rs
 +++ b/crates/reims-vgpu-window/src/native/sdl_thread/input.rs
-@@ -70,6 +70,12 @@ pub(crate) const FOCUS_CLICK_NS: u64 = 100_000_000;
+@@ -59,9 +59,11 @@ use crate::config::{
+     BUTTON_EXTRA, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, BUTTON_SIDE, PointerBeyond,
+     PointerMotion, ScrollEvent, WindowCallbacks,
+ };
++use crate::env::SystemKeys;
+ use crate::game::Game;
+ use crate::geometry::{self, Rect};
+ use crate::keys::{KeyEvent, KeyState};
++use crate::native::sdl_thread::keymap::MediaKeys;
+ use crate::scroll::POINTS_PER_LINE;
+ 
+ /// How soon after the window gains the keyboard a click is the one that focused it, in
+@@ -70,6 +72,18 @@ pub(crate) const FOCUS_CLICK_NS: u64 = 100_000_000;
  
  /// What the title ends with while captured: what capture is on and how to release it.
  const CAPTURED_SUFFIX: &str = " \u{2014} input captured (press Ctrl+Alt+Super to release)";
@@ -60,10 +143,16 @@ index 619ad1fb2..606ba6e84 100644
 +
 +/// Return's usage, and the keypad's Enter's: with Ctrl and Alt, the chord for full screen.
 +const ENTER_USAGES: [u16; 2] = [0x28, 0x58];
++
++/// Print Screen's usage, which a macOS guest reads as F13.
++const PRINT_SCREEN_USAGE: u16 = 0x46;
++/// What Print Screen sends while the guest has the system keys: left Command, left Shift and 5,
++/// macOS's chord for its screenshot tools.
++const SCREENSHOT_CHORD: [u16; 3] = [0xE3, 0xE1, 0x22];
  
  /// What the window knows when an event reaches it.
  #[derive(Clone, Copy, Debug, Default, PartialEq)]
-@@ -90,6 +96,8 @@ pub(crate) struct Reaction {
+@@ -90,6 +104,8 @@ pub(crate) struct Reaction {
      /// The capture state changed: the keyboard grab, the pointer's hold, the title and the cursor
      /// follow it.
      pub(crate) capture_changed: bool,
@@ -72,7 +161,7 @@ index 619ad1fb2..606ba6e84 100644
  }
  
  /// What the input sends the host, in the order it is sent.
-@@ -170,6 +178,10 @@ pub(crate) struct Input {
+@@ -170,6 +186,14 @@ pub(crate) struct Input {
      keys: KeyState,
      /// Who gets the keyboard.
      capture: Capture,
@@ -80,18 +169,28 @@ index 619ad1fb2..606ba6e84 100644
 +    /// never held over the image, never leaves it for another display and never drives the
 +    /// guest's own mouse, all of which need capture.
 +    free_pointer: bool,
++    /// When the keys the host takes for itself are the guest's (`REIMS_VGPU_WINDOW_SYSTEM_KEYS`).
++    system_keys: SystemKeys,
++    /// Whether they are the guest's now ([`Self::set_system`]).
++    system: bool,
      /// The `BUTTON_*` bits of the buttons the guest was told are down.
      buttons: u32,
      /// The pointer event last sent.
-@@ -220,6 +232,7 @@ impl Input {
+@@ -220,6 +244,13 @@ impl Input {
          Input {
              beyond,
              motion,
 +            free_pointer: crate::env::settings().free_pointer,
++            // Windows alone has the hook that takes them ([`Self::set_system`]).
++            system_keys: if cfg!(windows) {
++                crate::env::settings().system_keys
++            } else {
++                SystemKeys::Host
++            },
              ..Input::default()
          }
      }
-@@ -287,7 +300,9 @@ impl Input {
+@@ -287,7 +318,9 @@ impl Input {
  
      /// What the title ends with: the release chord while captured, that a click captures while not.
      pub(crate) fn title_suffix(&self) -> &'static str {
@@ -102,7 +201,7 @@ index 619ad1fb2..606ba6e84 100644
              CAPTURED_SUFFIX
          } else {
              UNCAPTURED_SUFFIX
-@@ -418,7 +433,10 @@ impl Input {
+@@ -418,7 +451,10 @@ impl Input {
                  .focused_at
                  .is_some_and(|t| timestamp.saturating_sub(t) < FOCUS_CLICK_NS);
          let was_captured = self.is_captured();
@@ -114,7 +213,7 @@ index 619ad1fb2..606ba6e84 100644
              true
          } else {
              self.capture.click_in_image(!focusing).forward
-@@ -429,6 +447,7 @@ impl Input {
+@@ -429,6 +465,7 @@ impl Input {
          }
          Reaction {
              capture_changed: self.is_captured() != was_captured,
@@ -122,7 +221,7 @@ index 619ad1fb2..606ba6e84 100644
          }
      }
  
-@@ -502,6 +521,13 @@ impl Input {
+@@ -502,6 +539,20 @@ impl Input {
              }
              return Reaction::default();
          }
@@ -133,10 +232,17 @@ index 619ad1fb2..606ba6e84 100644
 +                ..Reaction::default()
 +            };
 +        }
++        if usage == PRINT_SCREEN_USAGE && self.system {
++            // Print Screen itself is not sent, and its up finds no key to lift.
++            if !repeat {
++                self.screenshot();
++            }
++            return Reaction::default();
++        }
          if let Some(event) = self.keys.key_down(usage, repeat) {
              self.out.push(ToHost::Key(event));
          }
-@@ -511,6 +537,20 @@ impl Input {
+@@ -511,6 +562,69 @@ impl Input {
          Reaction::default()
      }
  
@@ -144,6 +250,55 @@ index 619ad1fb2..606ba6e84 100644
 +    fn full_screen_chord(&self) -> bool {
 +        let held = self.keys.held_modifiers();
 +        held.control && held.option && !held.command && !held.shift
++    }
++
++    /// Sends the guest its screenshot chord, pressed and let go. A key of the chord the person
++    /// holds already stays as it is: it is neither pressed again nor lifted.
++    fn screenshot(&mut self) {
++        let pressed: Vec<u16> = SCREENSHOT_CHORD
++            .into_iter()
++            .filter(|&usage| !self.keys.is_held(usage))
++            .collect();
++        for &usage in &pressed {
++            if let Some(event) = self.keys.key_down(usage, false) {
++                self.out.push(ToHost::Key(event));
++            }
++        }
++        for &usage in pressed.iter().rev() {
++            if let Some(event) = self.keys.key_up(usage) {
++                self.out.push(ToHost::Key(event));
++            }
++        }
++    }
++
++    /// Whether the window takes the system keys for the guest (`REIMS_VGPU_WINDOW_SYSTEM_KEYS`):
++    /// while it has the keyboard, or only while it is also full screen (`full_screen`).
++    #[cfg_attr(not(windows), allow(dead_code))]
++    pub(crate) fn takes_system(&self, full_screen: bool) -> bool {
++        self.focused
++            && match self.system_keys {
++                SystemKeys::Host => false,
++                SystemKeys::Focused => true,
++                SystemKeys::FullScreen => full_screen,
++            }
++    }
++
++    /// The system keys are the guest's from now on (`system`), or the host's again.
++    #[cfg_attr(not(windows), allow(dead_code))]
++    pub(crate) fn set_system(&mut self, system: bool) {
++        self.system = system;
++    }
++
++    /// Who has the media keys now. A window that never takes the system keys leaves them as
++    /// they were before it could: the host acts on them, and the guest's keyboard gets its
++    /// three sound keys. One that takes them gives the guest every media key while it has the
++    /// system keys and none while it has not, so that no press changes the volume twice.
++    pub(crate) fn media_keys(&self) -> MediaKeys {
++        match (self.system_keys, self.system) {
++            (SystemKeys::Host, _) => MediaKeys::Shared,
++            (_, true) => MediaKeys::Guest,
++            (_, false) => MediaKeys::Host,
++        }
 +    }
 +
 +    /// Whether the window takes the Windows keys for the guest while the pointer is over the
@@ -157,7 +312,7 @@ index 619ad1fb2..606ba6e84 100644
      /// The window gained the keyboard at `timestamp`.
      pub(crate) fn focus_gained(&mut self, timestamp: u64) {
          self.focused = true;
-@@ -526,6 +566,7 @@ impl Input {
+@@ -526,6 +640,7 @@ impl Input {
          self.let_go_away();
          Reaction {
              capture_changed: self.capture.resign_key(),
@@ -165,7 +320,7 @@ index 619ad1fb2..606ba6e84 100644
          }
      }
  
-@@ -536,6 +577,7 @@ impl Input {
+@@ -536,6 +651,7 @@ impl Input {
          self.let_go_away();
          Reaction {
              capture_changed: self.capture.release(),
@@ -173,7 +328,7 @@ index 619ad1fb2..606ba6e84 100644
          }
      }
  
-@@ -698,6 +740,73 @@ mod tests {
+@@ -698,6 +814,153 @@ mod tests {
          assert_eq!(input.take(), vec![pointer(20, 20, BUTTON_LEFT)]);
      }
  
@@ -231,6 +386,86 @@ index 619ad1fb2..606ba6e84 100644
 +        assert!(!input.takes_super());
 +    }
 +
++    /// The window takes the system keys while it has the keyboard, in one mode only while it is
++    /// full screen too, and never unless asked
++    #[test]
++    fn the_system_keys_follow_the_keyboard_and_the_mode() {
++        let mut input = focused();
++        assert!(!input.takes_system(false) && !input.takes_system(true));
++        input.system_keys = SystemKeys::Focused;
++        assert!(input.takes_system(false) && input.takes_system(true));
++        input.system_keys = SystemKeys::FullScreen;
++        assert!(!input.takes_system(false) && input.takes_system(true));
++        input.focus_lost();
++        assert!(!input.takes_system(true));
++    }
++
++    /// The media keys are shared as before where the window never takes the system keys, the
++    /// guest's while it has them, and the host's alone while it has not
++    #[test]
++    fn the_media_keys_are_the_guest_s_only_while_it_has_the_system_keys() {
++        let mut input = focused();
++        assert_eq!(input.media_keys(), MediaKeys::Shared);
++        input.set_system(true);
++        assert_eq!(input.media_keys(), MediaKeys::Shared, "never asked for");
++        input.system_keys = SystemKeys::FullScreen;
++        assert_eq!(input.media_keys(), MediaKeys::Guest);
++        input.set_system(false);
++        assert_eq!(input.media_keys(), MediaKeys::Host);
++    }
++
++    /// While the guest has the system keys, Print Screen is its screenshot chord, once per
++    /// press; otherwise it is the key itself
++    #[test]
++    fn print_screen_is_the_guest_s_screenshot_chord_while_it_has_the_system_keys() {
++        let mut input = focused();
++        input.key(0x46, true, false);
++        input.key(0x46, false, false);
++        assert_eq!(
++            input.take(),
++            vec![
++                ToHost::Key(KeyEvent::down(0x46)),
++                ToHost::Key(KeyEvent::up(0x46))
++            ]
++        );
++        input.set_system(true);
++        input.key(0x46, true, false);
++        input.key(0x46, true, true);
++        input.key(0x46, false, false);
++        assert_eq!(
++            input.take(),
++            vec![
++                ToHost::Key(KeyEvent::down(0xE3)),
++                ToHost::Key(KeyEvent::down(0xE1)),
++                ToHost::Key(KeyEvent::down(0x22)),
++                ToHost::Key(KeyEvent::up(0x22)),
++                ToHost::Key(KeyEvent::up(0xE1)),
++                ToHost::Key(KeyEvent::up(0xE3)),
++            ]
++        );
++    }
++
++    /// A key of the screenshot chord that is held already is neither pressed again nor lifted
++    #[test]
++    fn the_screenshot_chord_leaves_a_held_key_as_it_is() {
++        let mut input = focused();
++        input.set_system(true);
++        input.key(0xE1, true, false);
++        input.take();
++        input.key(0x46, true, false);
++        assert_eq!(
++            input.take(),
++            vec![
++                ToHost::Key(KeyEvent::down(0xE3)),
++                ToHost::Key(KeyEvent::down(0x22)),
++                ToHost::Key(KeyEvent::up(0x22)),
++                ToHost::Key(KeyEvent::up(0xE3)),
++            ]
++        );
++        input.key(0xE1, false, false);
++        assert_eq!(input.take(), vec![ToHost::Key(KeyEvent::up(0xE1))]);
++    }
++
 +    /// With the free pointer, the click that focuses the window is not sent; the next one is
 +    #[test]
 +    fn a_free_pointer_s_focusing_click_is_not_sent() {
@@ -247,8 +482,118 @@ index 619ad1fb2..606ba6e84 100644
      /// A click in the image captures and is sent; one outside starts nothing
      #[test]
      fn a_click_in_the_image_captures_and_is_sent() {
+diff --git a/crates/reims-vgpu-window/src/native/sdl_thread/keymap.rs b/crates/reims-vgpu-window/src/native/sdl_thread/keymap.rs
+index 5fbb02566..a4a1a48d4 100644
+--- a/crates/reims-vgpu-window/src/native/sdl_thread/keymap.rs
++++ b/crates/reims-vgpu-window/src/native/sdl_thread/keymap.rs
+@@ -5,6 +5,20 @@
+ //! key reaches the guest by position, so the guest's own layout applies, and the ISO key left of 1
+ //! and the one right of left Shift are the guest's own. The scancodes past 0xE7 (media and application keys) are SDL's own, with no
+ //! usage on the keyboard page: they are dropped, as are 0 to 3, which name no key.
++//!
++//! The media keys are apart ([`MediaKeys`]). Three of them have a usage on the keyboard page
++//! (Mute 0x7F, Volume Up 0x80, Volume Down 0x81), which the guest's USB keyboard carries; a
++//! macOS guest acts on that Mute and on neither volume usage (macOS 26.7.2, 2026-12-05: QEMU's
++//! `usb-kbd` raised the volume display with Mute alone). The playback keys have none. QEMU's key
++//! tables give all of them codes in the column of USB usages all the same (keycodemapdb: the
++//! three above, and 0xE8 play/pause, 0xE9 stop, 0xEA previous, 0xEB next), and read them back to
++//! the keys through that table (`qemu_input_map_usb_to_linux`); a VM with a consumer control
++//! (QEMU's `usb-media-keys`) gets every one of them there, as from a keyboard's media keys.
++
++use sdl3_sys::everything::{
++    SDL_SCANCODE_MEDIA_NEXT_TRACK, SDL_SCANCODE_MEDIA_PLAY_PAUSE,
++    SDL_SCANCODE_MEDIA_PREVIOUS_TRACK, SDL_SCANCODE_MEDIA_STOP,
++};
+ 
+ /// The first usage of a key (`a`).
+ const FIRST: u16 = 0x04;
+@@ -19,6 +33,48 @@ pub(crate) fn usb_usage(scancode: i32) -> Option<u16> {
+         .filter(|usage| (FIRST..=LAST).contains(usage))
+ }
+ 
++/// Who has the media keys: the keyboard page's three sound keys (mute, volume up and down) and
++/// the playback keys (play/pause, stop, previous, next).
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub(crate) enum MediaKeys {
++    /// The host acts on them all, and the guest's keyboard is sent the sound keys too: what a
++    /// window does that takes no key from the host.
++    #[default]
++    Shared,
++    /// The guest's alone: the window keeps them from the host and sends the guest all of them.
++    Guest,
++    /// The host's alone: a guest that has them at other times is sent none now, so that no key
++    /// acts on both.
++    Host,
++}
++
++/// The code QEMU's key tables give the playback key SDL's `scancode` names, or `None` for
++/// another key.
++fn playback_usage(scancode: i32) -> Option<u16> {
++    match scancode {
++        s if s == SDL_SCANCODE_MEDIA_PLAY_PAUSE.0 => Some(0xE8),
++        s if s == SDL_SCANCODE_MEDIA_STOP.0 => Some(0xE9),
++        s if s == SDL_SCANCODE_MEDIA_PREVIOUS_TRACK.0 => Some(0xEA),
++        s if s == SDL_SCANCODE_MEDIA_NEXT_TRACK.0 => Some(0xEB),
++        _ => None,
++    }
++}
++
++/// Whether `usage` is one of the keyboard page's sound keys: Mute, Volume Up, Volume Down.
++fn is_sound_key(usage: u16) -> bool {
++    (0x7F..=0x81).contains(&usage)
++}
++
++/// What the guest is sent for the key SDL's `scancode` names while `media` has the media keys,
++/// or `None` for a key it is not sent.
++pub(crate) fn usage(scancode: i32, media: MediaKeys) -> Option<u16> {
++    match media {
++        MediaKeys::Shared => usb_usage(scancode),
++        MediaKeys::Guest => usb_usage(scancode).or_else(|| playback_usage(scancode)),
++        MediaKeys::Host => usb_usage(scancode).filter(|&usage| !is_sound_key(usage)),
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -43,6 +99,35 @@ mod tests {
+         assert_eq!(usb_usage(231), Some(0xE7), "right GUI");
+     }
+ 
++    /// The media keys go where they are: the sound keys to the guest's keyboard as before where
++    /// the host has them too, every media key to a guest that has them, none to one that has not
++    #[test]
++    fn the_media_keys_go_to_who_has_them() {
++        let (mute, down, up) = (127, 129, 128);
++        let playback = [
++            (SDL_SCANCODE_MEDIA_PLAY_PAUSE.0, 0xE8),
++            (SDL_SCANCODE_MEDIA_STOP.0, 0xE9),
++            (SDL_SCANCODE_MEDIA_PREVIOUS_TRACK.0, 0xEA),
++            (SDL_SCANCODE_MEDIA_NEXT_TRACK.0, 0xEB),
++        ];
++        for (scancode, sound) in [(mute, 0x7F), (down, 0x81), (up, 0x80)] {
++            assert_eq!(usage(scancode, MediaKeys::Shared), Some(sound));
++            assert_eq!(usage(scancode, MediaKeys::Guest), Some(sound));
++            assert_eq!(usage(scancode, MediaKeys::Host), None);
++        }
++        for (scancode, code) in playback {
++            assert_eq!(usage(scancode, MediaKeys::Shared), None);
++            assert_eq!(usage(scancode, MediaKeys::Guest), Some(code));
++            assert_eq!(usage(scancode, MediaKeys::Host), None);
++        }
++        for media in [MediaKeys::Shared, MediaKeys::Guest, MediaKeys::Host] {
++            assert_eq!(usage(4, media), Some(0x04), "a key of the keyboard's");
++            assert_eq!(usage(70, media), Some(0x46), "Print Screen");
++            assert_eq!(usage(257, media), None, "another of SDL's own");
++        }
++        assert_eq!(MediaKeys::default(), MediaKeys::Shared);
++    }
++
+     /// SDL's own scancodes, and those that name no key, are dropped
+     #[test]
+     fn keys_off_the_keyboard_page_are_dropped() {
 diff --git a/crates/reims-vgpu-window/src/native/sdl_thread/sdl.rs b/crates/reims-vgpu-window/src/native/sdl_thread/sdl.rs
-index 41fdfa289..223d14fae 100644
+index 41fdfa289..842baf84b 100644
 --- a/crates/reims-vgpu-window/src/native/sdl_thread/sdl.rs
 +++ b/crates/reims-vgpu-window/src/native/sdl_thread/sdl.rs
 @@ -33,6 +33,12 @@
@@ -283,7 +628,7 @@ index 41fdfa289..223d14fae 100644
      window.surface().set_target(Target(sdl));
      window.surface().set_visible(true);
      log::debug!(
-@@ -198,10 +209,115 @@ pub(crate) fn open(window: &Arc<Window>, borderless: bool, _taken: &[Frame]) ->
+@@ -198,10 +209,120 @@ pub(crate) fn open(window: &Arc<Window>, borderless: bool, _taken: &[Frame]) ->
                  .and_then(|callbacks| callbacks.beyond.clone()),
              callbacks.and_then(|callbacks| callbacks.motion),
          )),
@@ -341,23 +686,28 @@ index 41fdfa289..223d14fae 100644
 +
 +/// After each of the window's events, what Windows adds follows the window's state. With the
 +/// free pointer, the Windows keys are the guest's while the window has the keyboard and the
-+/// pointer is over the image (`crate::native::windows::superkey`). A full-screen window has its
-+/// bar (`crate::native::windows::bar`), a windowed one none.
++/// pointer is over the image (`crate::native::windows::superkey`); where the guest is given the
++/// system keys (`REIMS_VGPU_WINDOW_SYSTEM_KEYS`), those and the Windows keys are its while the
++/// window has the keyboard, the media keys among them. A full-screen window has its bar
++/// (`crate::native::windows::bar`), a windowed one none.
 +#[cfg(windows)]
 +pub(crate) fn after_event(shell: &mut Shell) {
 +    use crate::native::windows::{bar, superkey};
 +    // SAFETY: the window is SDL's, on this thread.
 +    let (id, flags) = unsafe { (SDL_GetWindowID(shell.sdl).0, SDL_GetWindowFlags(shell.sdl)) };
-+    let takes = shell.input.0.takes_super() && shell.is_over_image();
-+    if superkey::follow(id, takes) {
++    let full = (flags & SDL_WINDOW_FULLSCREEN).0 != 0;
++    let system = shell.input.0.takes_system(full);
++    let takes = system || (shell.input.0.takes_super() && shell.is_over_image());
++    shell.input.0.set_system(system);
++    if superkey::follow(id, takes, system) {
 +        log::debug!(
 +            target: "reims_vgpu_window",
-+            "window {:?}: the Windows keys are {}",
++            "window {:?}: the Windows keys are {}, the other system keys {}",
 +            shell.window.title(),
-+            if takes { "the guest's" } else { "the host's" }
++            if takes { "the guest's" } else { "the host's" },
++            if system { "the guest's" } else { "the host's" }
 +        );
 +    }
-+    let full = (flags & SDL_WINDOW_FULLSCREEN).0 != 0;
 +    if full != shell.os.bar {
 +        shell.os.bar = full;
 +        if full {
@@ -400,7 +750,7 @@ index 41fdfa289..223d14fae 100644
  /// Resizes a window following the guest's mode for `mode`, as it would open on its screen.
  pub(crate) fn follow(shell: &mut Shell, mode: (u16, u16), _taken: &[Frame]) {
      let size = windowed_size(shell.os.display, mode);
-@@ -212,6 +328,34 @@ pub(crate) fn follow(shell: &mut Shell, mode: (u16, u16), _taken: &[Frame]) {
+@@ -212,6 +333,34 @@ pub(crate) fn follow(shell: &mut Shell, mode: (u16, u16), _taken: &[Frame]) {
      }
  }
  
@@ -435,7 +785,7 @@ index 41fdfa289..223d14fae 100644
  /// The window's size in points and its pixels per point: SDL's sizes of it in points and in
  /// pixels, whose ratio is the scale, fractional ones included. `None` before it has a size.
  pub(crate) fn metrics(shell: &Shell) -> Option<((f64, f64), f64)> {
-@@ -312,13 +456,14 @@ pub(crate) fn input_event(shell: &mut Shell, kind: u32, event: &SDL_Event) -> bo
+@@ -312,13 +461,21 @@ pub(crate) fn input_event(shell: &mut Shell, kind: u32, event: &SDL_Event) -> bo
          k if k == SDL_EVENT_KEY_DOWN.0 || k == SDL_EVENT_KEY_UP.0 => {
              // SAFETY: a key event.
              let key = unsafe { event.key };
@@ -446,7 +796,14 @@ index 41fdfa289..223d14fae 100644
 -                    .key(usage, key.down, key.repeat)
 -                    .capture_changed
 -            })
-+            let Some(usage) = keymap::usb_usage(key.scancode.0) else {
++            // A key that comes up is the guest's if its down was: the keys' state lifts only
++            // what is down, whoever has the media keys by now.
++            let media = if key.down {
++                shell.input.0.media_keys()
++            } else {
++                keymap::MediaKeys::Guest
++            };
++            let Some(usage) = keymap::usage(key.scancode.0, media) else {
 +                return false;
 +            };
 +            let reaction = shell.input.0.key(usage, key.down, key.repeat);
@@ -457,7 +814,7 @@ index 41fdfa289..223d14fae 100644
          }
          _ => false,
      }
-@@ -444,6 +589,13 @@ fn grab_outcome(captured: bool, focused: bool, held: bool, refused: Option<&str>
+@@ -444,6 +601,13 @@ fn grab_outcome(captured: bool, focused: bool, held: bool, refused: Option<&str>
  /// The display ended: the window hides. SDL's window goes once the render thread has let go
  /// (`crate::sdl::shell::released`), never before.
  pub(crate) fn close(shell: &mut Shell) -> bool {
@@ -472,15 +829,18 @@ index 41fdfa289..223d14fae 100644
      unsafe { SDL_HideWindow(shell.sdl) };
      false
 diff --git a/crates/reims-vgpu-window/src/native/windows.rs b/crates/reims-vgpu-window/src/native/windows.rs
-index 793eda087..7b599f50d 100644
+index 793eda087..c7ad2eaef 100644
 --- a/crates/reims-vgpu-window/src/native/windows.rs
 +++ b/crates/reims-vgpu-window/src/native/windows.rs
-@@ -20,11 +20,22 @@
+@@ -20,11 +20,25 @@
  //!   system's shortcuts (the Windows key, Alt+Tab, Alt+Esc) before Windows does (read from SDL
  //!   3.4.18's code, `WIN_GrabKeyboard`). Windows calls the hook on that thread, so it is answered
  //!   between the thread's events and jobs.
 +//! - **The Windows keys** where a click does not capture ([`superkey`]): the guest's while the
 +//!   pointer is over the image, through a hook of the window's own that takes those keys alone.
++//! - **The system keys** where `REIMS_VGPU_WINDOW_SYSTEM_KEYS` asks: the same hook also takes
++//!   Tab, Esc, Print Screen and the media keys for the guest while the window has the keyboard,
++//!   or only while it is also full screen.
 +//! - **Full screen** has a bar at the screen's top ([`bar`]), and can be asked for by another
 +//!   program on the host ([`remote`]).
  //! - **The compositor's GPU**: Windows names none to a window's client ([`compositor_device`]),
@@ -1189,24 +1549,34 @@ index 000000000..536efe0ac
 +}
 diff --git a/crates/reims-vgpu-window/src/native/windows/superkey.rs b/crates/reims-vgpu-window/src/native/windows/superkey.rs
 new file mode 100644
-index 000000000..60658447d
+index 000000000..1db806e44
 --- /dev/null
 +++ b/crates/reims-vgpu-window/src/native/windows/superkey.rs
-@@ -0,0 +1,254 @@
+@@ -0,0 +1,321 @@
 +//! The Windows keys for the guest, where a click does not capture
 +//! (`REIMS_VGPU_WINDOW_FREE_POINTER`): while the window has the keyboard and the pointer is over
 +//! the image, the left and right Windows keys go to the guest, its Command keys, and Windows
 +//! opens no Start menu and takes none of its Windows-key shortcuts. Every other key of the host's
 +//! stays the host's (Alt+Tab, Ctrl+Esc), which SDL's keyboard grab would take too.
 +//!
++//! The system keys for the guest (`REIMS_VGPU_WINDOW_SYSTEM_KEYS`): while the window has the
++//! keyboard, or only while it is also full screen, the Windows keys go to the guest wherever the
++//! pointer is, and with them the other keys Windows acts on before a window sees them: Tab and
++//! Esc (Alt+Tab, Alt+Esc, Ctrl+Esc), Print Screen, which becomes the guest's screenshot chord
++//! (`super::super::sdl_thread::input`), and the media keys: volume up and down, mute,
++//! play/pause, next, previous and stop. Windows then changes no volume and tells no player of
++//! its own. A guest acts on the media keys where its VM has a consumer control for them (QEMU's
++//! `usb-media-keys`); from its USB keyboard alone a macOS guest takes only mute
++//! (`super::super::sdl_thread::keymap`).
++//!
 +//! A low-level keyboard hook on the UI thread, installed while a window takes the keys
 +//! ([`follow`]) or a key it took is still down. Windows calls it on that thread between its
-+//! events. A Windows key that goes down while a window takes them is kept from Windows and
++//! events. A key that goes down while a window takes it is kept from Windows and
 +//! pushed to that window as SDL's key event, which reaches the guest as any key does
 +//! (`super::super::sdl_thread::input`); its up goes the same way wherever the pointer is by
-+//! then, so the guest's Command key never sticks and Windows never sees an up without its down.
-+//! A key that went down outside stays the host's, up included. Win+L is Windows's own: no hook
-+//! sees it.
++//! then, so the guest's key never sticks and Windows never sees an up without its down.
++//! A key that went down outside stays the host's, up included. Win+L and Ctrl+Alt+Del are
++//! Windows's own: no hook sees them.
 +
 +use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering::Relaxed};
 +
@@ -1220,13 +1590,33 @@ index 000000000..60658447d
 +static REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 +/// SDL's ID of the window that takes the Windows keys; 0 for none.
 +static TARGET: AtomicU32 = AtomicU32::new(0);
-+/// For the left and the right Windows key: SDL's ID of the window its down went to, [`HOST`]
-+/// while it is down for the host, 0 while it is up.
-+static HELD: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
++/// SDL's ID of the window that takes the other system keys; 0 for none.
++static SYSTEM: AtomicU32 = AtomicU32::new(0);
++/// The keys the hook takes: the two Windows keys first, then the other system keys, the media
++/// keys last.
++const KEYS: [u32; 12] = [
++    VK_LWIN,
++    VK_RWIN,
++    VK_TAB,
++    VK_ESCAPE,
++    VK_SNAPSHOT,
++    VK_VOLUME_MUTE,
++    VK_VOLUME_DOWN,
++    VK_VOLUME_UP,
++    VK_MEDIA_NEXT_TRACK,
++    VK_MEDIA_PREV_TRACK,
++    VK_MEDIA_STOP,
++    VK_MEDIA_PLAY_PAUSE,
++];
++/// How many of [`KEYS`], from the first, are the Windows keys.
++const WINDOWS_KEYS: usize = 2;
++/// For each of [`KEYS`]: SDL's ID of the window its down went to, [`HOST`] while it is down for
++/// the host, 0 while it is up.
++static HELD: [AtomicU32; KEYS.len()] = [const { AtomicU32::new(0) }; KEYS.len()];
 +/// What [`HELD`] says of a key that went down for the host. SDL gives no window this ID.
 +const HOST: u32 = u32::MAX;
 +
-+/// What the hook does with a Windows key going down (`down`) or up.
++/// What the hook does with one of its keys going down (`down`) or up.
 +#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 +enum Step {
 +    /// The host's: passed on.
@@ -1240,7 +1630,7 @@ index 000000000..60658447d
 +    },
 +}
 +
-+/// What becomes of a Windows key event: `target` takes the keys (0 for none), and `held` is
++/// What becomes of a key event: `target` takes the key (0 for none), and `held` is
 +/// where the key's down went ([`HELD`]). The step, and what `held` is from then on. A key stays
 +/// with whoever got its down, repeats and up included, wherever the pointer goes meanwhile.
 +fn step(down: bool, target: u32, held: u32) -> (Step, u32) {
@@ -1271,21 +1661,30 @@ index 000000000..60658447d
 +    }
 +}
 +
-+/// Window `window` (SDL's ID) takes the Windows keys (`takes`) or no longer does: whether that
-+/// changed. The hook is installed while any window takes them or a key is still down in the
-+/// guest, and removed otherwise.
-+pub(crate) fn follow(window: u32, takes: bool) -> bool {
-+    let target = TARGET.load(Relaxed);
-+    let changed = if takes && target != window {
-+        TARGET.store(window, Relaxed);
++/// Window `window` takes the keys `target` is of (`takes`) or no longer does: whether that
++/// changed.
++fn aim(target: &AtomicU32, window: u32, takes: bool) -> bool {
++    let now = target.load(Relaxed);
++    if takes && now != window {
++        target.store(window, Relaxed);
 +        true
-+    } else if !takes && target == window {
-+        TARGET.store(0, Relaxed);
++    } else if !takes && now == window {
++        target.store(0, Relaxed);
 +        true
 +    } else {
 +        false
-+    };
-+    let wanted = TARGET.load(Relaxed) != 0 || HELD.iter().any(|held| held.load(Relaxed) != 0);
++    }
++}
++
++/// Window `window` (SDL's ID) takes the Windows keys (`takes`) and the other system keys
++/// (`system`), or no longer does: whether either changed. The hook is installed while any
++/// window takes any of them or a key is still down in the guest, and removed otherwise.
++pub(crate) fn follow(window: u32, takes: bool, system: bool) -> bool {
++    // Both are set, with no short circuit.
++    let changed = aim(&TARGET, window, takes) | aim(&SYSTEM, window, system);
++    let wanted = TARGET.load(Relaxed) != 0
++        || SYSTEM.load(Relaxed) != 0
++        || HELD.iter().any(|held| held.load(Relaxed) != 0);
 +    let hook = HOOK.load(Relaxed);
 +    if wanted && hook == 0 {
 +        // SAFETY: the procedure is this module's, for the process's lifetime; a null module name
@@ -1302,7 +1701,7 @@ index 000000000..60658447d
 +        if installed.is_null() && !REFUSED.swap(true, Relaxed) {
 +            log::warn!(
 +                target: "reims_vgpu_window",
-+                "no keyboard hook: the Windows keys stay the host's"
++                "no keyboard hook: the Windows keys and the system keys stay the host's"
 +            );
 +        }
 +        HOOK.store(installed as isize, Relaxed);
@@ -1321,25 +1720,25 @@ index 000000000..60658447d
 +        // host, which never saw its down.
 +        let _ = held.compare_exchange(window, 0, Relaxed, Relaxed);
 +    }
-+    follow(window, false);
++    follow(window, false, false);
 +}
 +
-+/// The hook: a Windows key is the guest's or the host's ([`step`]).
++/// The hook: one of [`KEYS`] is the guest's or the host's ([`step`]).
 +unsafe extern "system" fn hook_proc(code: i32, wparam: usize, lparam: isize) -> isize {
 +    if code == HC_ACTION {
 +        // SAFETY: for `HC_ACTION` Windows hands a `KBDLLHOOKSTRUCT`, valid for the call.
 +        let key = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
-+        let side = match key.vkCode {
-+            VK_LWIN => Some(0),
-+            VK_RWIN => Some(1),
-+            _ => None,
-+        };
-+        if let Some(side) = side {
++        if let Some(index) = KEYS.iter().position(|&vk| vk == key.vkCode) {
++            let target = if index < WINDOWS_KEYS {
++                &TARGET
++            } else {
++                &SYSTEM
++            };
 +            let down = matches!(wparam as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-+            let (step, held) = step(down, TARGET.load(Relaxed), HELD[side].load(Relaxed));
-+            HELD[side].store(held, Relaxed);
++            let (step, held) = step(down, target.load(Relaxed), HELD[index].load(Relaxed));
++            HELD[index].store(held, Relaxed);
 +            if let Step::Send { window, repeat } = step {
-+                push(window, side, down, repeat);
++                push(window, scancode(index), down, repeat);
 +                return 1;
 +            }
 +        }
@@ -1348,9 +1747,26 @@ index 000000000..60658447d
 +    unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
 +}
 +
-+/// Pushes the left (`side` 0) or right Windows key going down or up to window `window` as SDL's
-+/// key event.
-+fn push(window: u32, side: usize, down: bool, repeat: bool) {
++/// SDL's scancode of the key at `index` of [`KEYS`].
++fn scancode(index: usize) -> SDL_Scancode {
++    match KEYS[index] {
++        VK_LWIN => SDL_SCANCODE_LGUI,
++        VK_RWIN => SDL_SCANCODE_RGUI,
++        VK_TAB => SDL_SCANCODE_TAB,
++        VK_ESCAPE => SDL_SCANCODE_ESCAPE,
++        VK_SNAPSHOT => SDL_SCANCODE_PRINTSCREEN,
++        VK_VOLUME_MUTE => SDL_SCANCODE_MUTE,
++        VK_VOLUME_DOWN => SDL_SCANCODE_VOLUMEDOWN,
++        VK_VOLUME_UP => SDL_SCANCODE_VOLUMEUP,
++        VK_MEDIA_NEXT_TRACK => SDL_SCANCODE_MEDIA_NEXT_TRACK,
++        VK_MEDIA_PREV_TRACK => SDL_SCANCODE_MEDIA_PREVIOUS_TRACK,
++        VK_MEDIA_STOP => SDL_SCANCODE_MEDIA_STOP,
++        _ => SDL_SCANCODE_MEDIA_PLAY_PAUSE,
++    }
++}
++
++/// Pushes the key of `scancode` going down or up to window `window` as SDL's key event.
++fn push(window: u32, scancode: SDL_Scancode, down: bool, repeat: bool) {
 +    // SAFETY: an all-zero key event is a valid one to fill.
 +    let mut key: SDL_KeyboardEvent = unsafe { std::mem::zeroed() };
 +    key.r#type = if down {
@@ -1361,11 +1777,7 @@ index 000000000..60658447d
 +    // SAFETY: SDL's clock, read on its thread.
 +    key.timestamp = unsafe { SDL_GetTicksNS() };
 +    key.windowID = SDL_WindowID(window);
-+    key.scancode = if side == 0 {
-+        SDL_SCANCODE_LGUI
-+    } else {
-+        SDL_SCANCODE_RGUI
-+    };
++    key.scancode = scancode;
 +    key.down = down;
 +    key.repeat = repeat;
 +    // SAFETY: as above.
@@ -1436,6 +1848,21 @@ index 000000000..60658447d
 +        );
 +    }
 +
++    /// Each of the hook's keys has a scancode the guest is sent a usage for while it has the
++    /// system keys: the Windows keys, Tab, Esc, Print Screen, the three sound keys, and the
++    /// playback keys by the codes QEMU reads them from
++    #[test]
++    fn every_key_has_a_scancode_the_guest_is_sent_a_usage_for() {
++        use crate::native::sdl_thread::keymap::{MediaKeys, usage};
++        let usages: Vec<Option<u16>> = (0..KEYS.len())
++            .map(|index| usage(scancode(index).0, MediaKeys::Guest))
++            .collect();
++        let expected = [
++            0xE3, 0xE7, 0x2B, 0x29, 0x46, 0x7F, 0x81, 0x80, 0xEB, 0xEA, 0xE9, 0xE8,
++        ];
++        assert_eq!(usages, expected.map(Some).to_vec());
++    }
++
 +    /// A Windows key that went down for the host stays the host's, its repeats and its up,
 +    /// though the pointer enters the image before it comes up
 +    #[test]
@@ -1449,10 +1876,10 @@ index 000000000..60658447d
 +}
 diff --git a/crates/reims-vgpu-window/src/native/windows/win32.rs b/crates/reims-vgpu-window/src/native/windows/win32.rs
 new file mode 100644
-index 000000000..8aa6742d1
+index 000000000..a7fa8eb5e
 --- /dev/null
 +++ b/crates/reims-vgpu-window/src/native/windows/win32.rs
-@@ -0,0 +1,293 @@
+@@ -0,0 +1,313 @@
 +//! The Win32 calls the window makes itself, beside SDL's: a low-level keyboard hook
 +//! (`super::superkey`), a small window of its own (`super::bar`) and a registered message
 +//! (`super::remote`). Declared here as Windows documents them, so the crate takes no dependency
@@ -1594,6 +2021,26 @@ index 000000000..8aa6742d1
 +pub(crate) const VK_LWIN: u32 = 0x5B;
 +/// `VK_RWIN`.
 +pub(crate) const VK_RWIN: u32 = 0x5C;
++/// `VK_TAB`.
++pub(crate) const VK_TAB: u32 = 0x09;
++/// `VK_ESCAPE`.
++pub(crate) const VK_ESCAPE: u32 = 0x1B;
++/// `VK_SNAPSHOT`: Print Screen.
++pub(crate) const VK_SNAPSHOT: u32 = 0x2C;
++/// `VK_VOLUME_MUTE`.
++pub(crate) const VK_VOLUME_MUTE: u32 = 0xAD;
++/// `VK_VOLUME_DOWN`.
++pub(crate) const VK_VOLUME_DOWN: u32 = 0xAE;
++/// `VK_VOLUME_UP`.
++pub(crate) const VK_VOLUME_UP: u32 = 0xAF;
++/// `VK_MEDIA_NEXT_TRACK`.
++pub(crate) const VK_MEDIA_NEXT_TRACK: u32 = 0xB0;
++/// `VK_MEDIA_PREV_TRACK`.
++pub(crate) const VK_MEDIA_PREV_TRACK: u32 = 0xB1;
++/// `VK_MEDIA_STOP`.
++pub(crate) const VK_MEDIA_STOP: u32 = 0xB2;
++/// `VK_MEDIA_PLAY_PAUSE`.
++pub(crate) const VK_MEDIA_PLAY_PAUSE: u32 = 0xB3;
 +
 +/// `WM_PAINT`.
 +pub(crate) const WM_PAINT: u32 = 0x000F;

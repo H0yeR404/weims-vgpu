@@ -51,6 +51,8 @@ public partial class MainWindow : Window
     void UpdateCapability()
     {
         FreePointer.IsEnabled = vm.Engine.SupportsFreePointer;
+        SystemKeys.IsEnabled = vm.Engine.SupportsSystemKeys;
+        SystemKeysHint.SetResourceReference(TextBlock.TextProperty, SystemKeys.IsEnabled ? "K5" : "K6");
         FullScreenButton.Visibility = vm.Engine.SupportsFullScreen ? Visibility.Visible : Visibility.Collapsed;
         string keys = vm.Engine.SupportsSuperKey
             ? Text.Get("鼠标在虚拟机画面内时 Win 键交给 macOS（即 Command 键），其余 Windows 快捷键照常可用", "while the pointer is inside the VM the Windows key goes to macOS as Command, and Windows keeps its other shortcuts")

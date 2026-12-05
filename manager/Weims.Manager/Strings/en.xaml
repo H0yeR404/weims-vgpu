@@ -256,4 +256,13 @@
 <sys:String x:Key="Mac5">Which Mac macOS takes this VM for. It can be changed later on the Hardware &amp; Network page. Boot files of your own (below) say it themselves.</sys:String>
 <sys:String x:Key="G21">Copy and paste files between Windows and macOS</sys:String>
 <sys:String x:Key="G22">Files and folders copied in Windows are pasted in macOS straight from this PC, at any size. Those copied in macOS are fetched when you leave the VM's window, up to 256 MiB at a time, and can be pasted in Windows once they are here; for more, use a shared folder.</sys:String>
+<sys:String x:Key="K1">System keys</sys:String>
+<sys:String x:Key="K2">Keep for Windows</sys:String>
+<sys:String x:Key="K3">To macOS while the VM window is active</sys:String>
+<sys:String x:Key="K4">To macOS in full screen only</sys:String>
+<sys:String x:Key="K5">The keys that go to macOS: the Windows keys, Alt+Tab, Alt+Esc, Ctrl+Esc, PrtSc, and volume up, volume down, mute, play/pause, previous, next and stop. PrtSc becomes the macOS screenshot shortcut ⌘⇧5; macOS acts on the volume and playback keys itself, and the volume and the players of Windows are left as they are. The brightness keys stay with Windows; Ctrl+Alt+Del and Win+L are always Windows's. While macOS has the keys, Alt+Tab does not leave the VM: click another window, or press Ctrl+Alt+Enter to leave full screen.</sys:String>
+<sys:String x:Key="K6">This runtime cannot give the system keys to the VM. Update the runtime to use this.</sys:String>
+<sys:String x:Key="A1">SOUND</sys:String>
+<sys:String x:Key="A2">Give the VM this PC's microphone</sys:String>
+<sys:String x:Key="A3">When on, macOS records from Windows' default recording device; when off, macOS records silence. Each app in macOS still asks for microphone access the first time it records. Where Windows has no recording device or no output device, the VM starts as usual and records silence.</sys:String>
 </ResourceDictionary>

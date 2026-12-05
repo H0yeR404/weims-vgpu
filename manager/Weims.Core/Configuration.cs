@@ -57,6 +57,17 @@ public sealed class VmConfig : Observable, IDataErrorInfo
         && (!int.TryParse(SshPortInput, out var n) || n < 1024 || n > 65535) ? Text.Get("请输入 1024–65535 的整数端口。", "Enter an integer port between 1024 and 65535.") : "";
     public bool Borderless { get => Data["borderless"]?.GetValue<bool>() ?? false; set => Write("borderless", value); }
     public bool FreePointer { get => Data["free_pointer"]?.GetValue<bool>() ?? false; set => Write("free_pointer", value); }
+    /// <summary>
+    /// When the keys Windows acts on itself (the Windows keys, Alt+Tab, Alt+Esc, Ctrl+Esc, Print Screen, and
+    /// the volume, mute and playback keys) go to the guest: "host" never, "focused" while the VM's window has
+    /// the keyboard, "fullscreen" only while it is also full screen. A VM that is given them gets a USB
+    /// consumer control for the media keys (LaunchPlan), since macOS does not act on the volume keys of a USB
+    /// keyboard's own page. A configuration without the key reads "host", which is what every version before
+    /// this one did.
+    /// </summary>
+    public string SystemKeys { get => ReadText("system_keys", "host"); set => Write("system_keys", value); }
+    /// <summary>The guest records from Windows' default recording device. Off, it records silence.</summary>
+    public bool Microphone { get => Data["microphone"] is JsonValue v && v.TryGetValue<bool>(out var on) && on; set => Write("microphone", value); }
     public string Recovery { get => ReadText("recovery_image"); set => Write("recovery_image", value); }
     public bool RecoveryAttached { get => Data["recovery_attached"]?.GetValue<bool>() ?? false; set => Write("recovery_attached", value); }
     // Guest Tools. All of these keys are optional: a configuration without them behaves exactly as before,
@@ -102,6 +113,10 @@ public sealed class VmConfig : Observable, IDataErrorInfo
             throw new InvalidDataException(Text.Get("SSH 转发端口应为 1024–65535 之间的整数。", "The SSH forwarding port must be an integer between 1024 and 65535."));
         if (!Integration.InRange(IntegrationPort))
             throw new InvalidDataException(Text.Get($"集成端口应在 {Integration.PortBase}–{Integration.PortBase + Integration.PortCount - 1} 之间。", $"The integration port must be between {Integration.PortBase} and {Integration.PortBase + Integration.PortCount - 1}."));
+        if (SystemKeys is not ("host" or "focused" or "fullscreen"))
+            throw new InvalidDataException(Text.Get("system_keys 应为 host、focused 或 fullscreen。", "system_keys must be host, focused or fullscreen."));
+        if (Data["microphone"] is { } microphone && (microphone is not JsonValue mic || !mic.TryGetValue<bool>(out _)))
+            throw new InvalidDataException(Text.Get("microphone 应为 true 或 false。", "microphone must be true or false."));
         if (ClipboardMode is not ("off" or "text"))
             throw new InvalidDataException(Text.Get("剪贴板模式应为 off 或 text。", "Clipboard mode must be off or text."));
         if (Data["clipboard_files"] is { } pasteFiles && (pasteFiles is not JsonValue flag || !flag.TryGetValue<bool>(out _)))
@@ -147,6 +162,10 @@ public sealed class EngineSettings : Observable
     public bool SupportsFullScreen => Has("full-screen");
     /// <summary>With the free pointer, the Windows keys go to the guest while the pointer is over the VM's image.</summary>
     public bool SupportsSuperKey => Has("super-key");
+    /// <summary>The display window reads REIMS_VGPU_WINDOW_SYSTEM_KEYS (VmConfig.SystemKeys).</summary>
+    public bool SupportsSystemKeys => Has("system-keys");
+    /// <summary>QEMU has the usb-media-keys device, a consumer control the keyboard's media keys go to.</summary>
+    public bool SupportsMediaKeys => Has("media-keys");
     /// <summary>The runtime's reims-util makes boot images for every model in MacModel.Choices, not upstream's two alone.</summary>
     public bool SupportsMacModels => Has("mac-models");
     /// <summary>

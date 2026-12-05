@@ -1,0 +1,505 @@
+diff --git a/hw/input/hid.c b/hw/input/hid.c
+index 0f28827..29057fd 100644
+--- a/hw/input/hid.c
++++ b/hw/input/hid.c
+@@ -221,6 +221,20 @@ static void hid_pointer_sync(DeviceState *dev)
+     }
+ }
+ 
++/* The taker of the keyboards' media keys, if any (hid_set_media_keys()) */
++static HIDMediaKeys *media_keys;
++static void *media_keys_opaque;
++
++bool hid_set_media_keys(HIDMediaKeys *take, void *opaque)
++{
++    if (take && media_keys) {
++        return false;
++    }
++    media_keys = take;
++    media_keys_opaque = take ? opaque : NULL;
++    return true;
++}
++
+ static void hid_keyboard_event(DeviceState *dev, QemuConsole *src,
+                                QemuInputEvent *evt)
+ {
+@@ -228,6 +242,10 @@ static void hid_keyboard_event(DeviceState *dev, QemuConsole *src,
+     int scancodes[3], i, count;
+     int slot;
+ 
++    if (media_keys &&
++        media_keys(media_keys_opaque, evt->key.key, evt->key.down)) {
++        return;
++    }
+     count = qemu_input_linux_to_scancode(evt->key.key, evt->key.down,
+                                          scancodes);
+     if (hs->n + count > QUEUE_LENGTH) {
+diff --git a/hw/usb/Kconfig b/hw/usb/Kconfig
+index afe8352..f0db3d7 100644
+--- a/hw/usb/Kconfig
++++ b/hw/usb/Kconfig
+@@ -77,6 +77,11 @@ config USB_TABLET_VMAPPLE
+     default y
+     depends on USB
+ 
++config USB_MEDIA_KEYS
++    bool
++    default y
++    depends on USB
++
+ config USB_STORAGE_CORE
+     bool
+     depends on USB
+diff --git a/hw/usb/dev-media-keys.c b/hw/usb/dev-media-keys.c
+new file mode 100644
+index 0000000..7b547af
+--- /dev/null
++++ b/hw/usb/dev-media-keys.c
+@@ -0,0 +1,411 @@
++/*
++ * USB media keys: a HID consumer control
++ *
++ * The keys a keyboard has for sound and playback (volume up and down, mute,
++ * play/pause, next, previous, stop, eject) are usages of HID's Consumer
++ * page, which a keyboard sends in a collection of its own, beside the one
++ * of its keys.  usb-kbd has the Keyboard page only.  That page has usages
++ * for three of them (Mute, Volume Up, Volume Down), and a macOS guest acts
++ * on the Mute and on neither volume usage: with macOS 26.7.2, usb-kbd's
++ * Mute raised the volume display, muted, and its Volume Up and Volume Down
++ * raised nothing and left the volume as it was (2026-12-05).
++ *
++ * This device is a keyboard's consumer control as a USB device of its own,
++ * which a guest's HID driver reads as it reads a keyboard's media keys.  It
++ * takes no input of its own.  While one is plugged in and configured, the
++ * keyboard hands it each media key in place of queueing it
++ * (hid_set_media_keys(), hw/input/hid.c), wherever the key came from: a
++ * display's window, or QMP's send-key and input-send-event.  Without one the
++ * keyboard keeps them, as before.
++ *
++ * The input report is one usage of the Consumer page in 16 bits, 0 for no
++ * key: one key at a time, the one last pressed.  A key held stays in the
++ * report, and the guest repeats it.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qapi/error.h"
++#include "hw/usb/usb.h"
++#include "hw/usb/hid.h"
++#include "hw/input/hid.h"
++#include "migration/vmstate.h"
++#include "qemu/bswap.h"
++#include "qemu/module.h"
++#include "desc.h"
++#include "qom/object.h"
++#include "standard-headers/linux/input-event-codes.h"
++
++#define MEDIA_KEYS_QUEUE_LENGTH 16
++#define MEDIA_KEYS_REPORT_SIZE 2
++
++struct USBMediaKeysState {
++    USBDevice dev;
++    USBEndpoint *intr;
++
++    /* The usage of the key that is down, 0 for none */
++    uint16_t down;
++    /* The reports the guest has not read, the oldest at queue_head */
++    uint16_t queue[MEDIA_KEYS_QUEUE_LENGTH];
++    uint32_t queue_head;
++    uint32_t queue_count;
++
++    uint8_t idle;
++};
++
++#define TYPE_USB_MEDIA_KEYS "usb-media-keys"
++OBJECT_DECLARE_SIMPLE_TYPE(USBMediaKeysState, USB_MEDIA_KEYS)
++
++enum {
++    STR_MANUFACTURER = 1,
++    STR_PRODUCT,
++    STR_SERIALNUMBER,
++    STR_CONFIG,
++};
++
++static const USBDescStrings desc_strings = {
++    [STR_MANUFACTURER] = "QEMU",
++    [STR_PRODUCT]      = "QEMU USB Media Keys",
++    [STR_SERIALNUMBER] = "1",
++    [STR_CONFIG]       = "HID Consumer Control",
++};
++
++static const uint8_t media_keys_report_descriptor[] = {
++    0x05, 0x0c,             /* Usage Page (Consumer) */
++    0x09, 0x01,             /* Usage (Consumer Control) */
++    0xa1, 0x01,             /* Collection (Application) */
++    0x15, 0x00,             /*   Logical Minimum (0) */
++    0x26, 0xff, 0x03,       /*   Logical Maximum (0x3ff) */
++    0x19, 0x00,             /*   Usage Minimum (0) */
++    0x2a, 0xff, 0x03,       /*   Usage Maximum (0x3ff) */
++    0x75, 0x10,             /*   Report Size (16) */
++    0x95, 0x01,             /*   Report Count (1) */
++    0x81, 0x00,             /*   Input (Data, Array) */
++    0xc0,                   /* End Collection */
++};
++
++static const uint8_t desc_hid_media_keys[] = {
++    0x09,          /*  u8  bLength */
++    USB_DT_HID,    /*  u8  bDescriptorType */
++    0x11, 0x01,    /*  u16 HID_class */
++    0x00,          /*  u8  country_code */
++    0x01,          /*  u8  num_descriptors */
++    USB_DT_REPORT, /*  u8  type: Report */
++    sizeof(media_keys_report_descriptor), 0, /*  u16 len */
++};
++
++static const USBDescIface desc_iface_media_keys_full = {
++    .bInterfaceNumber              = 0,
++    .bNumEndpoints                 = 1,
++    .bInterfaceClass               = USB_CLASS_HID,
++    .ndesc                         = 1,
++    .descs = (USBDescOther[]) {
++        { .data = desc_hid_media_keys },
++    },
++    .eps = (USBDescEndpoint[]) {
++        {
++            .bEndpointAddress      = USB_DIR_IN | 0x01,
++            .bmAttributes          = USB_ENDPOINT_XFER_INT,
++            .wMaxPacketSize        = 8,
++            .bInterval             = 0x0a,
++        },
++    },
++};
++
++static const USBDescIface desc_iface_media_keys = {
++    .bInterfaceNumber              = 0,
++    .bNumEndpoints                 = 1,
++    .bInterfaceClass               = USB_CLASS_HID,
++    .ndesc                         = 1,
++    .descs = (USBDescOther[]) {
++        { .data = desc_hid_media_keys },
++    },
++    .eps = (USBDescEndpoint[]) {
++        {
++            .bEndpointAddress      = USB_DIR_IN | 0x01,
++            .bmAttributes          = USB_ENDPOINT_XFER_INT,
++            .wMaxPacketSize        = 8,
++            .bInterval             = 7, /* 2 ^ (7 - 1) * 125 usecs = 8 ms */
++        },
++    },
++};
++
++static const USBDescDevice desc_device_media_keys_full = {
++    .bcdUSB                        = 0x0110,
++    .bMaxPacketSize0               = 8,
++    .bNumConfigurations            = 1,
++    .confs = (USBDescConfig[]) {
++        {
++            .bNumInterfaces        = 1,
++            .bConfigurationValue   = 1,
++            .iConfiguration        = STR_CONFIG,
++            .bmAttributes          = USB_CFG_ATT_ONE,
++            .bMaxPower             = 50,
++            .nif = 1,
++            .ifs = &desc_iface_media_keys_full,
++        },
++    },
++};
++
++static const USBDescDevice desc_device_media_keys = {
++    .bcdUSB                        = 0x0200,
++    .bMaxPacketSize0               = 64,
++    .bNumConfigurations            = 1,
++    .confs = (USBDescConfig[]) {
++        {
++            .bNumInterfaces        = 1,
++            .bConfigurationValue   = 1,
++            .iConfiguration        = STR_CONFIG,
++            .bmAttributes          = USB_CFG_ATT_ONE,
++            .bMaxPower             = 50,
++            .nif = 1,
++            .ifs = &desc_iface_media_keys,
++        },
++    },
++};
++
++static const USBDesc desc_media_keys = {
++    .id = {
++        /* The IDs of QEMU's other HID devices */
++        .idVendor          = 0x0627,
++        .idProduct         = 0x0001,
++        .bcdDevice         = 0,
++        .iManufacturer     = STR_MANUFACTURER,
++        .iProduct          = STR_PRODUCT,
++        .iSerialNumber     = STR_SERIALNUMBER,
++    },
++    .full = &desc_device_media_keys_full,
++    .high = &desc_device_media_keys,
++    .str  = desc_strings,
++};
++
++/* The Consumer page's usage of a key, by its Linux code; 0 for another key. */
++static uint16_t media_keys_usage(unsigned int lnx)
++{
++    switch (lnx) {
++    case KEY_MUTE:
++        return 0x00e2; /* Mute */
++    case KEY_VOLUMEUP:
++        return 0x00e9; /* Volume Increment */
++    case KEY_VOLUMEDOWN:
++        return 0x00ea; /* Volume Decrement */
++    case KEY_PLAYPAUSE:
++        return 0x00cd; /* Play/Pause */
++    case KEY_NEXTSONG:
++        return 0x00b5; /* Scan Next Track */
++    case KEY_PREVIOUSSONG:
++        return 0x00b6; /* Scan Previous Track */
++    case KEY_STOPCD:
++        return 0x00b7; /* Stop */
++    case KEY_EJECTCD:
++        return 0x00b8; /* Eject */
++    default:
++        return 0;
++    }
++}
++
++/*
++ * Queues a report for the guest.  Where the guest has not read sixteen, the
++ * newest of them is replaced, so that the last report it reads is always
++ * the keys as they are.
++ */
++static void media_keys_enqueue(USBMediaKeysState *s, uint16_t usage)
++{
++    uint32_t at;
++
++    if (s->queue_count == MEDIA_KEYS_QUEUE_LENGTH) {
++        s->queue_count--;
++    }
++    at = (s->queue_head + s->queue_count) % MEDIA_KEYS_QUEUE_LENGTH;
++    s->queue[at] = usage;
++    s->queue_count++;
++    usb_wakeup(s->intr, 0);
++}
++
++/*
++ * The keyboard's media key, which this device takes or leaves to the
++ * keyboard (hid_set_media_keys()).  A key goes down here once the guest has
++ * configured the device, so that a guest that does not read it, as firmware,
++ * has the keyboard's own usages as before.  A key comes up here only if it
++ * went down here: the keyboard gets the release of what it was given.
++ */
++static bool media_keys_take(void *opaque, unsigned int lnx, bool down)
++{
++    USBMediaKeysState *s = opaque;
++    uint16_t usage = media_keys_usage(lnx);
++
++    if (!usage) {
++        return false;
++    }
++    if (!down) {
++        if (s->down != usage) {
++            return false;
++        }
++        s->down = 0;
++        media_keys_enqueue(s, 0);
++        return true;
++    }
++    if (!s->dev.attached || !s->dev.configuration) {
++        return false;
++    }
++    /* A key that is down already is the host's repeat of it. */
++    if (s->down != usage) {
++        s->down = usage;
++        media_keys_enqueue(s, usage);
++    }
++    return true;
++}
++
++static void usb_media_keys_handle_reset(USBDevice *dev)
++{
++    USBMediaKeysState *s = USB_MEDIA_KEYS(dev);
++
++    s->down = 0;
++    s->queue_head = 0;
++    s->queue_count = 0;
++    s->idle = 0;
++}
++
++static void usb_media_keys_handle_control(USBDevice *dev, USBPacket *p,
++                                          int request, int value, int index,
++                                          int length, uint8_t *data)
++{
++    USBMediaKeysState *s = USB_MEDIA_KEYS(dev);
++    uint8_t type = value >> 8;
++    int ret;
++
++    ret = usb_desc_handle_control(dev, p, request, value, index, length, data);
++    if (ret >= 0) {
++        return;
++    }
++
++    switch (request) {
++    case InterfaceRequest | USB_REQ_GET_DESCRIPTOR:
++        if (type != USB_DT_REPORT) {
++            goto fail;
++        }
++        length = MIN(length, sizeof(media_keys_report_descriptor));
++        memcpy(data, media_keys_report_descriptor, length);
++        p->actual_length = length;
++        break;
++    case HID_GET_REPORT:
++        /* The input report, which has no ID */
++        if (type != 1 || length < MEDIA_KEYS_REPORT_SIZE) {
++            goto fail;
++        }
++        stw_le_p(data, s->down);
++        p->actual_length = MEDIA_KEYS_REPORT_SIZE;
++        break;
++    case HID_GET_IDLE:
++        data[0] = s->idle;
++        p->actual_length = 1;
++        break;
++    case HID_SET_IDLE:
++        s->idle = value >> 8;
++        break;
++    default:
++    fail:
++        p->status = USB_RET_STALL;
++        break;
++    }
++}
++
++static void usb_media_keys_handle_data(USBDevice *dev, USBPacket *p)
++{
++    USBMediaKeysState *s = USB_MEDIA_KEYS(dev);
++    uint8_t buf[MEDIA_KEYS_REPORT_SIZE];
++
++    if (p->pid != USB_TOKEN_IN || p->ep->nr != 1) {
++        p->status = USB_RET_STALL;
++        return;
++    }
++    if (!s->queue_count) {
++        p->status = USB_RET_NAK;
++        return;
++    }
++    stw_le_p(buf, s->queue[s->queue_head]);
++    s->queue_head = (s->queue_head + 1) % MEDIA_KEYS_QUEUE_LENGTH;
++    s->queue_count--;
++    usb_packet_copy(p, buf, MIN(sizeof(buf), p->iov.size));
++}
++
++static void usb_media_keys_unrealize(USBDevice *dev)
++{
++    hid_set_media_keys(NULL, NULL);
++}
++
++static void usb_media_keys_realize(USBDevice *dev, Error **errp)
++{
++    USBMediaKeysState *s = USB_MEDIA_KEYS(dev);
++
++    /* A device that fails to realize is freed, not unrealized. */
++    if (!hid_set_media_keys(media_keys_take, s)) {
++        error_setg(errp, "another " TYPE_USB_MEDIA_KEYS
++                   " device has the keyboard's media keys");
++        return;
++    }
++    dev->usb_desc = &desc_media_keys;
++    usb_desc_create_serial(dev);
++    usb_desc_init(dev);
++    s->intr = usb_ep_get(dev, USB_TOKEN_IN, 1);
++}
++
++static int usb_media_keys_post_load(void *opaque, int version_id)
++{
++    USBMediaKeysState *s = opaque;
++
++    if (s->queue_head >= MEDIA_KEYS_QUEUE_LENGTH ||
++        s->queue_count > MEDIA_KEYS_QUEUE_LENGTH) {
++        return -EINVAL;
++    }
++    return 0;
++}
++
++static const VMStateDescription vmstate_usb_media_keys = {
++    .name = "usb-media-keys",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .post_load = usb_media_keys_post_load,
++    .fields = (const VMStateField[]) {
++        VMSTATE_USB_DEVICE(dev, USBMediaKeysState),
++        VMSTATE_UINT16(down, USBMediaKeysState),
++        VMSTATE_UINT16_ARRAY(queue, USBMediaKeysState,
++                             MEDIA_KEYS_QUEUE_LENGTH),
++        VMSTATE_UINT32(queue_head, USBMediaKeysState),
++        VMSTATE_UINT32(queue_count, USBMediaKeysState),
++        VMSTATE_UINT8(idle, USBMediaKeysState),
++        VMSTATE_END_OF_LIST()
++    }
++};
++
++static void usb_media_keys_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    USBDeviceClass *uc = USB_DEVICE_CLASS(klass);
++
++    uc->product_desc   = "QEMU USB Media Keys";
++    uc->realize        = usb_media_keys_realize;
++    uc->unrealize      = usb_media_keys_unrealize;
++    uc->handle_reset   = usb_media_keys_handle_reset;
++    uc->handle_control = usb_media_keys_handle_control;
++    uc->handle_data    = usb_media_keys_handle_data;
++    uc->handle_attach  = usb_desc_attach;
++    dc->desc = "USB media keys (HID consumer control)";
++    dc->vmsd = &vmstate_usb_media_keys;
++    set_bit(DEVICE_CATEGORY_INPUT, dc->categories);
++}
++
++static const TypeInfo usb_media_keys_info = {
++    .name          = TYPE_USB_MEDIA_KEYS,
++    .parent        = TYPE_USB_DEVICE,
++    .instance_size = sizeof(USBMediaKeysState),
++    .class_init    = usb_media_keys_class_init,
++};
++
++static void usb_media_keys_register_types(void)
++{
++    type_register_static(&usb_media_keys_info);
++}
++
++type_init(usb_media_keys_register_types)
+diff --git a/hw/usb/meson.build b/hw/usb/meson.build
+index 35c3837..0923bb1 100644
+--- a/hw/usb/meson.build
++++ b/hw/usb/meson.build
+@@ -39,6 +39,7 @@ system_ss.add(when: 'CONFIG_USB_HUB', if_true: files('dev-hub.c'))
+ system_ss.add(when: 'CONFIG_USB_HID', if_true: files('dev-hid.c'))
+ system_ss.add(when: 'CONFIG_USB_TABLET_WACOM', if_true: files('dev-wacom.c'))
+ system_ss.add(when: 'CONFIG_USB_TABLET_VMAPPLE', if_true: files('dev-vmapple-tablet.c'))
++system_ss.add(when: 'CONFIG_USB_MEDIA_KEYS', if_true: files('dev-media-keys.c'))
+ system_ss.add(when: 'CONFIG_USB_STORAGE_CORE', if_true: files('dev-storage.c'))
+ system_ss.add(when: 'CONFIG_USB_STORAGE_BOT', if_true: files('dev-storage-bot.c'))
+ system_ss.add(when: 'CONFIG_USB_STORAGE_CLASSIC', if_true: files('dev-storage-classic.c'))
+diff --git a/include/hw/input/hid.h b/include/hw/input/hid.h
+index 6a9d7bf..b5ae01a 100644
+--- a/include/hw/input/hid.h
++++ b/include/hw/input/hid.h
+@@ -59,6 +59,19 @@ int hid_pointer_poll(HIDState *hs, uint8_t *buf, int len);
+ int hid_keyboard_poll(HIDState *hs, uint8_t *buf, int len);
+ int hid_keyboard_write(HIDState *hs, uint8_t *buf, int len);
+ 
++/*
++ * The taker of a keyboard's media keys (usb-media-keys): called with the
++ * Linux code of each key a keyboard is about to queue, it returns whether it
++ * took the key, which the keyboard then does not queue.
++ */
++typedef bool HIDMediaKeys(void *opaque, unsigned int lnx, bool down);
++
++/*
++ * Sets the taker, or none (NULL).  Returns false, and changes nothing, where
++ * one is asked for while another is set.
++ */
++bool hid_set_media_keys(HIDMediaKeys *take, void *opaque);
++
+ extern const VMStateDescription vmstate_hid_keyboard_device;
+ 
+ #define VMSTATE_HID_KEYBOARD_DEVICE(_field, _state) {                \
