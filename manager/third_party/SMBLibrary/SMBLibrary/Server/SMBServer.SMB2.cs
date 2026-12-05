@@ -49,6 +49,8 @@ namespace SMBLibrary.Server
                 else
                 {
                     fileID = GetRequestFileID(request);
+                    // Changed by Weims on 2026-12-06: this request begins anew, see the note below.
+                    fileIDStatus = null;
                     response = ProcessSMB2Command(request, ref state);
                 }
 
@@ -56,13 +58,15 @@ namespace SMBLibrary.Server
                 {
                     UpdateSMB2Header(response, request, state);
                     responseChain.Add(response);
-                    if (GeneratesFileID(response))
+                    // Changed by Weims on 2026-12-06: only the request that was to provide the FileId, a Create, passes
+                    // its failure on to the related requests after it, as Windows does (smbtorture's
+                    // smb2.compound.related4 and related6). Before, any failed request that named a FileId did: after a
+                    // Read that ended at the end of the file, the Close in the same chain was answered with
+                    // STATUS_END_OF_FILE and not carried out. macOS reads a file's Finder info with such a chain and
+                    // took the failed Close for a failed read.
+                    if (request is CreateRequest)
                     {
                         fileID = GetResponseFileID(response);
-                        fileIDStatus = response.Header.Status;
-                    }
-                    else if (RequestContainsFileID(request))
-                    {
                         fileIDStatus = response.Header.Status;
                     }
                 }

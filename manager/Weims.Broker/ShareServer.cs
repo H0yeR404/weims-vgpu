@@ -50,7 +50,10 @@ public sealed class ShareServer(BrokerStatus status, RateLimit limit, Action<str
         public override string GetServerName() => ServerName;
     }
 
-    /// <summary>For finding out what a client asks: with WEIMS_SMB_TRACE=1 every request is logged, file names included.</summary>
+    /// <summary>
+    /// For finding out what a client asks: with WEIMS_SMB_TRACE=1 every request is logged, file names included, and
+    /// so is every call the library then makes to a share's file store, with its result (<see cref="TracingStore"/>).
+    /// </summary>
     static readonly bool Trace = Environment.GetEnvironmentVariable("WEIMS_SMB_TRACE") == "1";
     /// <param name="Transfer">The transfer share is served too.</param>
     sealed record Listening(PortServer Server, int Port, string User, string Password, IReadOnlyList<ShareConfig> Served, bool Transfer);
@@ -152,7 +155,8 @@ public sealed class ShareServer(BrokerStatus status, RateLimit limit, Action<str
         {
             try
             {
-                var store = new GuardedStore(new NTDirectoryFileSystem(share.Path), new PathGuard(share.Path), share.ReadOnly, limit, log);
+                INTFileStore store = new GuardedStore(new NTDirectoryFileSystem(share.Path), new PathGuard(share.Path), share.ReadOnly, limit, log);
+                if (Trace) store = new TracingStore(store, share.Name, log);
                 var smb = new FileSystemShare(share.Name, store);
                 bool readOnly = share.ReadOnly;
                 smb.AccessRequested += (_, e) => e.Allow = !readOnly || (e.RequestedAccess & FileAccess.Write) == 0;
@@ -162,7 +166,7 @@ public sealed class ShareServer(BrokerStatus status, RateLimit limit, Action<str
         }
         if (transferOn)
         {
-            var smb = new FileSystemShare(ShareConfig.TransferName, transfer!);
+            var smb = new FileSystemShare(ShareConfig.TransferName, Trace ? new TracingStore(transfer!, ShareConfig.TransferName, log) : transfer!);
             smb.AccessRequested += (_, e) => e.Allow = (e.RequestedAccess & FileAccess.Write) == 0 || TransferStore.Writable(e.Path);
             collection.Add(smb);
         }

@@ -13,6 +13,8 @@ namespace SMBLibrary.Server
     internal class SMB2AsyncContext
     {
         public ulong AsyncID;
+        // Added by Weims on 2026-12-06: the MessageId of the request, which its final response has to carry.
+        public ulong MessageID;
         public FileID FileID;
         public SMB2ConnectionState Connection;
         public ulong SessionID;

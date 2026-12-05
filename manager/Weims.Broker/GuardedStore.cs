@@ -205,6 +205,15 @@ public sealed class GuardedStore(INTFileStore inner, PathGuard guard, bool readO
     public NTStatus GetFileInformation(out FileInformation result, object handle, FileInformationClass informationClass) => inner.GetFileInformation(out result, handle, informationClass);
     public NTStatus GetFileSystemInformation(out FileSystemInformation result, FileSystemInformationClass informationClass) => inner.GetFileSystemInformation(out result, informationClass);
     public NTStatus GetSecurityInformation(out SecurityDescriptor result, object handle, SecurityInformation securityInformation) => inner.GetSecurityInformation(out result, handle, securityInformation);
-    public NTStatus NotifyChange(out object ioRequest, object handle, NotifyChangeFilter completionFilter, bool watchTree, int outputBufferSize, OnNotifyChangeCompleted onNotifyChangeCompleted, object context) => inner.NotifyChange(out ioRequest, handle, completionFilter, watchTree, outputBufferSize, onNotifyChangeCompleted, context);
+    public NTStatus NotifyChange(out object ioRequest, object handle, NotifyChangeFilter completionFilter, bool watchTree, int outputBufferSize, OnNotifyChangeCompleted onNotifyChangeCompleted, object context)
+    {
+        // Windows reports a change to a stream's size or content whenever a named stream is opened and again when
+        // it is closed, an open for attributes alone included (measured on NTFS). macOS watches for both, and when
+        // it is told of a change it reads the Finder info stream of every file in the folder, which is reported
+        // again: a folder shown in Finder would be read without end. So those two are not watched for. What a
+        // folder's window needs is: files that appear, go, are renamed or change their attributes.
+        var filter = completionFilter & ~(NotifyChangeFilter.StreamSize | NotifyChangeFilter.StreamWrite);
+        return inner.NotifyChange(out ioRequest, handle, filter == 0 ? completionFilter : filter, watchTree, outputBufferSize, onNotifyChangeCompleted, context);
+    }
     public NTStatus Cancel(object ioRequest) => inner.Cancel(ioRequest);
 }

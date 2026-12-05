@@ -22,6 +22,7 @@ namespace SMBLibrary.Server.SMB2
             OpenFileObject openFile = session.GetOpenFileObject(request.FileId);
             bool watchTree = (request.Flags & ChangeNotifyFlags.WatchTree) > 0;
             SMB2AsyncContext asyncContext = state.CreateAsyncContext(request.FileId, state, request.Header.SessionID, request.Header.TreeID);
+            asyncContext.MessageID = request.Header.MessageID;
             // We have to make sure that we don't send an interim response after the final response.
             lock (asyncContext)
             {
@@ -61,6 +62,14 @@ namespace SMBLibrary.Server.SMB2
                 SMB2ConnectionState connection = asyncContext.Connection;
                 connection.RemoveAsyncContext(asyncContext);
                 SMB2Session session = connection.GetSession(asyncContext.SessionID);
+                // Changed by Weims on 2026-12-06: the final response carries the MessageId of its request. It was sent
+                // with MessageId 0: a client that finds the request by that id (macOS does) dropped the response, never
+                // learned of the change and never asked to be told of the next one.
+                if (status == NTStatus.STATUS_CANCELLED)
+                {
+                    // The client cancelled the request, and the Cancel has been answered for it (CancelHelper).
+                    return;
+                }
                 if (session != null)
                 {
                     OpenFileObject openFile = session.GetOpenFileObject(asyncContext.FileID);
@@ -75,6 +84,7 @@ namespace SMBLibrary.Server.SMB2
                     {
                         ChangeNotifyResponse response = new ChangeNotifyResponse();
                         response.Header.Status = status;
+                        response.Header.MessageID = asyncContext.MessageID;
                         response.Header.IsAsync = true;
                         response.Header.IsSigned = session.SigningRequired;
                         response.Header.AsyncID = asyncContext.AsyncID;
@@ -88,9 +98,12 @@ namespace SMBLibrary.Server.SMB2
                         // [MS-SMB2] If the object store returns an error, the server MUST fail the request with the error code received.
                         ErrorResponse response = new ErrorResponse(SMB2CommandName.ChangeNotify);
                         response.Header.Status = status;
+                        response.Header.MessageID = asyncContext.MessageID;
                         response.Header.IsAsync = true;
                         response.Header.IsSigned = session.SigningRequired;
                         response.Header.AsyncID = asyncContext.AsyncID;
+                        // Without the session's id the response is not signed for a session that requires it.
+                        response.Header.SessionID = asyncContext.SessionID;
 
                         SMBServer.EnqueueResponse(connection, response);
                     }

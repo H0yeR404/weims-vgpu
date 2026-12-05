@@ -599,6 +599,7 @@ try
     // ---- Shared folders (Shares.cs) ----
     await Shares.Run(Check, Eventually, temp);
     await Files.Run(Check, Eventually, temp);
+    await Compound.Run(Check, temp);
 
     // ---- The real broker process against a diskless test QEMU ----
     if (args.Length == 1) await ProcessChecks(Path.GetFullPath(args[0]));
