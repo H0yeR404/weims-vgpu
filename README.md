@@ -25,6 +25,8 @@
 </div>
 
 > Latest release: **1.2.2** — a fix for shared folders that a macOS 15 guest could not mount, and Guest Tools says when macOS File Sharing is off. [Download](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.2)
+>
+> Preview: **1.2.3-pre.1** — the VM can be given the keys Windows keeps for itself, the volume and playback keys among them, and the host's microphone. [Download](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.3-pre.1)
 
 ![macOS Tahoe on Windows](docs/images/macos-tahoe.png)
 

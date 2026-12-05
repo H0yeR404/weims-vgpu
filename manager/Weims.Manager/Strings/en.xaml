@@ -202,7 +202,7 @@
 <sys:String x:Key="S200">Advanced · bring your own boot files</sys:String>
 <sys:String x:Key="S201">Use my boot files and ports instead of automatic preparation</sys:String>
 <sys:String x:Key="S202">After preparation, start recovery and install macOS in its own window.</sys:String>
-<sys:String x:Key="S203">1.2.2 · Keep backups of important data.</sys:String>
+<sys:String x:Key="S203">1.2.3-pre.1 · Keep backups of important data.</sys:String>
  <sys:String x:Key="UpdateTitle">Software updates</sys:String>
  <sys:String x:Key="UpdateCheck">Check for updates</sys:String>
  <sys:String x:Key="RuntimeBannerAction">Update runtime now</sys:String>
@@ -212,11 +212,11 @@
  <sys:String x:Key="UpdateInstall">Update now</sys:String>
  <sys:String x:Key="UpdateNotes">Release notes</sys:String>
  <sys:String x:Key="UpdateHelp">Downloads from the official GitHub repository and verifies SHA256 before installing. Close all VMs before installation. The manager will restart. Portable copies install into the per-user Weims Manager folder; VM disks and runtime paths are preserved.</sys:String>
- <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.2.2
+ <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.2.3-pre.1
 
-• Shared folders: a fix for folders that a macOS 15 guest could not mount ("Authentication error (80)").
-• Guest Tools 0.3.1 says when macOS's File Sharing is off as a shared folder fails to mount. It updates itself in macOS.
-• The runtime stays 1.2.1. Coming from 1.2.0, click Update runtime now. A runtime older than 1.2.0 must be updated before VMs can start.</sys:String>
+• System keys (Display &amp; Input): the VM can be given the Windows keys, Alt+Tab, Alt+Esc, Ctrl+Esc, PrtSc and the volume, mute and playback keys, while its window is active or only in full screen. Off by default.
+• The host's microphone (Display &amp; Input → Sound). Off by default.
+• System keys need runtime 1.2.3-pre.1: shut down your VMs and click Update runtime now. The microphone also works on runtime 1.2.1.</sys:String>
  <sys:String x:Key="RuntimeWelcome">Let Weims handle the setup</sys:String>
  <sys:String x:Key="RuntimeAutomatic">Weims downloads the required components, verifies them, and saves every path for you. No manual file selection is needed.</sys:String>
  <sys:String x:Key="RuntimeComponents">Virtual machine components</sys:String>

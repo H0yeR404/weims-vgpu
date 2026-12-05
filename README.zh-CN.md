@@ -25,6 +25,8 @@
 </div>
 
 > 最新正式版：**1.2.2** — 针对一台 macOS 15 虚拟机挂载不上共享文件夹的修复，Guest Tools 还会提示 macOS 的“文件共享”没开。[下载](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.2)
+>
+> 预览版：**1.2.3-pre.1** — 可以把 Windows 自己占用的按键（包括音量键和播放键）交给虚拟机，还可以把主机的麦克风给虚拟机。[下载](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.3-pre.1)
 
 ![macOS Tahoe on Windows](docs/images/macos-tahoe.png)
 

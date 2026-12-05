@@ -25,6 +25,8 @@
 </div>
 
 > 最新正式版：**1.2.2** — macOS 15 のゲストで共有フォルダーがマウントできなかった問題への修正と、macOS の「ファイル共有」がオフであることの通知。[ダウンロード](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.2)
+>
+> プレビュー：**1.2.3-pre.1** — Windows が自分で処理するキー（音量キーと再生キーを含む）を VM に渡せるようになり、ホストのマイクも VM で使えます。[ダウンロード](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.3-pre.1)
 
 ![macOS Tahoe on Windows](docs/images/macos-tahoe.png)
 
