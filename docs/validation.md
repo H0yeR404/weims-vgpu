@@ -21,6 +21,17 @@ Not checked: macOS 15 and older guests; a host folder on a file system without n
 
 Found on the way and left as they are: extended attributes on a shared folder's own top folder fail with "File name too long", left so on purpose (above); in one start of the guest macOS's lookups of file numbers failed on the share for copied files, as described above, and the cause is not known; symbolic and hard links are refused, as before.
 
+## Blank Dock icons on some Windows hosts, an upstream fix, 2026-12-06
+
+Issues #9 and #13 report a Dock whose icons are not drawn on Windows hosts with NVIDIA GPUs. Upstream fixed the same picture on 2026-12-02 (PR 191, commit `98c50384e`), after the commit this tree pins: the Vulkan platform refused a texture upload whose bytes lie in host memory below 4 GiB, a limit that is arm64 macOS's and not Windows's. `manager/patches/window.patch` now carries that commit's code.
+
+- **Unit test.** The test that comes with the commit reads, through the helper a texture upload copies its bytes with, from a page Windows was asked to place below 4 GiB. It passes. With the old limit put back for one run it fails with the line a VM's log would carry, `Metal reads 4 bytes at 0x21730000 in the zero region`.
+- **Build.** The runtime builds from the patched tree, and the built QEMU starts and lists its devices.
+- **Where QEMU's guest memory lies.** The host these checks ran on never showed the problem, and none of its earlier VM logs has a refused upload. Started without a guest, with the memory arguments Manager gives a 32 GiB VM, the shipped QEMU mapped guest RAM at `0x021156090000` and `0x014d7b480000` in two starts, none of it below 4 GiB. A test copy with the high-entropy address flag cleared in its header mapped it at `0x7fff0000` in three starts of three, 2 GiB of it below 4 GiB. That copy is how this host was made to show the problem.
+- **In a guest, before and after.** A macOS 26.7.2 VM on an RTX 4090, started once on the runtime from before the fix and once on the rebuilt one, each with that flag cleared in QEMU, each for about a minute, logged in and looked at by the project's owner. Before the fix icons were missing from the Dock, and the log had 110 refused uploads (2 written out, such as `Metal reads 2048 bytes at 0x58b40000 in the zero region`, and 108 counted as repeats). With the fix every icon was there and the log had none.
+
+Not checked: the reporters' hosts. Neither's log was seen, so that their Dock is blank for this reason is read from the matching picture, and why QEMU's memory lies low there is not known. Also not checked: guests other than macOS 26.7.2 and GPUs other than this one.
+
 ## System keys, media keys and the microphone, 2026-12-05
 
 Three additions asked for in Issue #11, checked on one Windows 11 host (NVIDIA GPU) with a macOS 26.7.2 guest, a runtime built from this tree and the Manager of this tree, the free pointer on: a **System keys** setting that gives the guest the keys Windows acts on itself (window patch), a USB consumer control for the media keys (`usb-media-keys`, the QEMU patch), and a setting that gives the guest the host's microphone.
