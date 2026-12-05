@@ -21,6 +21,28 @@ Not checked: macOS 15 and older guests; a host folder on a file system without n
 
 Found on the way and left as they are: extended attributes on a shared folder's own top folder fail with "File name too long", left so on purpose (above); in one start of the guest macOS's lookups of file numbers failed on the share for copied files, as described above, and the cause is not known; symbolic and hard links are refused, as before.
 
+## Clicks in a guest's sound, upstream fixes, 2026-12-06
+
+Issue #12 asks for less stutter in the sound and says no more than that. A VM plays through QEMU's DirectSound backend (`-audiodev dsound` with `virtio-sound-pci`), and upstream found a fault there one day after the QEMU revision this tree pins: a playback voice wrote where DirectSound had already mixed, so that audio was never heard and the buffer's older content played in its place, a click. Upstream counted 111 clicks a minute with an x86-64 macOS guest at rest on a Windows 11 host and 172 with the guest busy, and none after its fixes. `manager/patches/qemu.patch` now carries the five upstream commits that touch the sound code since the pin, all of them for this.
+
+- **The same code as upstream's.** The commits applied to the pinned QEMU as they are, and the fourteen sound files they touch or add are, byte for byte, what upstream's QEMU has now.
+- **Upstream's unit tests.** The runtime's QEMU is configured without tests, so the two tests were compiled by hand with the build's own flags and run: `test-dsound-ring`, 8 of 8 (the reserve, the cursors, the fill and the trim's arithmetic), and `test-audio-rate`, 3 of 3 (the resampler while its rate is trimmed).
+- **Without a guest.** The QEMU from before the change and the rebuilt one each started under WHPX with the sound devices Manager gives a VM and wrote the same lines.
+
+- **Clicks counted in a guest's sound.** The macOS 26.7.2 test VM played a steady 997 Hz tone for 100 seconds, at rest, once on the runtime from before the commits and once on the rebuilt one, and the host recorded what its playback device played (WASAPI loopback; Core i9-13900HX, Windows 11 build 26300). A click is counted where the recording breaks a sine's rule, each sample twice the last times cos(w) less the one before, by more than 3 % of the tone's amplitude. Before: 38 clicks in the 99 seconds measured, 23 a minute, each a break of up to 171 % of the amplitude. After: none, the largest break 0.20 % of the amplitude. The counts are the same at thresholds down to 0.2 %. The counter finds none in a clean tone and all of eight faults put into one, and a tone the host itself played through the recorder had none.
+
+Not checked: the microphone on the rebuilt runtime, which records through the same backend; a guest that is busy while it plays, where upstream counted more clicks than at rest; music and video by ear; other hosts and sound devices. This host's 23 clicks a minute are fewer than upstream's 111 on its own. That the reporter's stutter is this fault is a guess from the issue's one line.
+
+## A VM that does not start on Windows 10, upstream fixes, 2026-12-06
+
+Issue #5 and later reports: on Windows 10 a VM stops at its start with `WHPX: Failed to create a virtual processor, hr=80070057`, since 1.2.0. The cause is in upstream's QEMU. At WHPX's init it asks whether Hyper-V takes the TSC deadline timer's register, of a vCPU 0 it made on the guest's partition and deleted again, and Windows 10 19045 then refuses to make vCPU 0 there a second time. Upstream fixed it on 2026-12-02 (pull request 21 of steelbrain/qemu-reims-vgpu and what its maintainer put on top), after the QEMU revision this tree pins. `manager/patches/qemu.patch` now carries those commits: the question is asked of a partition made for it, `WHvResetPartition` is not called where Windows lacks it, a refused nested virtualization setting is a warning and not a stop, and a coroutine's stack is committed as it grows.
+
+- **The same code as upstream's.** The commits applied to the pinned QEMU as they are. The probe with its comment and the reset's guard are, character for character, what upstream's QEMU has now.
+- **Windows 11, without a guest.** The QEMU from before the change and the rebuilt one were each started under WHPX with the test VM's CPU model and 12 vCPUs and no guest (Core i9-13900HX, Windows 11 build 26300). Both made every vCPU and wrote the same lines, with no refusal of the timer's register and no failure of the probe's partition.
+- **Windows 11, with a guest.** The same host started the macOS 26.7.2 test VM once on the rebuilt runtime, QEMU as it ships, with the media keys device; the project's owner logged in, used it for about a minute and shut it down. QEMU wrote the lines it wrote before the change and no others, the log has no error and no refused upload, and QEMU and the broker ended with the shutdown.
+
+Not checked: Windows 10. No Windows 10 host was at hand, so that a VM starts there now rests on upstream's pull request, whose author reports cold boots of macOS 26 on Windows 10 22H2. Also not checked: a host that refuses the nested virtualization setting or the timer's register, and a long session or heavy disk use on the new coroutine stacks.
+
 ## Blank Dock icons on some Windows hosts, an upstream fix, 2026-12-06
 
 Issues #9 and #13 report a Dock whose icons are not drawn on Windows hosts with NVIDIA GPUs. Upstream fixed the same picture on 2026-12-02 (PR 191, commit `98c50384e`), after the commit this tree pins: the Vulkan platform refused a texture upload whose bytes lie in host memory below 4 GiB, a limit that is arm64 macOS's and not Windows's. `manager/patches/window.patch` now carries that commit's code.
@@ -30,7 +52,7 @@ Issues #9 and #13 report a Dock whose icons are not drawn on Windows hosts with 
 - **Where QEMU's guest memory lies.** The host these checks ran on never showed the problem, and none of its earlier VM logs has a refused upload. Started without a guest, with the memory arguments Manager gives a 32 GiB VM, the shipped QEMU mapped guest RAM at `0x021156090000` and `0x014d7b480000` in two starts, none of it below 4 GiB. A test copy with the high-entropy address flag cleared in its header mapped it at `0x7fff0000` in three starts of three, 2 GiB of it below 4 GiB. That copy is how this host was made to show the problem.
 - **In a guest, before and after.** A macOS 26.7.2 VM on an RTX 4090, started once on the runtime from before the fix and once on the rebuilt one, each with that flag cleared in QEMU, each for about a minute, logged in and looked at by the project's owner. Before the fix icons were missing from the Dock, and the log had 110 refused uploads (2 written out, such as `Metal reads 2048 bytes at 0x58b40000 in the zero region`, and 108 counted as repeats). With the fix every icon was there and the log had none.
 
-Not checked: the reporters' hosts. Neither's log was seen, so that their Dock is blank for this reason is read from the matching picture, and why QEMU's memory lies low there is not known. Also not checked: guests other than macOS 26.7.2 and GPUs other than this one.
+Not checked: the reporters' hosts. Neither's log was seen, so that their Dock is blank for this reason is read from the matching picture, and why QEMU's memory lies low there is not known. Also not checked: guests other than macOS 26.7.2 and GPUs other than this one. The rebuilt runtime with QEMU as it ships ran a guest in the Windows 10 check above.
 
 ## System keys, media keys and the microphone, 2026-12-05
 
