@@ -140,6 +140,11 @@ static class Files
             && Opens(store, @"1\secret.txt:stream") == NTStatus.STATUS_OBJECT_NAME_NOT_FOUND, "a file beside the copied ones is not there for the guest, by its name or by a stream of it");
         Check(Opens(store, @"1\folder\escape\far.txt") == NTStatus.STATUS_ACCESS_DENIED && logged.Any(l => l.Contains("leads out of the shared folder")), "a link in a copied folder that leads out of where the copy came from is refused");
         Check(Opens(store, @"7\one.txt") == NTStatus.STATUS_OBJECT_PATH_NOT_FOUND && Opens(store, "7", true) == NTStatus.STATUS_OBJECT_NAME_NOT_FOUND && Opens(store, "1:stream") == NTStatus.STATUS_OBJECT_NAME_NOT_FOUND, "a number that was never given is not there");
+        // What macOS asks of a share's top folder as it mounts the share. A shared folder answers "name invalid"
+        // (Compound.cs holds that in place), and so does this share: answered with "not found" it was the one volume
+        // of the released builds that macOS's File Manager gave up on at a login.
+        Check(Opens(store, ":AFP_AfpInfo") == NTStatus.STATUS_OBJECT_NAME_INVALID && Opens(store, @"\:AFP_AfpInfo") == NTStatus.STATUS_OBJECT_NAME_INVALID && Opens(store, ":com.apple.metadata") == NTStatus.STATUS_OBJECT_NAME_INVALID
+            && Write(store, ":AFP_AfpInfo", [1]) != NTStatus.STATUS_SUCCESS && !File.Exists(Path.Combine(place, ":AFP_AfpInfo")), "a stream of the share's own top folder is answered as a shared folder answers it, and none can be made");
         Check(Write(store, @"1\new.txt", [1]) == NTStatus.STATUS_OBJECT_NAME_NOT_FOUND && Write(store, @"1\folder\new.txt", [1]) == NTStatus.STATUS_ACCESS_DENIED && Write(store, @"1\one.txt", [1]) == NTStatus.STATUS_ACCESS_DENIED
             && Write(store, "top.txt", [1]) == NTStatus.STATUS_OBJECT_NAME_NOT_FOUND && !File.Exists(Path.Combine(source, "new.txt")) && !File.Exists(Path.Combine(source, "folder", "new.txt"))
             && File.ReadAllText(Path.Combine(source, "one.txt")) == "one" && !File.Exists(Path.Combine(place, "top.txt")), "nothing can be made or changed among the copied files, in a copied folder or at the top");
@@ -246,6 +251,7 @@ static class Files
             var into = transfer.Receive()!.Value.Id; var payload = new byte[300 * 1024]; Random.Shared.NextBytes(payload);
             Check(Write(share, $@"in\{into}\via smb.bin", payload) == NTStatus.STATUS_SUCCESS && File.ReadAllBytes(In(into, "via smb.bin")).AsSpan().SequenceEqual(payload), "a file written into the inbox through the share arrives intact");
             Check(Shares.Open(share, "in", Shares.Writing, CreateDisposition.FILE_OPEN, out _, CreateOptions.FILE_DIRECTORY_FILE) == NTStatus.STATUS_ACCESS_DENIED, "the inbox itself is not the guest's to change");
+            Check(Opens(share, ":AFP_AfpInfo") == NTStatus.STATUS_OBJECT_NAME_INVALID, "through the share too, the top folder's Finder info is asked for in vain the way it is of a shared folder");
             transfer.Discard(into);
 
             server.Configure([], false);

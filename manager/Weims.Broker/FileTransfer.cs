@@ -71,6 +71,11 @@ public sealed class TransferStore : INTFileStore
         string first = cut < 0 ? whole : whole[..cut], rest = cut < 0 ? "" : whole[(cut + 1)..].TrimStart('\\');
         INTFileStore store; IReadOnlySet<string>? only = null;
         if (first.Length == 0) store = top;
+        // A stream of the share's own top folder. macOS asks for "\:AFP_AfpInfo" as it mounts a share, and gets from
+        // the top folder's store what a shared folder answers: a name that cannot be. Taken for a number that was
+        // never given, the question was answered with "not found", and every volume that macOS's File Manager was
+        // seen to give up on at a login was one that answered so (docs/validation.md, 2026-12-06).
+        else if (first[0] == ':') { store = top; rest = whole; }
         else if (first.Equals(Inbox, StringComparison.OrdinalIgnoreCase)) store = inbox;
         else
         {

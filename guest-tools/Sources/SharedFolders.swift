@@ -184,6 +184,8 @@ final class SharedFolders {
     var onChange: (([Mounted], [Failed]) -> Void)?
 
     init() {
+        // The time a login may take is counted from here, the helper's start.
+        _ = Self.launched
         if let relay = relay { Log.write("shared folders are mounted through 127.0.0.1:\(relay.port)") }
         else { Log.write("no loopback port for shared folders; they are mounted from the host's address, which is slow") }
     }
@@ -258,9 +260,11 @@ final class SharedFolders {
         let offer = current, expected = mounted.map { $0.path }, mine = generation
         let retry = failedAt.map { Date().timeIntervalSince($0) >= Self.retryAfter } ?? false
         queue.async { [weak self] in
-            let present = Set(Self.ours().map { $0.path })
-            let lost = expected.filter { !present.contains($0) }
-            guard !lost.isEmpty || retry else { return }
+            let present = Self.ours()
+            let lost = expected.filter { path in !present.contains { $0.path == path } }
+            // A mount that this run has not looked at yet, such as one an earlier run left behind.
+            let released = Self.releaseUnset(present.filter { expected.contains($0.path) })
+            guard !lost.isEmpty || !released.isEmpty || retry else { return }
             DispatchQueue.main.async {
                 guard let self = self, self.generation == mine, !self.working else { return }
                 if !lost.isEmpty { Log.write("no longer mounted: \(lost.joined(separator: ", ")); mounting again") }
@@ -282,24 +286,45 @@ final class SharedFolders {
         discard(stale)
         let wanted = offer.shares.filter { share in !mounted.contains { $0.name == share.name } }
         report(mounted, failed, wanted.isEmpty)
+        guard !wanted.isEmpty else { return }
+        awaitLogin()
         // Looked up once, at the first folder that could not be mounted.
         var fileSharingOff: Bool?
+        func gaveUp(_ share: Share, _ problem: String, after seconds: String) {
+            if fileSharingOff == nil { fileSharingOff = !fileSharingOn() }
+            let off = fileSharingOff == true
+            failed.append((share.name, off ? problem + " " + fileSharingHint : problem))
+            Log.write("could not mount shared folder \"\(share.name)\" after \(seconds) s: \(problem)" + (off ? "; this Mac's File Sharing is off" : ""))
+        }
+        var fresh: [(share: Share, path: String, since: Date)] = []
         // One after another: two requests at once took the mount service longer than two in a row.
-        for (index, share) in wanted.enumerated() {
+        for share in wanted {
             let started = Date()
             let (path, problem) = mount(share, offer, from: server)
             let seconds = String(format: "%.1f", Date().timeIntervalSince(started))
             if let path = path {
                 mounted.append((share.name, path))
+                fresh.append((share, path, Date()))
                 Log.write("mounted shared folder \"\(share.name)\"\(share.readOnly ? " read-only" : "") at \(path) in \(seconds) s")
             } else {
-                if fileSharingOff == nil { fileSharingOff = !fileSharingOn() }
-                let off = fileSharingOff == true
-                failed.append((share.name, off ? problem + " " + fileSharingHint : problem))
-                Log.write("could not mount shared folder \"\(share.name)\" after \(seconds) s: \(problem)" + (off ? "; this Mac's File Sharing is off" : ""))
+                gaveUp(share, problem, after: seconds)
             }
-            report(mounted, failed, index == wanted.count - 1)
+            report(mounted, failed, false)
         }
+        // The folders are in use from here on. Whether macOS has set each of them up is looked at behind that.
+        for made in fresh {
+            let started = Date()
+            let (path, problem) = settled(made.share, offer, from: server, at: made.path, since: made.since)
+            guard path != made.path else { continue }
+            if let path = path, let index = mounted.firstIndex(where: { $0.name == made.share.name }) {
+                mounted[index] = (made.share.name, path)
+            } else {
+                mounted.removeAll { $0.name == made.share.name }
+                gaveUp(made.share, problem, after: String(format: "%.1f", Date().timeIntervalSince(started)))
+            }
+            report(mounted, failed, false)
+        }
+        report(mounted, failed, true)
     }
 
     /// Added to the reason a folder could not be mounted, shown in Manager and in the menu, while this Mac's own
@@ -376,6 +401,169 @@ final class SharedFolders {
         return (nil, "the mount service answered \(status)")
     }
 
+    // MARK: A login that is not finished
+
+    /// When this run of the helper began, and for how long after that a login may still be going on.
+    private static let launched = Date()
+    private static let loginTime = 20.0
+
+    /// Waits while the login that started the helper is still being finished.
+    ///
+    /// The login window's agent, `SecurityAgent` of the user `_securityagent`, stays for some seconds after the
+    /// user's programs have started. Folders mounted in that time were the ones macOS left without their table
+    /// (see `fileManagerStatus`): in four logins of four that mounted then, and in none of fourteen that mounted
+    /// later. Mostly there is nothing to wait for, because the host is usually found only after that time.
+    private static func awaitLogin() {
+        guard loginAgentRunning() else { return }
+        let began = Date()
+        while Date().timeIntervalSince(launched) < loginTime, loginAgentRunning() { usleep(200_000) }
+        Log.write(String(format: "waited %.1f s for the login to be finished before mounting", Date().timeIntervalSince(began)))
+    }
+
+    /// Whether a program named SecurityAgent runs as the user the login window's agent runs as.
+    private static func loginAgentRunning() -> Bool {
+        guard Date().timeIntervalSince(launched) < loginTime, let agent = getpwnam("_securityagent") else { return false }
+        var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_UID, Int32(bitPattern: agent.pointee.pw_uid)]
+        var size = 0
+        guard sysctl(&name, 4, nil, &size, nil, 0) == 0, size > 0 else { return false }
+        // With room for programs started meanwhile.
+        let room = size / MemoryLayout<kinfo_proc>.stride + 8
+        var list = [kinfo_proc](repeating: kinfo_proc(), count: room)
+        size = room * MemoryLayout<kinfo_proc>.stride
+        guard sysctl(&name, 4, &list, &size, nil, 0) == 0 else { return false }
+        return list.prefix(size / MemoryLayout<kinfo_proc>.stride).contains { text($0.kp_proc.p_comm) == "SecurityAgent" }
+    }
+
+    // MARK: A volume macOS did not set up
+
+    /// How old a mount is before the File Manager is asked about it. The programs of macOS that ask by themselves
+    /// do so within a few thousandths of a second of the mount; the helper looks at what they left.
+    private static let lookAfter = 0.5
+    /// How often a folder that macOS did not set up is mounted again in a row.
+    private static let mendTries = 3
+    /// How long this run has to know a mount it did not make before it looks at it.
+    private static let lookAtFound = 10.0
+    /// The File Manager's answer for a volume it could not set up: `ioErr`.
+    private static let notSetUp: Int32 = -36
+    /// The mounts that need no further look, each by its place and device number, and when this run first saw
+    /// each of the others. Used on the mounting queue only.
+    private static var judged = Set<String>()
+    private static var firstSeen: [String: Date] = [:]
+    /// The folders, by name, that stayed without their table through a whole row of mounts.
+    private static var unmended = Set<String>()
+
+    /// `FSPathMakeRef`, the File Manager's "do you know this path". Looked up by name: it has been deprecated
+    /// since macOS 10.8, and where it is gone some day nothing is checked.
+    private typealias PathToRef = @convention(c) (UnsafePointer<UInt8>, UnsafeMutableRawPointer, UnsafeMutablePointer<UInt8>?) -> Int32
+    private static let pathToRef: PathToRef? = {
+        // RTLD_DEFAULT, which is a C macro: every image the helper has loaded; AppKit brings Core Services with it.
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "FSPathMakeRef") else { return nil }
+        return unsafeBitCast(symbol, to: PathToRef.self)
+    }()
+
+    /// What the File Manager of macOS says to the volume mounted at `path`: 0 when it knows it, and also when
+    /// there is nothing to ask about.
+    ///
+    /// Finder, aliases and AppleScript find files on a volume that has no lasting file numbers of its own, such as
+    /// an SMB share, through a table the File Manager keeps for the volume. A volume that is mounted while a login
+    /// is still being finished is sometimes left without that table: `loginwindow` asks about the new volume about
+    /// a thousandth of a second after it is announced, fails with error -36, and from then on every question about
+    /// the volume gets the same error, in every program of the user, until the volume is unmounted. Finder then
+    /// shows the folder empty and will not copy into it (-8060), an alias cannot be made (-1700), although every
+    /// file can be read by its path. Seen on macOS 26.7.2; mounting again is the one cure found. Why `loginwindow`
+    /// fails is not known. docs/validation.md has what was measured.
+    private static func fileManagerStatus(_ path: String) -> Int32 {
+        guard let pathToRef = pathToRef else { return 0 }
+        // Gone again, or something else by now: nothing to judge, and nothing to mount again for.
+        var info = statfs()
+        guard statfs(path, &info) == 0, text(info.f_fstypename) == "smbfs", text(info.f_mntonname) == path else { return 0 }
+        // An FSRef is 80 bytes that mean nothing outside the File Manager.
+        var ref = [UInt8](repeating: 0, count: 80)
+        return path.utf8CString.withUnsafeBufferPointer { text in
+            text.baseAddress!.withMemoryRebound(to: UInt8.self, capacity: text.count) { pathToRef($0, &ref, nil) }
+        }
+    }
+
+    /// A folder this run mounted at `since`, looked at once it is old enough and mounted again while macOS has not
+    /// set it up. It is unmounted by force like any mount of ours: Finder cannot have shown anything in it, and
+    /// what a program did in it by path in its first second is the price.
+    private static func settled(_ share: Share, _ offer: Offer, from server: Server, at first: String, since: Date) -> (path: String?, problem: String) {
+        var path = first, made = since
+        for attempt in 0...mendTries {
+            let wait = lookAfter - Date().timeIntervalSince(made)
+            if wait > 0 { usleep(useconds_t(wait * 1_000_000)) }
+            let status = fileManagerStatus(path)
+            if status != notSetUp {
+                if attempt > 0 { Log.write("\"\(share.name)\" at \(path) is set up now") }
+                // Any other answer is not this fault, and mounting again is no cure for it.
+                if status != 0 { Log.write("the File Manager answers \(status) for \"\(share.name)\" at \(path)") }
+                judged.insert(key(path))
+                unmended.remove(share.name)
+                return (path, "")
+            }
+            guard attempt < mendTries else { break }
+            Log.write("macOS did not set up \"\(share.name)\" at \(path) (File Manager error \(status)): Finder would show it empty. Mounting it again, \(attempt + 1) of \(mendTries)")
+            discard([path])
+            awaitGone(path)
+            let (again, problem) = mount(share, offer, from: server)
+            guard let next = again else { return (nil, problem) }
+            path = next
+            made = Date()
+        }
+        if unmended.insert(share.name).inserted {
+            // Not judged: it is looked at once more when the helper checks its mounts, which is after the login.
+            Log.write("\"\(share.name)\" at \(path) is still not set up after \(mendTries) mounts. It is looked at once more in a while; its files can be used by path meanwhile")
+            firstSeen[key(path)] = Date()
+        } else {
+            Log.write("\"\(share.name)\" at \(path) is still not set up and is left as it is: its files can be used by path, Finder may show it empty")
+            judged.insert(key(path))
+        }
+        return (path, "")
+    }
+
+    /// Looks at the mounts this run has not judged yet and has known for a while: one that an earlier run left
+    /// behind, or one that would not come right at a login. A mount that macOS did not set up is unmounted and its
+    /// place returned, to be mounted again. Without force, and once: where a file is open or a program works in the
+    /// folder, it stays as it is.
+    private static func releaseUnset(_ mounts: [Existing]) -> [String] {
+        var released: [String] = []
+        let now = Date()
+        for mount in mounts {
+            let key = mount.path + "\n" + String(mount.device)
+            guard !judged.contains(key) else { continue }
+            guard let since = firstSeen[key] else { firstSeen[key] = now; continue }
+            guard now.timeIntervalSince(since) >= lookAtFound else { continue }
+            judged.insert(key)
+            firstSeen[key] = nil
+            let status = fileManagerStatus(mount.path)
+            guard status == notSetUp else { unmended.remove(mount.name); continue }
+            guard unmount(mount.path, 0) == 0 else {
+                Log.write("macOS did not set up \"\(mount.name)\" at \(mount.path) (File Manager error \(status)), and it is in use (\(String(cString: strerror(errno)))): left as it is. Finder may show it empty until it is mounted again")
+                continue
+            }
+            Log.write("macOS did not set up \"\(mount.name)\" at \(mount.path) (File Manager error \(status)): unmounted, to be mounted again")
+            awaitGone(mount.path)
+            released.append(mount.path)
+        }
+        return released
+    }
+
+    /// A mount by its place and device number: mounted again at the same place it is another one.
+    private static func key(_ path: String) -> String {
+        var info = statfs()
+        return path + "\n" + (statfs(path, &info) == 0 ? String(info.f_fsid.val.0) : "")
+    }
+
+    /// After an unmount the system takes the folder's place under /Volumes away a moment later, and a mount made
+    /// before that is given another name ("Work-1").
+    private static func awaitGone(_ path: String) {
+        var info = stat()
+        for _ in 0..<60 {
+            if lstat(path, &info) != 0 { return }
+            usleep(50_000)
+        }
+    }
+
     /// Makes the folder of links say what is mounted: a link for each mounted folder, and none of ours that
     /// leads to a folder that is no longer mounted. Only links into /Volumes are ever removed or replaced;
     /// whatever else is in the folder is the user's.
@@ -397,7 +585,7 @@ final class SharedFolders {
         }
     }
 
-    private struct Existing { let server: Server; let user: String; let name: String; let path: String; let hidden: Bool }
+    private struct Existing { let server: Server; let user: String; let name: String; let path: String; let hidden: Bool; let device: Int32 }
 
     /// This user's SMB mounts under a name the host made up, from the relay or from the host's address.
     private static func ours() -> [Existing] {
@@ -414,7 +602,7 @@ final class SharedFolders {
             guard let from = URLComponents(string: "smb:" + text(entry.f_mntfromname)), let host = from.host, host == loopback || host == hostAddress,
                   let user = from.user, user.hasPrefix("weims-"), let port = from.port, from.path.count > 1 else { continue }
             result.append(Existing(server: Server(host: host, port: port), user: user, name: String(from.path.dropFirst()),
-                                   path: text(entry.f_mntonname), hidden: entry.f_flags & UInt32(MNT_DONTBROWSE) != 0))
+                                   path: text(entry.f_mntonname), hidden: entry.f_flags & UInt32(MNT_DONTBROWSE) != 0, device: entry.f_fsid.val.0))
         }
         return result
     }

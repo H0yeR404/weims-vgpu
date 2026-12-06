@@ -189,9 +189,10 @@ static class Compound
             // A stream of the share's top folder, which a client names ":name" with nothing before the colon, is still
             // refused as a name that cannot be: the library builds the wrong Windows name for it, and macOS can keep no
             // extended attribute on a share's top folder. This is left as it is on purpose. With the name put right, a
-            // shared folder answers the question for its top folder's Finder info the way the share for copied files
-            // does, and in the one start of a guest with that change macOS could not use one of the shared folders
-            // until it was mounted anew (docs/validation.md, 2026-12-06).
+            // shared folder answers the question for its top folder's Finder info with "not found", and in the one
+            // start of a guest with that change macOS could not use one of the shared folders until it was mounted
+            // anew. Every volume macOS was seen to give up on so had answered "not found", which the share for copied
+            // files did until it was made to answer as a shared folder does (docs/validation.md, 2026-12-06).
             chain = Statuses(mac.Send(Open(":AFP_AfpInfo", CreateDisposition.FILE_OPEN, (AccessMask)0x00100081, ShareAccess.Read | ShareAccess.Write | ShareAccess.Delete), new ReadRequest { FileId = ChainClient.Previous, ReadLength = 60 }, new CloseRequest { FileId = ChainClient.Previous }));
             Console.WriteLine("INFO a stream of the share's top folder: " + chain[0]);
             Check(chain.All(s => s == NTStatus.STATUS_OBJECT_NAME_INVALID), "a stream of the share's top folder is answered as before");
