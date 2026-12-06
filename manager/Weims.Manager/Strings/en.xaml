@@ -202,7 +202,7 @@
 <sys:String x:Key="S200">Advanced · bring your own boot files</sys:String>
 <sys:String x:Key="S201">Use my boot files and ports instead of automatic preparation</sys:String>
 <sys:String x:Key="S202">After preparation, start recovery and install macOS in its own window.</sys:String>
-<sys:String x:Key="S203">1.2.3-pre.1 · Keep backups of important data.</sys:String>
+<sys:String x:Key="S203">1.2.3 · Keep backups of important data.</sys:String>
  <sys:String x:Key="UpdateTitle">Software updates</sys:String>
  <sys:String x:Key="UpdateCheck">Check for updates</sys:String>
  <sys:String x:Key="RuntimeBannerAction">Update runtime now</sys:String>
@@ -212,11 +212,11 @@
  <sys:String x:Key="UpdateInstall">Update now</sys:String>
  <sys:String x:Key="UpdateNotes">Release notes</sys:String>
  <sys:String x:Key="UpdateHelp">Downloads from the official GitHub repository and verifies SHA256 before installing. Close all VMs before installation. The manager will restart. Portable copies install into the per-user Weims Manager folder; VM disks and runtime paths are preserved.</sys:String>
- <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.2.3-pre.1
+ <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.2.3
 
-• System keys (Display &amp; Input): the VM can be given the Windows keys, Alt+Tab, Alt+Esc, Ctrl+Esc, PrtSc and the volume, mute and playback keys, while its window is active or only in full screen. Off by default.
-• The host's microphone (Display &amp; Input → Sound). Off by default.
-• System keys need runtime 1.2.3-pre.1: shut down your VMs and click Update runtime now. The microphone also works on runtime 1.2.1.</sys:String>
+• System keys (Display &amp; Input): the VM can be given the Windows keys, Alt+Tab, Alt+Esc, Ctrl+Esc, PrtSc and the volume, mute and playback keys. The host's microphone (Display &amp; Input → Sound). Both are off by default.
+• Shared folders: Finder's error -36 on copies is fixed, Finder shows changes made in Windows, and Guest Tools 0.3.2 fixes folders that were unusable or late after a login. It updates itself in macOS.
+• Runtime 1.2.3: no clicks in the sound, Dock icons that were blank on some PCs, and upstream's fix for VMs that did not start on Windows 10. System keys need it too. Shut down your VMs and click Update runtime now.</sys:String>
  <sys:String x:Key="RuntimeWelcome">Let Weims handle the setup</sys:String>
  <sys:String x:Key="RuntimeAutomatic">Weims downloads the required components, verifies them, and saves every path for you. No manual file selection is needed.</sys:String>
  <sys:String x:Key="RuntimeComponents">Virtual machine components</sys:String>

@@ -1,9 +1,9 @@
 {
   "Runtime": {
-    "Version": "weims-runtime-1.2.3-pre.1",
-    "Url": "https://github.com/H0yeR404/weims-vgpu/releases/download/v1.2.3-pre.1/weims-runtime-1.2.3-pre.1-win-x64.zip",
-    "Sha256": "d87cae674aee542b1a21d7a4ae8ed66a57ba4fe7a0a7ddd9ffa9b40ccbf7c114",
-    "MaxBytes": 95821716,
+    "Version": "weims-runtime-1.2.3",
+    "Url": "https://github.com/H0yeR404/weims-vgpu/releases/download/v1.2.3/weims-runtime-1.2.3-win-x64.zip",
+    "Sha256": "85fd0984bfcf42c26334a4e5d1966290182948a02e6679434539bb74fbc3cc66",
+    "MaxBytes": 95836129,
     "Required": false
   },
   "PowerShell": {
