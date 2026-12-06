@@ -204,14 +204,18 @@ final class SharedFolders {
             guard let self = self else { return }
             // A newer offer is already waiting behind this one.
             guard DispatchQueue.main.sync(execute: { self.generation }) == mine else { return }
-            // Reported after every folder, not once at the end.
+            // Reported after every folder, not once at the end. The first report has the mounts that were there already.
+            var found: Bool?
             Self.reconcile(offer, from: server) { mounted, failed, done in
+                let kept = found ?? !mounted.isEmpty
+                found = kept
                 DispatchQueue.main.async {
                     guard self.generation == mine else { return }
                     self.mounted = mounted
                     if done {
                         self.working = false
                         self.failedAt = failed.isEmpty ? nil : Date()
+                        if kept { self.lookSoon() }
                     }
                     Self.link(mounted.filter { !self.isHidden($0.name) })
                     self.onChange?(mounted, failed)
@@ -252,18 +256,34 @@ final class SharedFolders {
         Self.link([])
     }
 
+    /// Whether the mounts that were there before this run have had their early looks; see `lookSoon`. Main thread.
+    private var lookedSoon = false
+
+    /// Mounts that were there before this run are looked at again a few seconds after they were taken over, not
+    /// only at the next regular check a quarter of a minute later. After a logout the mounts of the login before
+    /// are still listed when the helper starts, and macOS gives them up two or three seconds after that: it cannot
+    /// bring their connection back. Without these looks the folders were then missing until the regular check, 15 s
+    /// after the helper's start. Once in a run of the helper; what is lost later is found by the regular check.
+    private func lookSoon() {
+        guard !lookedSoon else { return }
+        lookedSoon = true
+        for delay in [3.0, 6.0, 10.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.check(lostOnly: true) }
+        }
+    }
+
     /// To be called every few seconds while the host is connected. A folder that was mounted and is gone,
     /// because macOS let go of it or somebody unmounted it, is mounted again; one that could not be mounted
-    /// is tried again after a while.
-    func check() {
+    /// is tried again after a while. With `lostOnly` nothing but the first of these is looked for.
+    func check(lostOnly: Bool = false) {
         guard !current.shares.isEmpty, !working, leaving == nil else { return }
         let offer = current, expected = mounted.map { $0.path }, mine = generation
-        let retry = failedAt.map { Date().timeIntervalSince($0) >= Self.retryAfter } ?? false
+        let retry = !lostOnly && (failedAt.map { Date().timeIntervalSince($0) >= Self.retryAfter } ?? false)
         queue.async { [weak self] in
             let present = Self.ours()
             let lost = expected.filter { path in !present.contains { $0.path == path } }
             // A mount that this run has not looked at yet, such as one an earlier run left behind.
-            let released = Self.releaseUnset(present.filter { expected.contains($0.path) })
+            let released = lostOnly ? [] : Self.releaseUnset(present.filter { expected.contains($0.path) })
             guard !lost.isEmpty || !released.isEmpty || retry else { return }
             DispatchQueue.main.async {
                 guard let self = self, self.generation == mine, !self.working else { return }
@@ -284,10 +304,16 @@ final class SharedFolders {
             if offered, !mounted.contains(where: { $0.name == mount.name }) { mounted.append((mount.name, mount.path)) } else { stale.append(mount.path) }
         }
         discard(stale)
-        let wanted = offer.shares.filter { share in !mounted.contains { $0.name == share.name } }
+        var wanted = offer.shares.filter { share in !mounted.contains { $0.name == share.name } }
         report(mounted, failed, wanted.isEmpty)
         guard !wanted.isEmpty else { return }
         awaitLogin()
+        awaitMountAgent()
+        // The waits can take most of a minute, and a mount of the login before does not last that long (see
+        // `lookSoon`): what has gone meanwhile is mounted now, with the rest.
+        let present = ours()
+        mounted.removeAll { kept in !present.contains { $0.path == kept.path } }
+        wanted = offer.shares.filter { share in !mounted.contains { $0.name == share.name } }
         // Looked up once, at the first folder that could not be mounted.
         var fileSharingOff: Bool?
         func gaveUp(_ share: Share, _ problem: String, after seconds: String) {
@@ -423,15 +449,73 @@ final class SharedFolders {
     /// Whether a program named SecurityAgent runs as the user the login window's agent runs as.
     private static func loginAgentRunning() -> Bool {
         guard Date().timeIntervalSince(launched) < loginTime, let agent = getpwnam("_securityagent") else { return false }
-        var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_UID, Int32(bitPattern: agent.pointee.pw_uid)]
+        return programs(of: agent.pointee.pw_uid).contains { $0.name == "SecurityAgent" }
+    }
+
+    /// The programs that run as a user, from the kernel's list: process number and name.
+    private static func programs(of user: uid_t) -> [(pid: pid_t, name: String)] {
+        var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_UID, Int32(bitPattern: user)]
         var size = 0
-        guard sysctl(&name, 4, nil, &size, nil, 0) == 0, size > 0 else { return false }
+        guard sysctl(&name, 4, nil, &size, nil, 0) == 0, size > 0 else { return [] }
         // With room for programs started meanwhile.
         let room = size / MemoryLayout<kinfo_proc>.stride + 8
         var list = [kinfo_proc](repeating: kinfo_proc(), count: room)
         size = room * MemoryLayout<kinfo_proc>.stride
-        guard sysctl(&name, 4, &list, &size, nil, 0) == 0 else { return false }
-        return list.prefix(size / MemoryLayout<kinfo_proc>.stride).contains { text($0.kp_proc.p_comm) == "SecurityAgent" }
+        guard sysctl(&name, 4, &list, &size, nil, 0) == 0 else { return [] }
+        return list.prefix(size / MemoryLayout<kinfo_proc>.stride).map { ($0.kp_proc.p_pid, text($0.kp_proc.p_comm)) }
+    }
+
+    // MARK: A mount agent of another login
+
+    /// How long the wait for another login's mount agent lasts at most. The agent goes 60 s after it was last asked;
+    /// one that is still there after this time is being asked by somebody else again and again.
+    private static let agentTime = 70.0
+
+    /// Waits while macOS's mount agent is running in another login's session than the helper's.
+    ///
+    /// macOS mounts through an agent of its own, `NetAuthSysAgent`. There is one for each user, not one for each
+    /// login: it is started when a mount is asked for and goes by itself 60 s after its last request, so it can
+    /// outlive a logout. It moves into the session of whoever asks it, but the name and password it is given for
+    /// a server stay where only the session of its first request finds them. Asked from another login, as after
+    /// a logout and a login within that minute, it therefore answers every mount with "Authentication error (80)",
+    /// before anything but the protocol's first exchange has reached the server. And each such request keeps it
+    /// for another 60 s: asked at once, the folders came 75 to 105 s after the login, and a helper that asked again
+    /// every 0.3 s was refused for as long as it asked. So the helper does not ask while such an agent is there.
+    /// It looks at the list of programs four times a second, which asks nothing of the agent, and mounts when the
+    /// agent has gone: in the tests the first folder was there half a second after the agent's end. Seen on
+    /// macOS 26.7.2; docs/validation.md has the measurements.
+    ///
+    /// An agent in the helper's own session is left to do its work: it is the one that this login started, also
+    /// when the helper itself was started anew meanwhile. Where macOS does not say which session a program is in,
+    /// nothing is waited for.
+    private static func awaitMountAgent() {
+        guard let mine = session(of: getpid()) else { return }
+        func others() -> [pid_t] {
+            programs(of: getuid()).filter { $0.name == "NetAuthSysAgent" }.map { $0.pid }.filter { agent in session(of: agent).map { $0 != mine } ?? false }
+        }
+        var left = others()
+        guard !left.isEmpty else { return }
+        let began = Date()
+        Log.write("macOS's mount agent of another login is still running (process \(left.map { String($0) }.joined(separator: ", "))) and would refuse the folders; they are mounted when it has gone, which takes a minute at most")
+        while !left.isEmpty, Date().timeIntervalSince(began) < agentTime {
+            usleep(250_000)
+            left = others()
+        }
+        Log.write(String(format: "waited %.1f s: ", Date().timeIntervalSince(began)) + (left.isEmpty ? "no mount agent of another login is running any more" : "that mount agent is still running, and the folders are asked for all the same"))
+    }
+
+    /// The login session (audit session) a program of this user is in; nil when macOS will not say.
+    private static func session(of pid: pid_t) -> Int32? {
+        var task: mach_port_name_t = 0
+        guard task_name_for_pid(mach_task_self_, pid, &task) == KERN_SUCCESS else { return nil }
+        defer { mach_port_deallocate(mach_task_self_, task) }
+        // An audit token is eight numbers; the seventh is the session.
+        var token = audit_token_t()
+        var count = mach_msg_type_number_t(MemoryLayout<audit_token_t>.size / MemoryLayout<natural_t>.size)
+        let status = withUnsafeMutablePointer(to: &token) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(task, task_flavor_t(TASK_AUDIT_TOKEN), $0, &count) }
+        }
+        return status == KERN_SUCCESS ? Int32(bitPattern: token.val.6) : nil
     }
 
     // MARK: A volume macOS did not set up
