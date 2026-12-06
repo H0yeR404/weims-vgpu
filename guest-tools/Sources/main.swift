@@ -1389,6 +1389,48 @@ enum Installer {
     }
 }
 
+// MARK: - One helper at a time
+
+/// Two helpers must not run at once: both would answer the host and mount the folders.
+///
+/// A copy that is started by hand leaves when it finds another program with this bundle identifier running.
+/// The one that launchd starts as the LaunchAgent waits its turn instead. launchd does not start a job again
+/// that ended with 0, so a helper that left was gone until the next login, and there are three cases in which
+/// it found another program and should have run all the same: the installer app, which has this identifier
+/// too, had not ended yet when the helper it had installed started (it ends about 0.05 s after that); the
+/// helper before this one had been told to end and its process was still there (for two minutes, once, hanging
+/// in the kernel); and a copy that the user had started by hand was running when a new version was installed.
+enum OtherCopies {
+    /// Whether launchd started this process as the LaunchAgent that install.sh registers.
+    static var startedByLaunchd: Bool { ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == Updater.label }
+
+    /// The other programs with this bundle identifier whose processes are there. The list is LaunchServices';
+    /// each process is asked for as well, so that a list that is behind cannot keep the helper waiting.
+    static func running() -> [NSRunningApplication] {
+        guard let identifier = Bundle.main.bundleIdentifier else { return [] }
+        let me = ProcessInfo.processInfo.processIdentifier
+        return NSRunningApplication.runningApplications(withBundleIdentifier: identifier).filter { other in
+            other.processIdentifier > 0 && other.processIdentifier != me && (kill(other.processIdentifier, 0) == 0 || errno == EPERM)
+        }
+    }
+
+    /// Returns when no other copy runs. A copy that was started by hand does not return: it leaves.
+    static func leaveOrWait() {
+        var others = running()
+        guard !others.isEmpty else { return }
+        guard startedByLaunchd else { exit(0) }
+        let found = others.map { "\($0.bundleURL?.lastPathComponent ?? "a program"), process \($0.processIdentifier)" }.joined(separator: "; ")
+        Log.write("another copy is running (\(found)); starting when it has ended")
+        let began = Date()
+        while !others.isEmpty {
+            // Often at first: the installer app is gone within a tenth of a second.
+            Thread.sleep(forTimeInterval: Date().timeIntervalSince(began) < 5 ? 0.1 : 2)
+            others = running()
+        }
+        Log.write(String(format: "the other copy had ended after %.1f s", Date().timeIntervalSince(began)))
+    }
+}
+
 // MARK: - Entry
 
 let arguments = CommandLine.arguments
@@ -1415,10 +1457,7 @@ if Installer.isInstaller {
     print("usage: WeimsGuestTools [--pair]")
     exit(arguments[1] == "--help" ? 0 : 64)
 } else {
-    if let identifier = Bundle.main.bundleIdentifier,
-       NSRunningApplication.runningApplications(withBundleIdentifier: identifier).contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) {
-        exit(0)
-    }
+    OtherCopies.leaveOrWait()
     let application = NSApplication.shared
     let delegate = AppDelegate()
     application.delegate = delegate
