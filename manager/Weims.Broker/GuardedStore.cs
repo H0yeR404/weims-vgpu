@@ -21,7 +21,7 @@ public sealed class PathGuard
     public PathGuard(string folder)
     {
         root = folder.Length > 3 ? folder.TrimEnd('\\') : folder;
-        realRoot = Real(root).Path ?? throw new DirectoryNotFoundException(Weims.Core.Text.Get("共享文件夹不存在或无法打开：", "The shared folder is missing or cannot be opened: ") + folder);
+        realRoot = Real(root).Path ?? throw new DirectoryNotFoundException(Weims.Core.Text.Get("共享文件夹不存在或无法打开：", "The shared folder is missing or cannot be opened: ", "共有フォルダーが見つからないか、開けません：") + folder);
         realRootInside = realRoot.EndsWith('\\') ? realRoot : realRoot + "\\";
     }
 

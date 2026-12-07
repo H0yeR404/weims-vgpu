@@ -17,7 +17,13 @@ public partial class App : Application
         if (!CreateStartupWindow) return;
         base.OnStartup(e);
         SetCurrentProcessExplicitAppUserModelID("Weims.Manager");
-        DispatcherUnhandledException += (_, args) => { MessageBox.Show(args.Exception.Message, Text.Get("Weims · 操作未完成", "Weims · Operation incomplete"), MessageBoxButton.OK, MessageBoxImage.Error); args.Handled = true; };
+        DispatcherUnhandledException += (_, args) =>
+        {
+            args.Handled = true;
+            // The Manager's own card where it can be drawn; Windows' message box where drawing is what failed.
+            try { ConfirmDialog.Tell(null, Text.Get("操作未完成", "Operation incomplete", "操作が完了していません"), args.Exception.Message); }
+            catch { MessageBox.Show(args.Exception.Message, Text.Get("Weims · 操作未完成", "Weims · Operation incomplete", "Weims · 操作が完了していません"), MessageBoxButton.OK, MessageBoxImage.Error); }
+        };
         SystemParameters.StaticPropertyChanged += SystemAppearanceChanged;
         string? Arg(string name) { int i = Array.IndexOf(e.Args, name); return i >= 0 && i + 1 < e.Args.Length ? e.Args[i + 1] : null; }
         var repo = Arg("--repo");
@@ -27,11 +33,15 @@ public partial class App : Application
         string language = File.Exists(languageFile) ? File.ReadAllText(languageFile).Trim() : "en";
         ApplyLanguage(language);
         var window = new MainWindow(new MainViewModel(data, repo)); MainWindow = window; window.Show();
+        // A reinstall puts the light icon back on the shortcuts; once the window is up, match them to the appearance.
+        Dispatcher.BeginInvoke(SyncShortcutIcons, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }
     public void ApplyLanguage(string language)
     {
-        Text.Chinese = language == "zh-CN";
-        Resources.MergedDictionaries[0] = new ResourceDictionary { Source = new Uri("pack://application:,,,/Weims.Manager;component/Strings/" + (Text.Chinese ? "zh-CN" : "en") + ".xaml", UriKind.Absolute) };
+        Text.Current = Text.Parse(language);
+        Resources.MergedDictionaries[0] = new ResourceDictionary { Source = new Uri("pack://application:,,,/Weims.Manager;component/Strings/" + Text.Code(Text.Current) + ".xaml", UriKind.Absolute) };
+        // Kanji take their Japanese forms from a Japanese font; Chinese and English keep the Chinese one for Han characters.
+        Resources["UiFont"] = new FontFamily(Text.Current == Weims.Core.Language.Japanese ? "Segoe UI, Yu Gothic UI, Meiryo UI" : "Segoe UI, Microsoft YaHei UI");
     }
     public void LoadTheme(string dataDirectory)
     {
@@ -50,15 +60,31 @@ public partial class App : Application
         Resources.MergedDictionaries[1] = palette;
         if (SystemParameters.HighContrast)
         {
-            Resources["Ink"] = Resources["Muted"] = SystemColors.WindowTextBrush;
-            Resources["Canvas"] = Resources["Card"] = SystemColors.WindowBrush;
+            // No picture and no glass: the system's own colours, plain.
+            Resources["Ink"] = Resources["Muted"] = Resources["Good"] = SystemColors.WindowTextBrush;
+            Resources["Canvas"] = Resources["Base"] = Resources["Card"] = Resources["Glass"] = Resources["Inset"] = Resources["PopupFill"] = Resources["Wallpaper"] = SystemColors.WindowBrush;
             Resources["Sidebar"] = SystemColors.ControlBrush;
-            Resources["Line"] = Resources["InputBorder"] = SystemColors.WindowTextBrush;
-            Resources["Accent"] = Resources["Hover"] = SystemColors.HighlightBrush;
+            Resources["Veil"] = Resources["Highlight"] = Resources["Shadow"] = Brushes.Transparent;
+            Resources["Line"] = Resources["InputBorder"] = Resources["Edge"] = SystemColors.WindowTextBrush;
+            Resources["Accent"] = Resources["Hover"] = Resources["Tint"] = Resources["PrimaryFill"] = Resources["PrimaryEdge"] = Resources["MeterFill"] = Resources["Tile"] = SystemColors.HighlightBrush;
             Resources["OnAccent"] = SystemColors.HighlightTextBrush;
             Resources["SwitchOff"] = SystemColors.GrayTextBrush;
+            Resources["Danger"] = Resources["Badge"] = SystemColors.HighlightBrush;
+            Resources["OnDanger"] = SystemColors.HighlightTextBrush;
+            Backdrop.Use(null, null);
         }
+        else Backdrop.Use(palette["WallpaperImage"] as System.Windows.Media.Imaging.BitmapSource, palette["Veil"] as LinearGradientBrush);
+        // The windows' icon (title bar, taskbar, Alt+Tab) is the appearance's: windows take it as {DynamicResource AppIcon}.
+        Resources["AppIcon"] = Theme == "dark" ? darkIcon.Value : lightIcon.Value;
         foreach (Window window in Windows) ApplyTitleBar(window);
+    }
+    // BitmapFrame of the whole .ico, so that Windows picks the right size for each place.
+    static readonly Lazy<System.Windows.Media.Imaging.BitmapFrame> lightIcon = new(() => System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/Weims.Manager;component/Assets/weims.ico", UriKind.Absolute)));
+    static readonly Lazy<System.Windows.Media.Imaging.BitmapFrame> darkIcon = new(() => System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/Weims.Manager;component/Assets/weims-dark.ico", UriKind.Absolute)));
+    /// Gives the app's shortcuts (Start menu, desktop, taskbar pins) the appearance's icon; see ShortcutIcons.
+    public void SyncShortcutIcons()
+    {
+        if (Environment.ProcessPath is { } exe) ShortcutIcons.Sync(exe, Theme == "dark", ShortcutIcons.Known());
     }
     [DllImport("dwmapi.dll")]
     static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);

@@ -33,7 +33,7 @@ public static class InstallMedia
     public static async Task Plug(VmConfig c, string image, string serial, CancellationToken token = default)
     {
         if (serial.Length is 0 or > 20 || serial.Any(ch => !(char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_')))
-            throw new ArgumentException(Text.Get("安装盘的序列号无效。", "The install disk's serial number is not valid."));
+            throw new ArgumentException(Text.Get("安装盘的序列号无效。", "The install disk's serial number is not valid.", "インストールディスクのシリアル番号が無効です。"));
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token); timeout.CancelAfter(TimeSpan.FromSeconds(8));
         using var qmp = await VmService.OpenQmp(c, timeout.Token);
         await qmp.Execute("blockdev-add", new JsonObject
@@ -66,7 +66,7 @@ public static class InstallMedia
             catch (IOException e) when (e.Message.Contains("in use", StringComparison.OrdinalIgnoreCase)) { await Task.Delay(200, timeout.Token); }
             catch (IOException) { return; } // no such node: nothing was plugged in
         }
-        throw new IOException(Text.Get("安装盘仍被虚拟机占用。", "The install image is still in use by the VM."));
+        throw new IOException(Text.Get("安装盘仍被虚拟机占用。", "The install image is still in use by the VM.", "インストールイメージはまだ VM で使用中です。"));
     }
 
     /// <summary>
@@ -76,12 +76,12 @@ public static class InstallMedia
     public static async Task Insert(VmConfig c, CancellationToken token = default)
     {
         var image = ImagePath();
-        if (!File.Exists(image)) throw new FileNotFoundException(Text.Get("缺少 Guest Tools 安装映像：", "Missing Guest Tools install image: ") + image);
+        if (!File.Exists(image)) throw new FileNotFoundException(Text.Get("缺少 Guest Tools 安装映像：", "Missing Guest Tools install image: ", "Guest Tools のインストールイメージが見つかりません：") + image);
         var answer = await Integration.Command(c, "install-ticket", token);
         try
         {
             var serial = answer["ticket"]?["serial"] is JsonValue v && v.TryGetValue<string>(out var given) ? given
-                : throw new IOException(Text.Get("集成组件应答无效。", "Invalid answer from the integration component."));
+                : throw new IOException(Text.Get("集成组件应答无效。", "Invalid answer from the integration component.", "連携コンポーネントからの応答が無効です。"));
             await Unplug(c, token);
             File.Copy(image, PreparedPath(c), overwrite: true);
             await Plug(c, PreparedPath(c), serial, token);

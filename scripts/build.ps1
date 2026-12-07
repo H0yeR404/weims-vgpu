@@ -51,13 +51,15 @@ Copy-Item -LiteralPath "$Source\firmware\prebuilt\ReimsGraphics.rom" "$stage\boo
 
 # What Manager reads to know this is its own build. The size and hash tie the record to this QEMU,
 # which holds the library: a folder with another QEMU dropped in is not taken for this build.
-# capabilities names what this project's patches add that Manager has a setting for: the first four are
-# manager/patches/window.patch's, media-keys is qemu.patch's, mac-models is util.patch's.
+# capabilities names what Manager has a setting or a button for that upstream's own build would not tell it of: the
+# first four are manager/patches/window.patch's, media-keys is qemu.patch's, mac-models is util.patch's, and
+# stop-request is the pinned upstream's request to the guest's drivers to shut down now (VmService.ShutdownNow).
+# frame-count is window.patch's and qemu.patch's count of the frames the windows presented (the device's x-frames).
 $exe = Get-Item "$stage\qemu-system-x86_64.exe"
 [ordered]@{
     format = 1
     source = "reims-vgpu " + (git -C $Source rev-parse HEAD)
-    capabilities = @('free-pointer', 'full-screen', 'super-key', 'system-keys', 'media-keys', 'mac-models')
+    capabilities = @('free-pointer', 'full-screen', 'super-key', 'system-keys', 'media-keys', 'mac-models', 'stop-request', 'frame-count')
     qemu_bytes = $exe.Length
     qemu_sha256 = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
 } | ConvertTo-Json | Set-Content "$stage\weims-runtime.json" -Encoding utf8NoBOM

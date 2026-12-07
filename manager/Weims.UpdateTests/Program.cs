@@ -32,6 +32,17 @@ Check(ManagerUpdates.Select(Json(Release("v1.3.0", true)), "1.2.0", false) == nu
   ReleaseChannel.Write(channelFolder, "preview"); Check(ReleaseChannel.Read(channelFolder, "1.2.0") == "preview", "chosen channel is kept");
   File.WriteAllText(Path.Combine(channelFolder, "update-channel.txt"), "nightly"); Check(ReleaseChannel.Read(channelFolder, "1.2.0") == "stable", "unknown saved channel falls back to the build's own");
   await Reject(() => { ReleaseChannel.Write(channelFolder, "nightly"); return Task.CompletedTask; }, "unknown channel is not saved");
+  string fresh = Path.Combine(channelFolder, "never-chosen");
+  Check(AutomaticUpdateCheck.Enabled(fresh), "automatic update checks are on where nothing was chosen");
+  AutomaticUpdateCheck.SetEnabled(fresh, false); Check(!AutomaticUpdateCheck.Enabled(fresh) && File.ReadAllText(Path.Combine(fresh, "update-check.txt")) == "off", "turning automatic update checks off is kept");
+  AutomaticUpdateCheck.SetEnabled(fresh, true); Check(AutomaticUpdateCheck.Enabled(fresh), "automatic update checks can be turned on again");
+  File.WriteAllText(Path.Combine(fresh, "update-check.txt"), "maybe"); Check(AutomaticUpdateCheck.Enabled(fresh), "an unreadable choice leaves automatic update checks on");
+  var newer = ManagerUpdates.Select(Json(Release("v1.3.0")), "1.2.3")!; var newest = ManagerUpdates.Select(Json(Release("v1.3.1")), "1.2.3")!;
+  Check(AutomaticUpdateCheck.NoticeDue(fresh, newer), "a version found for the first time gets a notice");
+  AutomaticUpdateCheck.NoticeShown(fresh, newer);
+  Check(!AutomaticUpdateCheck.NoticeDue(fresh, newer), "a version gets its notice once");
+  Check(AutomaticUpdateCheck.NoticeDue(fresh, newest), "a later version gets a notice of its own");
+  Check(AutomaticUpdateCheck.Interval == TimeSpan.FromDays(1), "an open Manager checks once a day");
  }
  finally { if (Directory.Exists(channelFolder)) Directory.Delete(channelFolder, true); }
 }

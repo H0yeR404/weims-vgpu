@@ -114,9 +114,9 @@ public sealed class ClipboardSync(IHostClipboard host, Func<string> mode, Action
             // Only as the answer to the question asked on the way out; see the class comment.
             if (!reply || !FilesCross) return;
             StopFetching();
-            if (files!.Receive() is not var (id, limit)) { note(Text.Get("无法为 macOS 里复制的文件准备位置，详见 broker 日志。", "No place could be made for the files copied in macOS; see the broker's log.")); return; }
+            if (files!.Receive() is not var (id, limit)) { note(Text.Get("无法为 macOS 里复制的文件准备位置，详见 broker 日志。", "No place could be made for the files copied in macOS; see the broker's log.", "macOS でコピーしたファイルの置き場所を用意できませんでした。詳しくは broker のログを参照してください。")); return; }
             fetching = id; fetchingSince = hostChanges;
-            note(Text.Get("正在取回 macOS 里复制的文件…", "Fetching the files copied in macOS…"));
+            note(Text.Get("正在取回 macOS 里复制的文件…", "Fetching the files copied in macOS…", "macOS でコピーしたファイルを取得しています…"));
             _ = helper!.Send(new JsonObject { ["type"] = "files_fetch", ["id"] = id, ["share"] = ShareConfig.TransferName, ["limit"] = limit });
             return;
         }
@@ -145,7 +145,7 @@ public sealed class ClipboardSync(IHostClipboard host, Func<string> mode, Action
     void Progress(Frame frame)
     {
         if (fetching == null || frame.Text("id") != fetching || frame.Number("done") is not { } done || frame.Number("total") is not { } total || done < 0 || total < done) return;
-        note(Text.Get($"正在取回 macOS 里复制的文件：{done >> 20} / {total >> 20} MiB", $"Fetching the files copied in macOS: {done >> 20} of {total >> 20} MiB"));
+        note(Text.Get($"正在取回 macOS 里复制的文件：{done >> 20} / {total >> 20} MiB", $"Fetching the files copied in macOS: {done >> 20} of {total >> 20} MiB", $"macOS でコピーしたファイルを取得しています：{done >> 20} / {total >> 20} MiB"));
     }
 
     void Arrived(Frame frame)
@@ -159,22 +159,22 @@ public sealed class ClipboardSync(IHostClipboard host, Func<string> mode, Action
             note(reason switch
             {
                 "cancelled" => null,
-                "too-large" => Text.Get($"macOS 里复制的文件超过 {FileTransfer.InboundLimit >> 20} MiB，没有取回。大文件请用共享文件夹。", $"The files copied in macOS are more than {FileTransfer.InboundLimit >> 20} MiB and were not fetched. Use a shared folder for large files."),
-                _ => Text.Get("macOS 里复制的文件没有取回：", "The files copied in macOS were not fetched: ") + reason
+                "too-large" => Text.Get($"macOS 里复制的文件超过 {FileTransfer.InboundLimit >> 20} MiB，没有取回。大文件请用共享文件夹。", $"The files copied in macOS are more than {FileTransfer.InboundLimit >> 20} MiB and were not fetched. Use a shared folder for large files.", $"macOS でコピーしたファイルは {FileTransfer.InboundLimit >> 20} MiB を超えるため、取得しませんでした。大きなファイルには共有フォルダーを使ってください。"),
+                _ => Text.Get("macOS 里复制的文件没有取回：", "The files copied in macOS were not fetched: ", "macOS でコピーしたファイルを取得できませんでした：") + reason
             });
             return;
         }
         // Something was copied in Windows after the fetch began and before this could stop it.
         if (fetchingSince != hostChanges) { files!.Discard(id); note(null); return; }
         var paths = files!.Received(id);
-        if (paths.Count == 0) { note(Text.Get("macOS 里复制的文件没有取回：没有收到任何文件。", "The files copied in macOS were not fetched: nothing arrived.")); return; }
+        if (paths.Count == 0) { note(Text.Get("macOS 里复制的文件没有取回：没有收到任何文件。", "The files copied in macOS were not fetched: nothing arrived.", "macOS でコピーしたファイルを取得できませんでした：何も届いていません。")); return; }
         note(null);
         if (host.Write(new ClipContent("", false) { Files = paths })) hostDirty = false;
     }
 
     static string TooMuchText(bool windows) => windows
-        ? Text.Get("Windows 剪贴板里的文本超过 4 MiB，没有复制到 macOS。", "The text on the Windows clipboard is over 4 MiB and was not copied to macOS.")
-        : Text.Get("macOS 剪贴板里的文本超过 4 MiB，没有复制到 Windows。", "The text on the macOS clipboard is over 4 MiB and was not copied to Windows.");
+        ? Text.Get("Windows 剪贴板里的文本超过 4 MiB，没有复制到 macOS。", "The text on the Windows clipboard is over 4 MiB and was not copied to macOS.", "Windows のクリップボードのテキストが 4 MiB を超えているため、macOS にコピーしませんでした。")
+        : Text.Get("macOS 剪贴板里的文本超过 4 MiB，没有复制到 Windows。", "The text on the macOS clipboard is over 4 MiB and was not copied to Windows.", "macOS のクリップボードのテキストが 4 MiB を超えているため、Windows にコピーしませんでした。");
 
     void SendFocus() => _ = helper?.Send(new JsonObject { ["type"] = "focus", ["active"] = focused });
 
@@ -201,10 +201,10 @@ public sealed class ClipboardSync(IHostClipboard host, Func<string> mode, Action
         if (!FilesCross) return;
         if (files!.Offer(paths) is not var (items, leftOut))
         {
-            note(Text.Get("Windows 里复制的文件无法提供给 macOS：只支持本机磁盘上的文件和文件夹。", "The files copied in Windows cannot be offered to macOS: only files and folders on this PC's drives can."));
+            note(Text.Get("Windows 里复制的文件无法提供给 macOS：只支持本机磁盘上的文件和文件夹。", "The files copied in Windows cannot be offered to macOS: only files and folders on this PC's drives can.", "Windows でコピーしたファイルを macOS に提供できません：提供できるのは、この PC のドライブ上のファイルとフォルダーだけです。"));
             return;
         }
-        note(leftOut == 0 ? null : Text.Get($"Windows 里复制的项目有 {leftOut} 个无法提供给 macOS（网络位置、整个磁盘，或来自太多不同的文件夹）。", $"{leftOut} of the items copied in Windows cannot be offered to macOS (network places, whole drives, or too many different folders)."));
+        note(leftOut == 0 ? null : Text.Get($"Windows 里复制的项目有 {leftOut} 个无法提供给 macOS（网络位置、整个磁盘，或来自太多不同的文件夹）。", $"{leftOut} of the items copied in Windows cannot be offered to macOS (network places, whole drives, or too many different folders).", $"Windows でコピーした項目のうち {leftOut} 個は macOS に提供できません（ネットワーク上の場所、ドライブ全体、またはコピー元のフォルダーが多すぎる項目）。"));
         // The places are the body, one to a line: there can be thousands, and no Windows name holds a line break.
         _ = helper!.Send(new JsonObject { ["type"] = "clipboard", ["kind"] = "files", ["seq"] = ++sequence, ["share"] = ShareConfig.TransferName }, Encoding.UTF8.GetBytes(string.Join('\n', items)));
     }

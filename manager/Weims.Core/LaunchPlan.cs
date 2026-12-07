@@ -21,8 +21,8 @@ public sealed record LaunchPlan(List<string> Arguments, Dictionary<string, strin
     {
         c.Validate(); engine.Validate();
         osk = ResolveOsk(osk);
-        if (osk.Length != 64 || osk.Any(ch => ch <= 32 || ch > 126 || ch == ',')) throw new InvalidDataException(Text.Get("WEIMS_OSK 覆盖值应为 64 个 ASCII 字符，不能包含空格或换行。移除该环境变量即可使用内置默认值。", "WEIMS_OSK must contain 64 ASCII characters without spaces or line breaks. Remove the override to use the built-in default."));
-        if (c.FreePointer && !engine.SupportsFreePointer) throw new InvalidOperationException(Text.Get("当前运行组件不支持自由鼠标。请用“一键准备运行环境”安装本项目的运行组件，或关闭此选项。", "This runtime does not support free pointer. Install this project's runtime with One-click setup, or disable the option."));
+        if (osk.Length != 64 || osk.Any(ch => ch <= 32 || ch > 126 || ch == ',')) throw new InvalidDataException(Text.Get("WEIMS_OSK 覆盖值应为 64 个 ASCII 字符，不能包含空格或换行。移除该环境变量即可使用内置默认值。", "WEIMS_OSK must contain 64 ASCII characters without spaces or line breaks. Remove the override to use the built-in default.", "WEIMS_OSK は、空白や改行を含まない 64 文字の ASCII 文字列にしてください。組み込みの既定値を使うには、この上書き設定を削除してください。"));
+        if (c.FreePointer && !engine.SupportsFreePointer) throw new InvalidOperationException(Text.Get("当前运行组件不支持自由鼠标。请用“一键准备运行环境”安装本项目的运行组件，或关闭此选项。", "This runtime does not support free pointer. Install this project's runtime with One-click setup, or disable the option.", "このランタイムはフリーポインターに対応していません。「ワンクリックセットアップ」でこのプロジェクトのランタイムをインストールするか、このオプションを無効にしてください。"));
         // The guest's microphone is Windows' default recording device only where the VM asks for it and both
         // devices exist: DirectSound opens the output with the input, and ends QEMU where there is none.
         bool output = soundOutput ?? SoundOutput(), microphone = c.Microphone && output && (soundInput ?? SoundInput());

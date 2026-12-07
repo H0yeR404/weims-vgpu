@@ -16,7 +16,7 @@ public static class GuidedSetup
     {
         if (Available(engine)) { await EnvironmentSetup.ValidateRuntime(engine, token); await EnvironmentSetup.CheckPowerShell(engine.PowerShell, token); return; }
         var prepared = await EnvironmentSetup.Prepare(data, progress, token);
-        if (!Available(prepared)) throw new IOException(Text.Get("运行包不含自动安装组件，请更新预发布版。", "Runtime lacks guided setup. Update the prerelease."));
+        if (!Available(prepared)) throw new IOException(Text.Get("运行包不含自动安装组件，请更新预发布版。", "Runtime lacks guided setup. Update the prerelease.", "ランタイムにガイド付きセットアップが含まれていません。プレリリースをアップデートしてください。"));
         JsonFiles.Write(Path.Combine(data, "engine.json"), prepared);
         engine.Qemu = prepared.Qemu; engine.RuntimeBin = prepared.RuntimeBin; engine.Bios = prepared.Bios; engine.PowerShell = prepared.PowerShell;
     }
@@ -35,11 +35,11 @@ public static class GuidedSetup
         // refused here; whether the runtime can make it is asked once the runtime is there.
         if (model != null && MacModel.Find(model) == null) MacModel.Require(engine, model);
         if (!System.Text.RegularExpressions.Regex.IsMatch(name, @"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$") || diskGiB < 64 || diskGiB > 2048)
-            throw new InvalidDataException(Text.Get("名称须为 1–48 个英文字母、数字、短横线或下划线；容量为 64–2048 GiB。", "Use a 1–48 character name (letters, digits, hyphen, underscore) and 64–2048 GiB capacity."));
+            throw new InvalidDataException(Text.Get("名称须为 1–48 个英文字母、数字、短横线或下划线；容量为 64–2048 GiB。", "Use a 1–48 character name (letters, digits, hyphen, underscore) and 64–2048 GiB capacity.", "名前は 1〜48 文字（英字、数字、ハイフン、アンダースコア）、容量は 64〜2048 GiB にしてください。"));
         if (!Path.IsPathFullyQualified(destination) || Directory.Exists(destination) || File.Exists(destination))
-            throw new IOException(Text.Get("请选择尚不存在的完整目标路径。", "Choose a new absolute destination path."));
+            throw new IOException(Text.Get("请选择尚不存在的完整目标路径。", "Choose a new absolute destination path.", "新しい保存先を絶対パスで選んでください。"));
         if (!string.IsNullOrWhiteSpace(image) && (!File.Exists(image) || !new[] { ".dmg", ".img" }.Contains(Path.GetExtension(image).ToLowerInvariant())))
-            throw new InvalidDataException(Text.Get("请选择现有 BaseSystem.dmg / .img。", "Select an existing BaseSystem.dmg / .img."));
+            throw new InvalidDataException(Text.Get("请选择现有 BaseSystem.dmg / .img。", "Select an existing BaseSystem.dmg / .img.", "既存の BaseSystem.dmg / .img を選択してください。"));
         await EnsureRuntime(engine, data, progress, token);
         var work = Path.Combine(data, "preparation", Guid.NewGuid().ToString("N")); Directory.CreateDirectory(work);
         // One helper uses the shared download cache at a time, including across CLI/GUI processes.
@@ -47,11 +47,11 @@ public static class GuidedSetup
         string boot = BootFiles(engine);
         // Asked only now: the runtime that was just prepared is the one whose reims-util makes the image.
         var args = BootImage.HelperArguments(engine, Path.Combine(work, "OpenCore.img"), null, model == null ? null : MacModel.Require(engine, model).Id);
-        progress.Report(Text.Get("生成独立 OpenCore 并准备固件…", "Generating independent OpenCore and preparing firmware…"));
+        progress.Report(Text.Get("生成独立 OpenCore 并准备固件…", "Generating independent OpenCore and preparing firmware…", "独立した OpenCore を生成し、ファームウェアを準備しています…"));
         await RunHelper(engine, args, data, progress, token);
         if (string.IsNullOrWhiteSpace(image))
         {
-            progress.Report(Text.Get("从 Apple 下载并校验 macOS Tahoe 恢复镜像…", "Downloading and verifying macOS Tahoe recovery from Apple…"));
+            progress.Report(Text.Get("从 Apple 下载并校验 macOS Tahoe 恢复镜像…", "Downloading and verifying macOS Tahoe recovery from Apple…", "Apple から macOS Tahoe の復元イメージをダウンロードして検証しています…"));
             var recovery = Path.Combine(data, "recovery"); Directory.CreateDirectory(recovery);
             var result = await RunHelper(engine, ["--json", "online-installer", "tahoe", "-o", recovery], data, progress, token);
             // The helper's verified output is authoritative, not an arbitrary cached DMG.
@@ -87,7 +87,7 @@ public static class GuidedSetup
                     progress.Report(message.GetString() ?? "");
                 }
                 else if (type.GetString() == "progress" && e.TryGetProperty("done", out var bytes))
-                    progress.Report(Text.Get("下载 / 校验：", "Download / verification: ") + bytes.GetInt64() / 1048576 + " MiB");
+                    progress.Report(Text.Get("下载 / 校验：", "Download / verification: ", "ダウンロード / 検証：") + bytes.GetInt64() / 1048576 + " MiB");
             }
             await process.WaitForExitAsync(token);
             if (process.ExitCode != 0) throw new IOException("reims-util: " + helperError + " " + await error);

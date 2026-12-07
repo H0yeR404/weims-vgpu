@@ -43,8 +43,8 @@ public static class VmService
     /// <summary>A QMP connection to this VM's running QEMU, checked to be the one this VM started.</summary>
     internal static async Task<QmpClient> OpenQmp(VmConfig c, CancellationToken token)
     {
-        var rt = Runtime(c) ?? throw new IOException(Text.Get("没有运行记录。", "No runtime record."));
-        if (!ProcessMatches(rt)) throw new IOException(Text.Get("虚拟机已停止。", "The VM has stopped."));
+        var rt = Runtime(c) ?? throw new IOException(Text.Get("没有运行记录。", "No runtime record.", "実行記録がありません。"));
+        if (!ProcessMatches(rt)) throw new IOException(Text.Get("虚拟机已停止。", "The VM has stopped.", "VM は停止しました。"));
         var qmp = await ConnectQmp(c, rt, token);
         try { await qmp.VerifyName(RuntimeName(c, rt), token); return qmp; }
         catch { qmp.Dispose(); throw; }
@@ -54,23 +54,23 @@ public static class VmService
         try
         {
             var rt = Runtime(c);
-            if (rt == null || !ProcessMatches(rt)) return new(true, false, Text.Get("已停止", "Stopped"));
+            if (rt == null || !ProcessMatches(rt)) return new(true, false, Text.Get("已停止", "Stopped", "停止"));
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
             using var qmp = await ConnectQmp(c, rt, timeout.Token);
             await qmp.VerifyName(RuntimeName(c, rt), timeout.Token);
             var status = (await qmp.Execute("query-status", timeout.Token))?["status"]?.GetValue<string>();
-            return new(false, true, status == "running" ? Text.Get("运行中", "Running") : status == "shutdown" ? Text.Get("系统已关机 · 可停止进程", "Guest shut down · Process can be stopped") : "QEMU：" + status);
-        } catch { return new(false, false, Text.Get("状态未知 · 为保护磁盘已锁定操作", "Unknown state · Operations locked to protect the disk")); }
+            return new(false, true, status == "running" ? Text.Get("运行中", "Running", "実行中") : status == "shutdown" ? Text.Get("系统已关机 · 可停止进程", "Guest shut down · Process can be stopped", "ゲストはシステム終了済み · プロセスを停止できます") : "QEMU：" + status);
+        } catch { return new(false, false, Text.Get("状态未知 · 为保护磁盘已锁定操作", "Unknown state · Operations locked to protect the disk", "状態不明 · ディスクを保護するため操作をロック中")); }
     }
     public static async Task RequireStopped(VmConfig c)
     {
-        if (!(await State(c)).CanEdit) throw new InvalidOperationException(Text.Get("请先让虚拟机关机，再修改或启动。", "Shut down the VM before editing or starting."));
+        if (!(await State(c)).CanEdit) throw new InvalidOperationException(Text.Get("请先让虚拟机关机，再修改或启动。", "Shut down the VM before editing or starting.", "編集や起動の前に VM をシステム終了してください。"));
     }
     public static async Task Power(VmConfig c, string command)
     {
-        if (command is not ("system_powerdown" or "quit")) throw new ArgumentException(Text.Get("不支持的电源操作。", "Unsupported power operation."));
-        var rt = Runtime(c) ?? throw new IOException(Text.Get("没有运行记录。", "No runtime record."));
-        if (!ProcessMatches(rt)) throw new IOException(Text.Get("虚拟机已停止。", "The VM has stopped."));
+        if (command is not ("system_powerdown" or "quit")) throw new ArgumentException(Text.Get("不支持的电源操作。", "Unsupported power operation.", "対応していない電源操作です。"));
+        var rt = Runtime(c) ?? throw new IOException(Text.Get("没有运行记录。", "No runtime record.", "実行記録がありません。"));
+        if (!ProcessMatches(rt)) throw new IOException(Text.Get("虚拟机已停止。", "The VM has stopped.", "VM は停止しました。"));
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         using var qmp = await ConnectQmp(c, rt, timeout.Token);
         await qmp.VerifyName(RuntimeName(c, rt), timeout.Token);
@@ -87,13 +87,13 @@ public static class VmService
     public static void ToggleFullScreen(VmConfig c)
     {
         var rt = Runtime(c);
-        if (rt == null || !ProcessMatches(rt)) throw new IOException(Text.Get("虚拟机已停止。", "The VM has stopped."));
-        if (VmWindow.Ask(rt["pid"]!.GetValue<int>(), VmWindow.FullScreen.Toggle) == 0) throw new IOException(Text.Get("没有找到虚拟机的显示窗口。", "The VM's display window was not found."));
+        if (rt == null || !ProcessMatches(rt)) throw new IOException(Text.Get("虚拟机已停止。", "The VM has stopped.", "VM は停止しました。"));
+        if (VmWindow.Ask(rt["pid"]!.GetValue<int>(), VmWindow.FullScreen.Toggle) == 0) throw new IOException(Text.Get("没有找到虚拟机的显示窗口。", "The VM's display window was not found.", "VM の表示ウィンドウが見つかりません。"));
     }
     public static async Task Shutdown(VmConfig c)
     {
-        var rt = Runtime(c) ?? throw new IOException(Text.Get("没有运行记录。", "No runtime record."));
-        if (!ProcessMatches(rt)) throw new IOException(Text.Get("虚拟机已停止。", "The VM has stopped."));
+        var rt = Runtime(c) ?? throw new IOException(Text.Get("没有运行记录。", "No runtime record.", "実行記録がありません。"));
+        if (!ProcessMatches(rt)) throw new IOException(Text.Get("虚拟机已停止。", "The VM has stopped.", "VM は停止しました。"));
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         using var qmp = await ConnectQmp(c, rt, timeout.Token);
         await qmp.VerifyName(RuntimeName(c, rt), timeout.Token);
@@ -110,6 +110,33 @@ public static class VmService
             await qmp.Execute("input-send-event", Keys(false, "power", "meta_l", "alt", "ctrl"), release.Token);
         }
     }
+    /// <summary>
+    /// Asks macOS to shut down at once, through the guest's graphics drivers: QEMU's reims-graphics-pci passes the
+    /// request on (its x-stop-request, upstream's STOP_REQUEST), the drivers make it known, and launchd runs macOS's
+    /// own <c>/sbin/shutdown -h now</c>. Every app quits without being asked about unsaved documents; the file
+    /// systems are unmounted and the guest powers off as at any shutdown. It also reaches a macOS that takes no
+    /// keys, as in Setup Assistant. QEMU refuses it where the guest's drivers do not take it: drivers older than
+    /// the runtime's, a guest that has not booted yet, or a runtime without it (EngineSettings.SupportsStopRequest).
+    /// In the first boot with the runtime's drivers QEMU takes it and nothing happens: the drivers write launchd's job in
+    /// that boot, and launchd reads its jobs only at its start, so the job runs from the next boot on.
+    /// </summary>
+    public static async Task ShutdownNow(VmConfig c)
+    {
+        var rt = Runtime(c) ?? throw new IOException(Text.Get("没有运行记录。", "No runtime record.", "実行記録がありません。"));
+        if (!ProcessMatches(rt)) throw new IOException(Text.Get("虚拟机已停止。", "The VM has stopped.", "VM は停止しました。"));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var qmp = await ConnectQmp(c, rt, timeout.Token);
+        await qmp.VerifyName(RuntimeName(c, rt), timeout.Token);
+        try { await qmp.Execute("qom-set", StopRequest(), timeout.Token); }
+        catch (IOException e) when (e.Message.Contains("takes no stop request", StringComparison.Ordinal) || e.Message.Contains("x-stop-request", StringComparison.Ordinal))
+        {
+            throw new IOException(Text.Get("macOS 里的图形驱动不接受立即关机的请求：虚拟机可能还没进入 macOS，或者驱动比运行组件旧（更新运行组件后要重启一次虚拟机）。请改用“关机”。",
+                "macOS's graphics drivers do not take a request to shut down now: the VM may not have reached macOS yet, or its drivers are older than the runtime (after a runtime update the VM must start once more). Use Shut Down instead.",
+                "macOS のグラフィックスドライバーが、今すぐシステム終了する要求を受け付けません：VM がまだ macOS を起動していないか、ドライバーがランタイムより古い可能性があります（ランタイムのアップデート後は、VM をもう一度起動する必要があります）。代わりに「システム終了」を使ってください。"), e);
+        }
+    }
+    /// <summary>The QMP arguments of the request ShutdownNow makes, of the display device LaunchPlan names gfx.</summary>
+    public static JsonObject StopRequest() => new() { ["path"] = "/machine/peripheral/gfx", ["property"] = "x-stop-request", ["value"] = true };
     // Longer than macOS's 0.35 s debounce, shorter than the 1.5 s after which a held power key means something else.
     static readonly TimeSpan ShutdownKeyHold = TimeSpan.FromSeconds(1);
     static JsonObject Keys(bool down, params string[] qcodes)
@@ -127,7 +154,7 @@ public static class VmService
         using var qmp = await ConnectQmp(c, rt, timeout.Token);
         await qmp.VerifyName(RuntimeName(c, rt), timeout.Token);
         var status = (await qmp.Execute("query-status", timeout.Token))?["status"]?.GetValue<string>();
-        if (status != "shutdown") throw new IOException(Text.Get("请先在 macOS 中正常关机，确认关机后再停止进程。", "Shut down macOS first. Stop only releases a guest confirmed shut down."));
+        if (status != "shutdown") throw new IOException(Text.Get("请先在 macOS 中正常关机，确认关机后再停止进程。", "Shut down macOS first. Stop only releases a guest confirmed shut down.", "先に macOS をシステム終了してください。プロセスを停止できるのは、システム終了が確認された後だけです。"));
         await qmp.Execute("quit", timeout.Token);
     }
     public static void CheckPorts(VmConfig c)
@@ -136,7 +163,7 @@ public static class VmService
         int port = c.SshPort;
         var listener = new TcpListener(IPAddress.Loopback, port);
         try { listener.Server.ExclusiveAddressUse = true; listener.Start(); }
-        catch (SocketException) { throw new IOException(Text.Get($"本机端口 {port} 已被占用，请修改网络设置。", $"Local port {port} is in use. Change the network settings.")); }
+        catch (SocketException) { throw new IOException(Text.Get($"本机端口 {port} 已被占用，请修改网络设置。", $"Local port {port} is in use. Change the network settings.", $"ローカルポート {port} は使用中です。ネットワーク設定を変更してください。")); }
         finally { listener.Stop(); }
     }
     public static async Task<string> Start(VmConfig c, EngineSettings engine, string osk, string launcher)
@@ -157,7 +184,7 @@ public static class VmService
         var env = new Dictionary<string,string>(plan.Environment) { ["WEIMS_OSK"] = osk };
         using var startupTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         try { await ProcessRunner.Run(engine.PowerShell, new[] { "-NoProfile", "-NonInteractive", "-File", launcher, "-Plan", file }, env, startupTimeout.Token, captureOutput: false); }
-        catch (IOException e) { throw new IOException(Text.Get("虚拟机启动失败，请查看：", "VM startup failed. See: ") + Path.Combine(run, "stderr.log"), e); }
+        catch (IOException e) { throw new IOException(Text.Get("虚拟机启动失败，请查看：", "VM startup failed. See: ", "VM の起動に失敗しました。次を確認してください：") + Path.Combine(run, "stderr.log"), e); }
         // Guest Tools are optional. The VM is already running here, and a broker that cannot be started must
         // not turn a successful start into a failure; whoever polls the state will try again.
         if (c.IntegrationEnabled)
@@ -175,13 +202,13 @@ public static class ProcessRunner
         var info = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = captureOutput, RedirectStandardError = captureOutput };
         foreach (var a in args) info.ArgumentList.Add(a);
         if (environment != null) foreach (var v in environment) info.Environment[v.Key] = v.Value;
-        using var process = Process.Start(info) ?? throw new IOException(Text.Get("无法运行：", "Cannot run: ") + exe);
+        using var process = Process.Start(info) ?? throw new IOException(Text.Get("无法运行：", "Cannot run: ", "実行できません：") + exe);
         var output = captureOutput ? process.StandardOutput.ReadToEndAsync(token) : Task.FromResult("");
         var error = captureOutput ? process.StandardError.ReadToEndAsync(token) : Task.FromResult("");
         try { await process.WaitForExitAsync(token); }
         catch (OperationCanceledException) { try { process.Kill(true); await process.WaitForExitAsync(); } catch { } throw; }
         string o = await output, e = await error;
-        if (process.ExitCode != 0) throw new IOException(Text.Get($"{Path.GetFileName(exe)} 退出码 {process.ExitCode}\n", $"{Path.GetFileName(exe)} exited with code {process.ExitCode}\n") + e + o);
+        if (process.ExitCode != 0) throw new IOException(Text.Get($"{Path.GetFileName(exe)} 退出码 {process.ExitCode}\n", $"{Path.GetFileName(exe)} exited with code {process.ExitCode}\n", $"{Path.GetFileName(exe)} が終了コード {process.ExitCode} で終了しました\n") + e + o);
         return o;
     }
 }

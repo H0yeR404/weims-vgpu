@@ -24,9 +24,9 @@ public sealed class VmConfig : Observable, IDataErrorInfo
     public string RuntimePath => Path.Combine(Path.GetDirectoryName(ConfigPath)!, "runtime.json");
     public string Name => Data["display_name"]?.GetValue<string>() ?? Path.GetFileName(DirectoryPath);
     public void RefreshLanguage() => Changed(nameof(Summary));
-    public string Summary => Text.Get($"{Cpus} 核 · {MemoryMiB / 1024} GiB · {Resolution}", $"{Cpus} cores · {MemoryMiB / 1024} GiB · {Resolution}");
+    public string Summary => Text.Get($"{Cpus} 核 · {MemoryMiB / 1024} GiB · {Resolution}", $"{Cpus} cores · {MemoryMiB / 1024} GiB · {Resolution}", $"{Cpus} コア · {MemoryMiB / 1024} GiB · {Resolution}");
     public VmConfig(string path, JsonObject data) { ConfigPath = Path.GetFullPath(path); Data = data; }
-    public static VmConfig Load(string path) => new(path, JsonNode.Parse(File.ReadAllText(path))?.AsObject() ?? throw new InvalidDataException(Text.Get("配置为空。", "The configuration is empty.")));
+    public static VmConfig Load(string path) => new(path, JsonNode.Parse(File.ReadAllText(path))?.AsObject() ?? throw new InvalidDataException(Text.Get("配置为空。", "The configuration is empty.", "構成が空です。")));
     string ReadText(string key, string fallback = "") => Data[key]?.GetValue<string>() ?? fallback;
     int Number(string key, int fallback) => Data[key]?.GetValue<int>() ?? fallback;
     void Write<T>(string key, T value, [CallerMemberName] string? property = null) { Data[key] = JsonSerializer.SerializeToNode(value); Changed(property); Changed(nameof(Summary)); }
@@ -54,7 +54,7 @@ public sealed class VmConfig : Observable, IDataErrorInfo
     public string SshPortInput { get => sshInput ?? SshPort.ToString(); set { sshInput = value; if (int.TryParse(value, out int n)) SshPort = n; Changed(); } }
     public string Error => "";
     public string this[string property] => property is nameof(SshPortInput)
-        && (!int.TryParse(SshPortInput, out var n) || n < 1024 || n > 65535) ? Text.Get("请输入 1024–65535 的整数端口。", "Enter an integer port between 1024 and 65535.") : "";
+        && (!int.TryParse(SshPortInput, out var n) || n < 1024 || n > 65535) ? Text.Get("请输入 1024–65535 的整数端口。", "Enter an integer port between 1024 and 65535.", "1024〜65535 の整数でポートを入力してください。") : "";
     public bool Borderless { get => Data["borderless"]?.GetValue<bool>() ?? false; set => Write("borderless", value); }
     public bool FreePointer { get => Data["free_pointer"]?.GetValue<bool>() ?? false; set => Write("free_pointer", value); }
     /// <summary>
@@ -101,38 +101,38 @@ public sealed class VmConfig : Observable, IDataErrorInfo
 
     public void Validate(bool files = true)
     {
-        if (this[nameof(SshPortInput)] != "") throw new InvalidDataException(Text.Get("端口输入无效，请返回硬件与网络页面修正。", "Invalid port input. Correct it on the Hardware & Network page."));
-        if (Cpus < 2 || Cpus > 64) throw new InvalidDataException(Text.Get("CPU 核心数应在 2–64 之间。", "CPU cores must be between 2 and 64."));
-        if (MemoryMiB < 4096 || MemoryMiB > 262144 || MemoryMiB % 1024 != 0) throw new InvalidDataException(Text.Get("内存应为 4096–262144 MiB，且为 1024 的整数倍。", "Memory must be 4096–262144 MiB in multiples of 1024."));
+        if (this[nameof(SshPortInput)] != "") throw new InvalidDataException(Text.Get("端口输入无效，请返回硬件与网络页面修正。", "Invalid port input. Correct it on the Hardware & Network page.", "ポートの入力が無効です。「ハードウェアとネットワーク」ページで修正してください。"));
+        if (Cpus < 2 || Cpus > 64) throw new InvalidDataException(Text.Get("CPU 核心数应在 2–64 之间。", "CPU cores must be between 2 and 64.", "CPU コア数は 2〜64 にしてください。"));
+        if (MemoryMiB < 4096 || MemoryMiB > 262144 || MemoryMiB % 1024 != 0) throw new InvalidDataException(Text.Get("内存应为 4096–262144 MiB，且为 1024 的整数倍。", "Memory must be 4096–262144 MiB in multiples of 1024.", "メモリは 4096〜262144 MiB で、1024 の倍数にしてください。"));
         var m = Regex.Match(Resolution, @"^(\d{3,4})x(\d{3,4})$");
         if (!m.Success || !int.TryParse(m.Groups[1].Value, out int w) || !int.TryParse(m.Groups[2].Value, out int h) || w < 800 || w > 4096 || h < 600 || h > 2160)
-            throw new InvalidDataException(Text.Get("分辨率格式为 2560x1440；支持宽 800–4096、高 600–2160。", "Use a resolution such as 2560x1440. Supported width: 800–4096; height: 600–2160."));
+            throw new InvalidDataException(Text.Get("分辨率格式为 2560x1440；支持宽 800–4096、高 600–2160。", "Use a resolution such as 2560x1440. Supported width: 800–4096; height: 600–2160.", "解像度は 2560x1440 のように指定してください。対応する幅は 800〜4096、高さは 600〜2160 です。"));
         if (DisplayMode is not ("legacy" or "auto" or "fixed"))
-            throw new InvalidDataException(Text.Get("显示模式应为 legacy、auto 或 fixed。", "Display mode must be legacy, auto or fixed."));
+            throw new InvalidDataException(Text.Get("显示模式应为 legacy、auto 或 fixed。", "Display mode must be legacy, auto or fixed.", "表示モードは legacy、auto、fixed のいずれかにしてください。"));
         if (SshPort < 1024 || SshPort > 65535)
-            throw new InvalidDataException(Text.Get("SSH 转发端口应为 1024–65535 之间的整数。", "The SSH forwarding port must be an integer between 1024 and 65535."));
+            throw new InvalidDataException(Text.Get("SSH 转发端口应为 1024–65535 之间的整数。", "The SSH forwarding port must be an integer between 1024 and 65535.", "SSH 転送ポートは 1024〜65535 の整数にしてください。"));
         if (!Integration.InRange(IntegrationPort))
-            throw new InvalidDataException(Text.Get($"集成端口应在 {Integration.PortBase}–{Integration.PortBase + Integration.PortCount - 1} 之间。", $"The integration port must be between {Integration.PortBase} and {Integration.PortBase + Integration.PortCount - 1}."));
+            throw new InvalidDataException(Text.Get($"集成端口应在 {Integration.PortBase}–{Integration.PortBase + Integration.PortCount - 1} 之间。", $"The integration port must be between {Integration.PortBase} and {Integration.PortBase + Integration.PortCount - 1}.", $"連携ポートは {Integration.PortBase}〜{Integration.PortBase + Integration.PortCount - 1} にしてください。"));
         if (SystemKeys is not ("host" or "focused" or "fullscreen"))
-            throw new InvalidDataException(Text.Get("system_keys 应为 host、focused 或 fullscreen。", "system_keys must be host, focused or fullscreen."));
+            throw new InvalidDataException(Text.Get("system_keys 应为 host、focused 或 fullscreen。", "system_keys must be host, focused or fullscreen.", "system_keys は host、focused、fullscreen のいずれかにしてください。"));
         if (Data["microphone"] is { } microphone && (microphone is not JsonValue mic || !mic.TryGetValue<bool>(out _)))
-            throw new InvalidDataException(Text.Get("microphone 应为 true 或 false。", "microphone must be true or false."));
+            throw new InvalidDataException(Text.Get("microphone 应为 true 或 false。", "microphone must be true or false.", "microphone は true または false にしてください。"));
         if (ClipboardMode is not ("off" or "text"))
-            throw new InvalidDataException(Text.Get("剪贴板模式应为 off 或 text。", "Clipboard mode must be off or text."));
+            throw new InvalidDataException(Text.Get("剪贴板模式应为 off 或 text。", "Clipboard mode must be off or text.", "クリップボードのモードは off または text にしてください。"));
         if (Data["clipboard_files"] is { } pasteFiles && (pasteFiles is not JsonValue flag || !flag.TryGetValue<bool>(out _)))
-            throw new InvalidDataException(Text.Get("clipboard_files 应为 true 或 false。", "clipboard_files must be true or false."));
+            throw new InvalidDataException(Text.Get("clipboard_files 应为 true 或 false。", "clipboard_files must be true or false.", "clipboard_files は true または false にしてください。"));
         if (Data["shares"] is { } shares && (shares is not JsonArray list || Shares.Count != list.Count))
-            throw new InvalidDataException(Text.Get("共享文件夹设置无法读取。", "The shared folder settings cannot be read."));
+            throw new InvalidDataException(Text.Get("共享文件夹设置无法读取。", "The shared folder settings cannot be read.", "共有フォルダーの設定を読み込めません。"));
         if (ShareConfig.Problem(Shares) is { } problem) throw new InvalidDataException(problem);
         if (UploadLimitMiB < 0 || UploadLimitMiB > MaxUploadLimitMiB)
-            throw new InvalidDataException(Text.Get($"上传限速应为 0–{MaxUploadLimitMiB} MiB/s，0 表示不限。", $"The upload limit must be 0–{MaxUploadLimitMiB} MiB/s; 0 means no limit."));
-        if (!Regex.IsMatch(Mac, @"^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$")) throw new InvalidDataException(Text.Get("MAC 地址格式错误。", "Invalid MAC address format."));
+            throw new InvalidDataException(Text.Get($"上传限速应为 0–{MaxUploadLimitMiB} MiB/s，0 表示不限。", $"The upload limit must be 0–{MaxUploadLimitMiB} MiB/s; 0 means no limit.", $"アップロード上限は 0〜{MaxUploadLimitMiB} MiB/s にしてください。0 は無制限です。"));
+        if (!Regex.IsMatch(Mac, @"^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$")) throw new InvalidDataException(Text.Get("MAC 地址格式错误。", "Invalid MAC address format.", "MAC アドレスの形式が無効です。"));
         foreach (var path in new[] { Disk, OpenCore, FirmwareCode, FirmwareVars, Rom }.Concat(RecoveryAttached ? new[] { Recovery } : Array.Empty<string>()))
         {
-            if (!Path.IsPathFullyQualified(path) || path.Any(c => c < 32)) throw new InvalidDataException(Text.Get("文件路径必须是完整的本地路径。", "File paths must be absolute local paths."));
-            if (files && !File.Exists(path)) throw new FileNotFoundException(Text.Get("缺少文件：", "Missing file: ") + path);
+            if (!Path.IsPathFullyQualified(path) || path.Any(c => c < 32)) throw new InvalidDataException(Text.Get("文件路径必须是完整的本地路径。", "File paths must be absolute local paths.", "ファイルパスはローカルの絶対パスで指定してください。"));
+            if (files && !File.Exists(path)) throw new FileNotFoundException(Text.Get("缺少文件：", "Missing file: ", "ファイルが見つかりません：") + path);
         }
-        if (Cpu.Any(c => c < 32)) throw new InvalidDataException(Text.Get("CPU 配置无效。", "Invalid CPU configuration."));
+        if (Cpu.Any(c => c < 32)) throw new InvalidDataException(Text.Get("CPU 配置无效。", "Invalid CPU configuration.", "CPU の構成が無効です。"));
     }
     public void Save() { Validate(); JsonFiles.Write(ConfigPath, Data); }
     /// <summary>
@@ -168,6 +168,10 @@ public sealed class EngineSettings : Observable
     public bool SupportsMediaKeys => Has("media-keys");
     /// <summary>The runtime's reims-util makes boot images for every model in MacModel.Choices, not upstream's two alone.</summary>
     public bool SupportsMacModels => Has("mac-models");
+    /// <summary>QEMU's display device passes a request to shut down now to the guest's drivers (VmService.ShutdownNow).</summary>
+    public bool SupportsStopRequest => Has("stop-request");
+    /// <summary>QEMU's display device counts the frames its windows presented, in its x-frames (VmMonitor).</summary>
+    public bool SupportsFrameCount => Has("frame-count");
     /// <summary>
     /// Whether weims-runtime.json beside QEMU, the record of a runtime this project built (scripts/build.ps1),
     /// names the capability: something the build adds to upstream's. The library is linked into QEMU, so the
@@ -187,8 +191,8 @@ public sealed class EngineSettings : Observable
     {
         // reims-vgpu-compile.exe is the library's helper process; the library starts it from beside QEMU.
         foreach (var p in new[] { Qemu, ImageTool, Path.Combine(Path.GetDirectoryName(Qemu) ?? "", "reims-vgpu-compile.exe") })
-            if (!File.Exists(p)) throw new FileNotFoundException(Text.Get("缺少运行组件：", "Missing runtime component: ") + p);
-        if (!Directory.Exists(RuntimeBin) || !Directory.Exists(Bios)) throw new InvalidDataException(Text.Get("请选择运行库目录和 QEMU 固件目录。", "Select the runtime dependency directory and QEMU firmware directory."));
+            if (!File.Exists(p)) throw new FileNotFoundException(Text.Get("缺少运行组件：", "Missing runtime component: ", "ランタイムのコンポーネントが見つかりません：") + p);
+        if (!Directory.Exists(RuntimeBin) || !Directory.Exists(Bios)) throw new InvalidDataException(Text.Get("请选择运行库目录和 QEMU 固件目录。", "Select the runtime dependency directory and QEMU firmware directory.", "ランタイムの依存ファイルのディレクトリと、QEMU のファームウェアのディレクトリを選択してください。"));
     }
 }
 

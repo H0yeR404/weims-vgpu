@@ -189,7 +189,7 @@ public sealed class ShareServer(BrokerStatus status, RateLimit limit, Action<str
             }
             catch (SocketException) { server.Stop(); }
         }
-        foreach (var share in served) unserved[share.Name] = Text.Get("集成端口全部被占用。", "All integration ports are in use.");
+        foreach (var share in served) unserved[share.Name] = Text.Get("集成端口全部被占用。", "All integration ports are in use.", "連携用のポートはすべて使用中です。");
         log("shared folders: no free port in the integration range");
         return null;
     }

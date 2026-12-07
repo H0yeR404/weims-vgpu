@@ -108,6 +108,20 @@ try
     Check(engine.SupportsFullScreen && engine.SupportsSuperKey, "runtime record names full screen and the Windows key");
     JsonFiles.Write(record, new { format=1, capabilities=new[] { "free-pointer" }, qemu_bytes=new FileInfo(engine.Qemu).Length });
     Check(!engine.SupportsFullScreen && !engine.SupportsSuperKey, "a 1.2.0 runtime record names neither");
+    Check(!engine.SupportsStopRequest, "a runtime record without stop-request offers no shutdown now");
+    JsonFiles.Write(record, new { format=1, capabilities=new[] { "free-pointer", "stop-request" }, qemu_bytes=new FileInfo(engine.Qemu).Length });
+    Check(engine.SupportsStopRequest, "runtime record names the request to shut down now");
+    var stopRequest = VmService.StopRequest();
+    Check(stopRequest["path"]!.GetValue<string>() == "/machine/peripheral/gfx" && stopRequest["property"]!.GetValue<string>() == "x-stop-request" && stopRequest["value"]!.GetValue<bool>()
+        && LaunchPlan.Build(c,engine,temp,"","test").Arguments.Any(a => a.StartsWith("reims-graphics-pci,id=gfx,")), "the request to shut down now names the display device the command line makes");
+    Check(!engine.SupportsFrameCount, "a runtime record without frame-count has no frame rate");
+    var frameCount = VmMonitor.FrameCount();
+    Check(frameCount["path"]!.GetValue<string>() == "/machine/peripheral/gfx" && frameCount["property"]!.GetValue<string>() == "x-frames", "frames are read from the display device the command line makes");
+    Check(VmMonitor.CpuPercent(TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(1), 8) == 50 && VmMonitor.CpuPercent(TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(1), 8) == 100 && VmMonitor.CpuPercent(TimeSpan.FromSeconds(1), TimeSpan.Zero, 8) == null, "processor time counts against the VM's processors, at most all of them");
+    var gpuEngines = new[] { ("pid_42_luid_0x00000000_0x0000D1F4_phys_0_eng_0_engtype_3D", 30.0), ("pid_42_luid_0x00000000_0x0000D1F4_phys_0_eng_1_engtype_3D", 25.0), ("pid_42_luid_0x00000000_0x0000D1F4_phys_0_eng_5_engtype_Copy", 70.0), ("pid_420_luid_0x00000000_0x0000D1F4_phys_0_eng_0_engtype_3D", 99.0), ("pid_42_luid_0x00000000_0x0000AAAA_phys_0_eng_0_engtype_3D", 10.0) };
+    Check(VmMonitor.GpuPercent(gpuEngines, 42) == 70 && VmMonitor.GpuPercent(gpuEngines.Take(2), 42) == 55 && VmMonitor.GpuPercent(gpuEngines, 7) == null, "GPU use is the busiest engine's, summed over its instances, of this process alone");
+    Check(VmMonitor.Rate(100, 160, TimeSpan.FromSeconds(1)) == 60 && VmMonitor.Rate(160, 10, TimeSpan.FromSeconds(1)) == null, "frames a second from two counts, none where the count went back");
+    JsonFiles.Write(record, new { format=1, capabilities=new[] { "free-pointer" }, qemu_bytes=new FileInfo(engine.Qemu).Length });
     var keysOff = LaunchPlan.Build(c,engine,temp,"","test");
     Check(c.SystemKeys=="host" && !keysOff.Environment.ContainsKey("REIMS_VGPU_WINDOW_SYSTEM_KEYS"), "the system keys stay Windows's by default");
     Environment.SetEnvironmentVariable("REIMS_VGPU_WINDOW_SYSTEM_KEYS", "focused");
@@ -236,7 +250,7 @@ try
         using var unixTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var unixServer = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         unixServer.Bind(new UnixDomainSocketEndPoint(socketPath)); unixServer.Listen(1);
-        Task ServeUnix(Func<string, JsonObject> reply, int requests) => Task.Run(async () =>
+        Task ServeUnix(Func<string, JsonNode> reply, int requests) => Task.Run(async () =>
         {
             using var peer = await unixServer.AcceptAsync(unixTimeout.Token); using var ns = new NetworkStream(peer); using var r = new StreamReader(ns); using var w = new StreamWriter(ns, new UTF8Encoding(false)) { AutoFlush = true };
             await w.WriteLineAsync("{\"QMP\":{\"version\":{}}}");
@@ -253,6 +267,20 @@ try
         var socketState = await VmService.State(c);
         Check(socketState.Running && !socketState.CanEdit, "runtime record with a socket is managed over that socket");
         await serveState;
+        // The monitor reads this process as QEMU, and the frames from the display device over QMP, where the runtime counts them.
+        JsonFiles.Write(Path.Combine(temp,"weims-runtime.json"), new { format=1, capabilities=new[] { "free-pointer", "frame-count" }, qemu_bytes=new FileInfo(engine.Qemu).Length });
+        Check(engine.SupportsFrameCount, "runtime record names the frame count");
+        ulong presented = 1000;
+        JsonNode CountingReply(string command) => command == "qom-get" ? JsonValue.Create(presented += 30) : Reply(command);
+        using (var monitor = new VmMonitor(c, engine))
+        {
+            var serveFirst = ServeUnix(CountingReply, 3); var first = await monitor.Read(unixTimeout.Token); await serveFirst;
+            var spin = System.Diagnostics.Stopwatch.StartNew(); while (spin.ElapsedMilliseconds < 300) { }
+            var serveSecond = ServeUnix(CountingReply, 3); var second = await monitor.Read(unixTimeout.Token); await serveSecond;
+            Check(first is { Cpu: null, FramesPerSecond: null, MemoryBytes: > 0 } && first.MemoryLimitBytes == (long)c.MemoryMiB * 1024 * 1024, "a first reading has the memory, and nothing yet to compare processor time or frames with");
+            Check(second is { Cpu: > 0 and <= 100, FramesPerSecond: > 0 }, "the next reading has processor time and frames a second");
+        }
+        JsonFiles.Write(Path.Combine(temp,"weims-runtime.json"), new { format=1, capabilities=new[] { "free-pointer" }, qemu_bytes=new FileInfo(engine.Qemu).Length });
         File.Delete(c.RuntimePath);
         using (var stalledUnix = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified))
         {
@@ -290,6 +318,11 @@ try
     }
     Text.Chinese = false; Check(c.Summary.Contains("cores"), "English model summary");
     Text.Chinese = true; Check(c.Summary.Contains("核"), "Chinese model summary");
+    Text.Current = Language.Japanese; Check(!c.Summary.Contains("核") && !c.Summary.Contains("cores") && !Text.Chinese, "Japanese model summary");
+    Check(Text.Parse("ja") == Language.Japanese && Text.Parse("zh-CN") == Language.Chinese && Text.Parse("en") == Language.English && Text.Parse(null) == Language.English && Text.Parse("fr") == Language.English
+        && Text.Code(Language.Japanese) == "ja" && Text.Code(Language.Chinese) == "zh-CN" && Text.Code(Language.English) == "en", "language settings values map both ways");
+    Check(Text.Get("中", "en", "日") == "日", "a text is given in Japanese while Japanese is chosen");
+    Text.Chinese = true;
     var payload = File.ReadAllBytes(zip);
     using var transport = new HttpClient(new PackageHandler(payload));
     var package = new SetupPackage("fixture-1.0", "https://github.com/test/fixture.zip", hash, payload.Length);

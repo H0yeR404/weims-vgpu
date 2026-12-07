@@ -43,7 +43,8 @@ public static class QmpEndpoint
         if (bytes > MaxPathBytes)
             throw new InvalidDataException(Text.Get(
                 $"虚拟机控制通道的路径过长（{bytes} 字节，上限 {MaxPathBytes}）：{path}。请把环境变量 {FolderOverride} 设为一个只有你能访问的短路径文件夹后重试。",
-                $"The VM control socket path is too long ({bytes} bytes, limit {MaxPathBytes}): {path}. Set the {FolderOverride} environment variable to a short folder that only you can access, then try again."));
+                $"The VM control socket path is too long ({bytes} bytes, limit {MaxPathBytes}): {path}. Set the {FolderOverride} environment variable to a short folder that only you can access, then try again.",
+                $"VM の制御ソケットのパスが長すぎます（{bytes} バイト、上限 {MaxPathBytes}）：{path}。環境変数 {FolderOverride} に、自分だけがアクセスできる短いパスのフォルダーを設定してから、もう一度お試しください。"));
         return path;
     }
 
@@ -97,15 +98,15 @@ public sealed class QmpClient : IDisposable
             q.reader = new(q.stream, Encoding.UTF8, false, 4096, true);
             q.writer = new(q.stream, new UTF8Encoding(false), 4096, true) { AutoFlush = true, NewLine = "\n" };
             var greeting = await q.Read(token);
-            if (greeting["QMP"] == null) throw new IOException(Text.Get("无效的 QMP 握手。", "Invalid QMP greeting."));
+            if (greeting["QMP"] == null) throw new IOException(Text.Get("无效的 QMP 握手。", "Invalid QMP greeting.", "QMP のグリーティングが無効です。"));
             await q.Execute("qmp_capabilities", token);
             return q;
         } catch { q.Dispose(); throw; }
     }
     async Task<JsonObject> Read(CancellationToken token)
     {
-        var line = await reader.ReadLineAsync(token) ?? throw new IOException(Text.Get("QMP 已断开。", "QMP disconnected."));
-        return JsonNode.Parse(line)?.AsObject() ?? throw new IOException(Text.Get("空 QMP 响应。", "Empty QMP response."));
+        var line = await reader.ReadLineAsync(token) ?? throw new IOException(Text.Get("QMP 已断开。", "QMP disconnected.", "QMP の接続が切れました。"));
+        return JsonNode.Parse(line)?.AsObject() ?? throw new IOException(Text.Get("空 QMP 响应。", "Empty QMP response.", "QMP の応答が空です。"));
     }
     public Task<JsonNode?> Execute(string command, CancellationToken token) => Execute(command, null, token);
     public async Task<JsonNode?> Execute(string command, JsonObject? arguments, CancellationToken token)
@@ -121,12 +122,12 @@ public sealed class QmpClient : IDisposable
             if (response["error"] != null) throw new IOException("QMP：" + response["error"]!["desc"]);
             return response["return"]?.DeepClone();
         }
-        throw new IOException(Text.Get("QMP 响应过多，未收到匹配的请求结果。", "Too many QMP responses without a matching request result."));
+        throw new IOException(Text.Get("QMP 响应过多，未收到匹配的请求结果。", "Too many QMP responses without a matching request result.", "対応する要求の結果がないまま、QMP の応答が多すぎます。"));
     }
     public async Task VerifyName(string expected, CancellationToken token)
     {
         var name = (await Execute("query-name", token))?["name"]?.GetValue<string>();
-        if (name != expected) throw new IOException(Text.Get("QMP 通道属于另一台虚拟机，操作已停止。", "The QMP channel belongs to another VM. Operation stopped."));
+        if (name != expected) throw new IOException(Text.Get("QMP 通道属于另一台虚拟机，操作已停止。", "The QMP channel belongs to another VM. Operation stopped.", "QMP チャネルは別の VM のものです。操作を中止しました。"));
     }
     public void Dispose() { writer?.Dispose(); reader?.Dispose(); stream?.Dispose(); socket.Dispose(); Interlocked.Exchange(ref released, null)?.Invoke(); }
 }

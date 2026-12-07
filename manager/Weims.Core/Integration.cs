@@ -44,7 +44,7 @@ public static class Integration
     public static void StartBroker(VmConfig c)
     {
         var exe = BrokerExecutable();
-        if (!File.Exists(exe)) throw new FileNotFoundException(Text.Get("缺少集成组件：", "Missing integration component: ") + exe);
+        if (!File.Exists(exe)) throw new FileNotFoundException(Text.Get("缺少集成组件：", "Missing integration component: ", "連携コンポーネントが見つかりません：") + exe);
         var info = new ProcessStartInfo(exe) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden, WorkingDirectory = Path.GetDirectoryName(exe)! };
         info.ArgumentList.Add("--config"); info.ArgumentList.Add(c.ConfigPath);
         using var process = Process.Start(info);
@@ -68,7 +68,7 @@ public static class Integration
         if (!c.IntegrationEnabled || !vmRunning) { lock (restarts) restarts.Remove(c.ConfigPath); return BrokerState.Read(c, now); }
         var runtime = VmService.Runtime(c);
         if (!RuntimeSupported(runtime))
-            return BrokerState.Offline(Text.Get("此虚拟机由旧版本启动。重启虚拟机后才能使用集成功能。", "This VM was started by an older version. Restart the VM to use integration."));
+            return BrokerState.Offline(Text.Get("此虚拟机由旧版本启动。重启虚拟机后才能使用集成功能。", "This VM was started by an older version. Restart the VM to use integration.", "この VM は以前のバージョンで起動されました。連携を使うには VM を再起動してください。"));
         var state = BrokerState.Read(c, now);
         lock (restarts)
         {
@@ -76,7 +76,7 @@ public static class Integration
             var run = $"{runtime!["pid"]}:{runtime["started_utc"]}";
             if (restarts.TryGetValue(c.ConfigPath, out var r) && r.Run != run) r = default;
             if (r.Attempts >= MaxRestartAttempts)
-                return BrokerState.Offline(Text.Get("集成组件多次启动失败，已停止重试：", "The integration component failed to start repeatedly; no longer retrying: ") + (state.Error ?? Text.Get("没有心跳", "no heartbeat")));
+                return BrokerState.Offline(Text.Get("集成组件多次启动失败，已停止重试：", "The integration component failed to start repeatedly; no longer retrying: ", "連携コンポーネントの起動に繰り返し失敗したため、再試行を中止しました：") + (state.Error ?? Text.Get("没有心跳", "no heartbeat", "ハートビートがありません")));
             // Give a broker that was just started time to write its first heartbeat.
             if (r.Attempts > 0 && now - r.Last < HeartbeatTimeout) return state;
             restarts[c.ConfigPath] = (run, r.Attempts + 1, now);
@@ -92,13 +92,13 @@ public static class Integration
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token); timeout.CancelAfter(TimeSpan.FromSeconds(5));
         using var pipe = new NamedPipeClientStream(".", PipeName(c), PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         try { await pipe.ConnectAsync(2000, timeout.Token); }
-        catch (Exception e) when (e is TimeoutException or IOException) { throw new IOException(Text.Get("集成组件没有运行。", "The integration component is not running."), e); }
+        catch (Exception e) when (e is TimeoutException or IOException) { throw new IOException(Text.Get("集成组件没有运行。", "The integration component is not running.", "連携コンポーネントが実行されていません。"), e); }
         var writer = new StreamWriter(pipe, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
         var reader = new StreamReader(pipe, Encoding.UTF8);
         await writer.WriteLineAsync(request.ToJsonString().AsMemory(), timeout.Token);
-        var line = await reader.ReadLineAsync(timeout.Token) ?? throw new IOException(Text.Get("集成组件没有应答。", "The integration component did not answer."));
-        var response = JsonNode.Parse(line)?.AsObject() ?? throw new IOException(Text.Get("集成组件应答无效。", "Invalid answer from the integration component."));
-        if (response["ok"]?.GetValue<bool>() != true) throw new IOException(response["error"]?.GetValue<string>() ?? Text.Get("集成组件拒绝了请求。", "The integration component refused the request."));
+        var line = await reader.ReadLineAsync(timeout.Token) ?? throw new IOException(Text.Get("集成组件没有应答。", "The integration component did not answer.", "連携コンポーネントが応答しませんでした。"));
+        var response = JsonNode.Parse(line)?.AsObject() ?? throw new IOException(Text.Get("集成组件应答无效。", "Invalid answer from the integration component.", "連携コンポーネントからの応答が無効です。"));
+        if (response["ok"]?.GetValue<bool>() != true) throw new IOException(response["error"]?.GetValue<string>() ?? Text.Get("集成组件拒绝了请求。", "The integration component refused the request.", "連携コンポーネントが要求を拒否しました。"));
         return response;
     }
     public static Task<JsonObject> Command(VmConfig c, string command, CancellationToken token = default) => Command(c, new JsonObject { ["command"] = command }, token);
@@ -148,25 +148,25 @@ public sealed record ShareConfig(string Name, string Path, bool ReadOnly)
     /// <summary>Null for a name that can be an SMB share and a macOS volume; otherwise what is wrong with it.</summary>
     public static string? NameProblem(string name)
         => name.Length is > 0 and <= NameLimit && name == name.Trim() && name[0] != '.' && name[^1] != '.' && name.All(c => char.IsLetterOrDigit(c) || " -_.()".Contains(c)) ? null
-            : Text.Get($"共享名称“{name}”无效：只能用文字、数字、空格和 - _ . ( )，最多 {NameLimit} 个字符，不能以点开头或结尾。", $"The share name \"{name}\" is not valid: use letters, digits, spaces and - _ . ( ), at most {NameLimit} characters, not starting or ending with a dot.");
+            : Text.Get($"共享名称“{name}”无效：只能用文字、数字、空格和 - _ . ( )，最多 {NameLimit} 个字符，不能以点开头或结尾。", $"The share name \"{name}\" is not valid: use letters, digits, spaces and - _ . ( ), at most {NameLimit} characters, not starting or ending with a dot.", $"共有名「{name}」は無効です：文字、数字、スペース、- _ . ( ) を使い、{NameLimit} 文字以内で、先頭と末尾にはピリオドを使わないでください。");
 
     /// <summary>Null for a folder on a local drive, written out in full; otherwise what is wrong with it.</summary>
     public static string? PathProblem(string path)
     {
         bool ok = path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] == '\\' && !path.Any(c => c < 32);
         try { ok = ok && System.IO.Path.GetFullPath(path) == path; } catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { ok = false; }
-        return ok ? null : Text.Get($"共享文件夹“{path}”应为本机磁盘上的完整路径，例如 D:\\Shared。", $"The shared folder \"{path}\" must be a full path on a local drive, such as D:\\Shared.");
+        return ok ? null : Text.Get($"共享文件夹“{path}”应为本机磁盘上的完整路径，例如 D:\\Shared。", $"The shared folder \"{path}\" must be a full path on a local drive, such as D:\\Shared.", $"共有フォルダー「{path}」は、D:\\Shared のような、ローカルドライブ上の完全なパスにしてください。");
     }
 
     public static string? Problem(IReadOnlyList<ShareConfig> shares)
     {
-        if (shares.Count > CountLimit) return Text.Get($"最多共享 {CountLimit} 个文件夹。", $"At most {CountLimit} folders can be shared.");
+        if (shares.Count > CountLimit) return Text.Get($"最多共享 {CountLimit} 个文件夹。", $"At most {CountLimit} folders can be shared.", $"共有できるフォルダーは {CountLimit} 個までです。");
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var share in shares)
         {
             if ((NameProblem(share.Name) ?? PathProblem(share.Path)) is { } problem) return problem;
-            if (share.Name.Equals(TransferName, StringComparison.OrdinalIgnoreCase)) return Text.Get($"共享名称“{share.Name}”由 Guest Tools 自己使用，请换一个。", $"The share name \"{share.Name}\" is used by Guest Tools itself. Choose another.");
-            if (!names.Add(share.Name)) return Text.Get($"共享名称“{share.Name}”重复。", $"The share name \"{share.Name}\" is used twice.");
+            if (share.Name.Equals(TransferName, StringComparison.OrdinalIgnoreCase)) return Text.Get($"共享名称“{share.Name}”由 Guest Tools 自己使用，请换一个。", $"The share name \"{share.Name}\" is used by Guest Tools itself. Choose another.", $"共有名「{share.Name}」は Guest Tools 自身が使用しています。別の名前を選んでください。");
+            if (!names.Add(share.Name)) return Text.Get($"共享名称“{share.Name}”重复。", $"The share name \"{share.Name}\" is used twice.", $"共有名「{share.Name}」が重複しています。");
         }
         return null;
     }
@@ -214,10 +214,10 @@ public sealed record BrokerState(bool Online, int Port, string? Fingerprint, str
     public bool HelperMounts { get; init; }
     /// <summary>What the broker has to say about the clipboard right now: something that did not cross and why, or how far a transfer of files is.</summary>
     public string? Note { get; init; }
-    public string Label => !Online ? Text.Get("集成：离线", "Integration: offline") + (Error is null ? "" : " · " + Error)
-        : Connected ? Text.Get($"集成：已连接（{HelperUser}）", $"Integration: connected ({HelperUser})")
-        : PairedUsers.Count == 0 ? Text.Get("集成：等待配对", "Integration: waiting for pairing")
-        : Text.Get("集成：等待客户机助手连接", "Integration: waiting for the guest helper");
+    public string Label => !Online ? Text.Get("集成：离线", "Integration: offline", "連携：オフライン") + (Error is null ? "" : " · " + Error)
+        : Connected ? Text.Get($"集成：已连接（{HelperUser}）", $"Integration: connected ({HelperUser})", $"連携：接続済み（{HelperUser}）")
+        : PairedUsers.Count == 0 ? Text.Get("集成：等待配对", "Integration: waiting for pairing", "連携：ペアリング待ち")
+        : Text.Get("集成：等待客户机助手连接", "Integration: waiting for the guest helper", "連携：ゲストのヘルパーの接続待ち");
 
     public static BrokerState Read(VmConfig c, DateTime? nowUtc = null)
     {

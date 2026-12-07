@@ -77,7 +77,7 @@ public static class BootImage
     /// </summary>
     public static BootSettings Read(string image)
     {
-        if (new FileInfo(image).Length > 1L << 30) throw new InvalidDataException(Text.Get("引导镜像超过 1 GiB，无法读取其配置。", "The boot image is larger than 1 GiB; its configuration cannot be read."));
+        if (new FileInfo(image).Length > 1L << 30) throw new InvalidDataException(Text.Get("引导镜像超过 1 GiB，无法读取其配置。", "The boot image is larger than 1 GiB; its configuration cannot be read.", "起動イメージが 1 GiB を超えているため、その構成を読み取れません。"));
         byte[] bytes = File.ReadAllBytes(image);
         BootSettings? found = null;
         for (int from = 0; ;)
@@ -120,7 +120,8 @@ public static class BootImage
 
     static InvalidDataException Unreadable() => new(Text.Get(
         "无法从此虚拟机的引导镜像读出它的 Mac 身份，未做任何更改。请用与当前运行组件匹配的驱动重新制作引导镜像。",
-        "This VM's Mac identity could not be read from its boot image; nothing was changed. Make the boot image again with the drivers of this runtime."));
+        "This VM's Mac identity could not be read from its boot image; nothing was changed. Make the boot image again with the drivers of this runtime.",
+        "この VM の起動イメージから Mac の識別情報を読み取れませんでした。何も変更していません。このランタイムのドライバーで起動イメージを作り直してください。"));
 
     /// <summary>
     /// Makes the VM's OpenCore image again with this runtime's drivers and the Mac the old image presents, and
@@ -129,7 +130,7 @@ public static class BootImage
     /// </summary>
     public static async Task Renew(VmConfig c, EngineSettings engine, string data, IProgress<string> progress, CancellationToken token)
     {
-        progress.Report(Text.Get("正在为当前运行组件更新此虚拟机的引导文件，Mac 身份保持不变…", "Updating this VM's boot files for the current runtime; its Mac identity stays the same…"));
+        progress.Report(Text.Get("正在为当前运行组件更新此虚拟机的引导文件，Mac 身份保持不变…", "Updating this VM's boot files for the current runtime; its Mac identity stays the same…", "この VM の起動ファイルを現在のランタイムに合わせて更新しています。Mac の識別情報は変わりません…"));
         await Replace(c, engine, Read(c.OpenCore), data, token);
     }
 
@@ -141,7 +142,7 @@ public static class BootImage
     /// </summary>
     public static async Task<BootSettings> Replace(VmConfig c, EngineSettings engine, BootSettings want, string data, CancellationToken token)
     {
-        string id = SetId(engine) ?? throw new FileNotFoundException(Text.Get("运行组件不含客户机驱动。", "The runtime has no guest drivers."));
+        string id = SetId(engine) ?? throw new FileNotFoundException(Text.Get("运行组件不含客户机驱动。", "The runtime has no guest drivers.", "ランタイムにゲスト用のドライバーが含まれていません。"));
         string work = Path.Combine(Path.GetDirectoryName(c.OpenCore)!, ".renew-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(work);
         try
@@ -152,7 +153,7 @@ public static class BootImage
             var now = Read(made);
             var asked = want.Serial.Length > 0 ? want : want with { Serial = now.Serial, Mlb = now.Mlb };
             if (now with { ShowPicker = want.ShowPicker, TextPicker = want.TextPicker, SipDisabled = want.SipDisabled } != asked)
-                throw new InvalidDataException(Text.Get("新引导镜像呈现的 Mac 与要求的不一致，未做任何更改。", "The new boot image does not present the Mac it was asked to; nothing was changed."));
+                throw new InvalidDataException(Text.Get("新引导镜像呈现的 Mac 与要求的不一致，未做任何更改。", "The new boot image does not present the Mac it was asked to; nothing was changed.", "新しい起動イメージが、要求された Mac を示していません。何も変更していません。"));
             // The ROM goes beside the image, in the VM's own folder: the old one may be a file other VMs share.
             string rom = Path.Combine(Path.GetDirectoryName(c.OpenCore)!, "ReimsGraphics.rom");
             File.Copy(c.OpenCore, c.OpenCore + Previous, true);

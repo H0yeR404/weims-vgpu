@@ -12,9 +12,9 @@ namespace Weims.Core;
 /// </summary>
 public static class MacModel
 {
-    public sealed record Choice(string Id, string Chinese, string English)
+    public sealed record Choice(string Id, string Chinese, string English, string Japanese)
     {
-        public string Name => Text.Get(Chinese, English);
+        public string Name => Text.Get(Chinese, English, Japanese);
         public override string ToString() => Name;
     }
 
@@ -22,8 +22,8 @@ public static class MacModel
     public const string Default = "iMac20,1";
     public static readonly IReadOnlyList<Choice> Choices =
     [
-        new(Default, "iMac（27 英寸，2020）", "iMac (27-inch, 2020)"),
-        new("MacBookPro16,1", "MacBook Pro（16 英寸，2019）", "MacBook Pro (16-inch, 2019)"),
+        new(Default, "iMac（27 英寸，2020）", "iMac (27-inch, 2020)", "iMac（27 インチ、2020）"),
+        new("MacBookPro16,1", "MacBook Pro（16 英寸，2019）", "MacBook Pro (16-inch, 2019)", "MacBook Pro（16 インチ、2019）"),
     ];
 
     public static Choice? Find(string? id) => Choices.FirstOrDefault(c => c.Id.Equals(id?.Trim(), StringComparison.OrdinalIgnoreCase));
@@ -31,9 +31,9 @@ public static class MacModel
     /// <summary>Refuses a model this list does not hold, and one the runtime's reims-util has no table for.</summary>
     public static Choice Require(EngineSettings engine, string? id)
     {
-        var choice = Find(id) ?? throw new InvalidDataException(Text.Get("可选的 Mac 机型：", "The Mac models to choose from: ") + string.Join(", ", Choices.Select(c => c.Id)));
+        var choice = Find(id) ?? throw new InvalidDataException(Text.Get("可选的 Mac 机型：", "The Mac models to choose from: ", "選択できる Mac の機種：") + string.Join(", ", Choices.Select(c => c.Id)));
         if (choice.Id != Default && !engine.SupportsMacModels)
-            throw new InvalidOperationException(Text.Get($"当前运行组件只能生成 iMac 的引导镜像。请先用“一键准备运行环境”更新运行组件，再选择 {choice.Name}。", $"This runtime makes boot images for the iMac alone. Update the runtime with one-click setup, then choose {choice.Name}."));
+            throw new InvalidOperationException(Text.Get($"当前运行组件只能生成 iMac 的引导镜像。请先用“一键准备运行环境”更新运行组件，再选择 {choice.Name}。", $"This runtime makes boot images for the iMac alone. Update the runtime with one-click setup, then choose {choice.Name}.", $"このランタイムで作成できるのは iMac の起動イメージだけです。「ワンクリックセットアップ」でランタイムをアップデートしてから、{choice.Name} を選んでください。"));
         return choice;
     }
 
@@ -74,10 +74,10 @@ public static class MacModel
     {
         var choice = Require(engine, model);
         if (c.BootSet == VmConfig.OwnBootFiles)
-            throw new InvalidOperationException(Text.Get("此虚拟机用的是你自己提供的引导文件，Manager 不替换它们，机型请在你的 OpenCore 配置里改。", "This VM runs on boot files of your own, which Manager does not replace. Change the model in your OpenCore configuration."));
+            throw new InvalidOperationException(Text.Get("此虚拟机用的是你自己提供的引导文件，Manager 不替换它们，机型请在你的 OpenCore 配置里改。", "This VM runs on boot files of your own, which Manager does not replace. Change the model in your OpenCore configuration.", "この VM は自分の起動ファイルで動作しているため、Manager はそれらを置き換えません。機種は OpenCore の構成で変更してください。"));
         var now = BootImage.Read(c.OpenCore);
         if (now.Model.Equals(choice.Id, StringComparison.OrdinalIgnoreCase)) return false;
-        progress.Report(Text.Get($"正在把此虚拟机的引导镜像改为 {choice.Name}…", $"Changing this VM's Mac model to {choice.Name}…"));
+        progress.Report(Text.Get($"正在把此虚拟机的引导镜像改为 {choice.Name}…", $"Changing this VM's Mac model to {choice.Name}…", $"この VM の Mac の機種を {choice.Name} に変更しています…"));
         var kept = Kept(c.OpenCore);
         kept[now.Model] = (now.Serial, now.Mlb); Keep(c.OpenCore, kept);
         var made = await BootImage.Replace(c, engine, As(now, choice, kept), data, token);

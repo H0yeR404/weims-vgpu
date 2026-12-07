@@ -87,6 +87,9 @@ try
     // No guest here to act on the keys; this proves QEMU accepts the key events of the shutdown chord.
     using(var resume=await QmpClient.Connect(socket,timeout.Token)) await resume.Execute("cont",timeout.Token);
     await VmService.Shutdown(c);
+    // This QEMU has no display device, so no driver can take the request to shut down now: it must be reported.
+    bool nowRefused=false; try { await VmService.ShutdownNow(c); } catch(IOException) { nowRefused=true; }
+    Check(nowRefused&&(await VmService.State(c)).Running,"a request to shut down now that nothing can take is reported, and the VM runs on");
     var afterChord=await VmService.State(c); Check(!afterChord.CanEdit&&afterChord.Running,"shutdown key chord accepted by real QMP while running");
     await VmService.Power(c,"quit");
     for(int i=0;i<20;i++){if((await VmService.State(c)).CanEdit)break;await Task.Delay(100);}

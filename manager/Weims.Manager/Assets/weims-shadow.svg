@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<defs>
+  <clipPath id="tile"><rect x="8" y="8" width="240" height="240" rx="56"/></clipPath>
+  <linearGradient id="face" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#433A5E"/><stop offset="1" stop-color="#1B1827"/></linearGradient>
+  <linearGradient id="ink" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFB3C5"/><stop offset="1" stop-color="#F06E93"/></linearGradient>
+  <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF" stop-opacity=".55"/><stop offset=".45" stop-color="#FFFFFF" stop-opacity=".12"/><stop offset="1" stop-color="#FFFFFF" stop-opacity=".25"/></linearGradient>
+</defs>
+<g clip-path="url(#tile)">
+  <rect x="8" y="8" width="240" height="240" fill="url(#face)"/>
+  <path d="M62 90 L97 172 L128 116 L159 172 L194 90" fill="none" stroke="url(#ink)" stroke-width="25" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M206 196 l4 -12 l4 12 l12 4 l-12 4 l-4 12 l-4 -12 l-12 -4 Z" fill="#FFE3EA" opacity=".85"/>
+</g>
+<rect x="10.5" y="10.5" width="235" height="235" rx="53.5" fill="none" stroke="url(#rim)" stroke-width="3"/>
+</svg>

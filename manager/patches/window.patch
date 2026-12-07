@@ -1,3 +1,120 @@
+diff --git a/crates/reims-vgpu-c/include/reims_vgpu.h b/crates/reims-vgpu-c/include/reims_vgpu.h
+index 03da47ffe..3d037498f 100644
+--- a/crates/reims-vgpu-c/include/reims_vgpu.h
++++ b/crates/reims-vgpu-c/include/reims_vgpu.h
+@@ -864,6 +864,17 @@ bool rvg_quiesce_for_exit(uint64_t timeout_ms);
+ // back: never.
+ void rvg_write_counts(void);
+ 
++// How many frames the process's windows have presented since the process started, every
++// display's window summed: a count that only grows, by one for each frame a window drew into its
++// swapchain and presented, and by none for a draw that presented nothing. A window draws only
++// when there is something new to show (a guest frame, a layout, the guest's cursor where the
++// window draws it), so two reads give the windows' frame rate over the time between them, and a
++// window whose guest shows nothing new counts nothing. 0 where no window has presented. For a
++// host that shows the rate while its guest runs: QEMU calls it for its device's `x-frames`
++// property. It takes no handle: the count is the process's. On any thread, the host's lock held
++// or not: waits for nothing. Calls back: never.
++uint64_t rvg_frames_presented(void);
++
+ // The device's region: its first byte, page-aligned, and, through `size` where it is not NULL,
+ // its size, a power of two. The host maps it into the guest as BAR 2, once; it is memory of the
+ // host's process (on Linux a shared mapping of a memfd of the library's, on macOS private
+diff --git a/crates/reims-vgpu-c/src/graphics.rs b/crates/reims-vgpu-c/src/graphics.rs
+index cfb172d95..09f0f9d83 100644
+--- a/crates/reims-vgpu-c/src/graphics.rs
++++ b/crates/reims-vgpu-c/src/graphics.rs
+@@ -938,6 +938,23 @@ pub extern "C" fn rvg_write_counts() {
+     })
+ }
+ 
++/// How many frames the process's windows have presented since the process started, every
++/// display's window summed: a count that only grows, by one for each frame a window drew into its
++/// swapchain and presented, and by none for a draw that presented nothing. A window draws only
++/// when there is something new to show (a guest frame, a layout, the guest's cursor where the
++/// window draws it), so two reads give the windows' frame rate over the time between them, and a
++/// window whose guest shows nothing new counts nothing. 0 where no window has presented. For a
++/// host that shows the rate while its guest runs: QEMU calls it for its device's `x-frames`
++/// property. It takes no handle: the count is the process's. On any thread, the host's lock held
++/// or not: waits for nothing. Calls back: never.
++#[unsafe(no_mangle)]
++pub extern "C" fn rvg_frames_presented() -> u64 {
++    ffi::export(|| {
++        // Every window of the process counts into it (reims-vgpu-window's `present`).
++        reims_vgpu::frames_presented()
++    })
++}
++
+ /// The device's region: its first byte, page-aligned, and, through `size` where it is not NULL,
+ /// its size, a power of two. The host maps it into the guest as BAR 2, once; it is memory of the
+ /// host's process (on Linux a shared mapping of a memfd of the library's, on macOS private
+diff --git a/crates/reims-vgpu-c/src/graphics/tests.rs b/crates/reims-vgpu-c/src/graphics/tests.rs
+index fed51a4fe..ef3ca5489 100644
+--- a/crates/reims-vgpu-c/src/graphics/tests.rs
++++ b/crates/reims-vgpu-c/src/graphics/tests.rs
+@@ -1077,6 +1077,35 @@ fn a_write_of_the_counts_writes_their_line_before_it_returns() {
+     );
+ }
+ 
++/// The count of frames presented takes no handle and reads the process's count, every window's
++/// (reims-vgpu-window's `present`): none in a process that opened no window, at a call before a
++/// device and after one
++#[test]
++fn the_frames_presented_are_the_process_s() {
++    const CHILD: &str = "RVG_FRAMES_PRESENTED_CHILD";
++    if std::env::var_os(CHILD).is_some() {
++        assert_eq!(rvg_frames_presented(), 0, "before a device");
++        let cb = callbacks();
++        let c = config(&cb);
++        let mut device = std::ptr::null_mut();
++        // SAFETY: a live config and out-pointer; then a live device, released.
++        unsafe {
++            assert_eq!(rvg_graphics_device_create(&c, &mut device), RVG_OK);
++            assert_eq!(rvg_frames_presented(), 0, "a device without a window");
++            rvg_graphics_device_release(device);
++        }
++        assert_eq!(rvg_frames_presented(), reims_vgpu::frames_presented());
++        return;
++    }
++    let test = "graphics::tests::the_frames_presented_are_the_process_s";
++    let out = std::process::Command::new(std::env::current_exe().unwrap())
++        .args(["--exact", test, "--nocapture", "--test-threads=1"])
++        .env(CHILD, "1")
++        .output()
++        .unwrap();
++    assert!(out.status.success(), "{out:?}");
++}
++
+ /// Every host offers the wire's `STOP_REQUEST` (`FEATURES_EXT` bit 5), and a request reaches only
+ /// a guest whose driver took it since the last reset: 0 before any driver, 1 once one took it, 0
+ /// again after a reset
+diff --git a/crates/reims-vgpu-c/tests/c/harness.c b/crates/reims-vgpu-c/tests/c/harness.c
+index 333e3a663..951db1470 100644
+--- a/crates/reims-vgpu-c/tests/c/harness.c
++++ b/crates/reims-vgpu-c/tests/c/harness.c
+@@ -566,6 +566,9 @@ int main(int argc, char **argv) {
+     /* As QEMU does when reims-ctl's report asks for them while the guest runs: the degradation
+      * counts on stderr now, where they changed since the library last wrote them. */
+     rvg_write_counts();
++    /* As QEMU does for its device's x-frames: the frames the process's windows presented, none
++     * where no device had a window. */
++    CHECK(rvg_frames_presented() == 0);
+     /* As QEMU does at its quit, the last call before the exit, whose answer is whether the exit
+      * may run; a second call answers at once, with the first answer. On false the harness ends as
+      * QEMU then does: its streams flushed, then _Exit, which runs no exit handler. */
+diff --git a/crates/reims-vgpu-c/tests/c_harness.rs b/crates/reims-vgpu-c/tests/c_harness.rs
+index 9a2bfc82d..84c0b748f 100644
+--- a/crates/reims-vgpu-c/tests/c_harness.rs
++++ b/crates/reims-vgpu-c/tests/c_harness.rs
+@@ -242,7 +242,7 @@ fn c_harness_calls_every_function() {
+     // A function with a form of each OS's (Windows's under `#if defined(_WIN32)`, the others'
+     // under `#if !defined(_WIN32)`) is declared once per form, one after the other.
+     declared.dedup();
+-    assert_eq!(declared.len(), 29, "{declared:?}");
++    assert_eq!(declared.len(), 30, "{declared:?}");
+     let missing: Vec<&str> = declared
+         .iter()
+         .copied()
 diff --git a/crates/reims-vgpu-window/src/env.rs b/crates/reims-vgpu-window/src/env.rs
 index b3da78788..0c72aa0e4 100644
 --- a/crates/reims-vgpu-window/src/env.rs
@@ -113,6 +230,29 @@ index b3da78788..0c72aa0e4 100644
      /// The settings are read once and kept
      #[test]
      fn the_settings_are_read_once() {
+diff --git a/crates/reims-vgpu-window/src/lib.rs b/crates/reims-vgpu-window/src/lib.rs
+index 1563ca4e0..dadffe267 100644
+--- a/crates/reims-vgpu-window/src/lib.rs
++++ b/crates/reims-vgpu-window/src/lib.rs
+@@ -30,7 +30,8 @@
+ //!   (when the window asks, its words, and what an answer does), with each OS's question in its
+ //!   `native` side: on Linux one the library draws in the window (`native/sdl_thread/question`);
+ //! - the host's screens ([`screens`]), as the OS lists them;
+-//! - what the host is told on stderr of whether a window shows (`told`);
++//! - what the host is told on stderr of whether a window shows (`told`), and the frames the
++//!   windows presented, which a host reads for their frame rate ([`frames_presented`]);
+ //! - the window itself: [`handle`] (the [`Window`] the display holds), and its OS side
+ //!   (`native`, one directory per OS behind one file). On macOS (`native/macos/`) that is the
+ //!   AppKit side, on the main thread but for the render thread: `main_thread` (work posted to the
+@@ -77,7 +78,7 @@ pub use config::{
+     WheelFn, WindowCallbacks, WindowConfig,
+ };
+ pub use handle::{DrawnCursor, DrawnOverlay, FrameSink, Glyph, PixelRect, Window};
+-pub use present::{Drawn, Presenter, VulkanTarget, WindowSystem};
++pub use present::{Drawn, Presenter, VulkanTarget, WindowSystem, frames_presented};
+ pub use screens::HostScreen;
+ 
+ #[cfg(test)]
 diff --git a/crates/reims-vgpu-window/src/native/macos/sdl/input.rs b/crates/reims-vgpu-window/src/native/macos/sdl/input.rs
 index 668339aec..fe37a01aa 100644
 --- a/crates/reims-vgpu-window/src/native/macos/sdl/input.rs
@@ -2605,6 +2745,117 @@ index 000000000..a7fa8eb5e
 +        .chain(std::iter::once(0))
 +        .collect()
 +}
+diff --git a/crates/reims-vgpu-window/src/present.rs b/crates/reims-vgpu-window/src/present.rs
+index 135745dd6..225335cfb 100644
+--- a/crates/reims-vgpu-window/src/present.rs
++++ b/crates/reims-vgpu-window/src/present.rs
+@@ -24,7 +24,13 @@
+ //! A window whose surface the GPU does not present to, on Wayland, never appears at all: the
+ //! compositor maps a window only once a frame is presented to it. reims-ctl's start says its
+ //! window is open only on the first line.
++//!
++//! **The frames presented.** Each frame a presenter presents ([`Drawn::Presented`]) counts once in
++//! the process's count, every window's summed ([`frames_presented`]): a host that reads it twice
++//! has the windows' frame rate over the time between. A render thread draws only when there is
++//! something new to show, so a window whose guest shows nothing new counts nothing.
+ 
++use std::sync::atomic::{AtomicU64, Ordering};
+ use std::time::Duration;
+ 
+ use ash::vk;
+@@ -44,6 +50,27 @@ pub(crate) const RETRY: Duration = Duration::from_millis(8);
+ /// presented between: past that, the window stays as it is.
+ const RENEWALS: u32 = 3;
+ 
++/// The frames the process's windows have presented ([`frames_presented`]).
++static PRESENTED: AtomicU64 = AtomicU64::new(0);
++
++/// How many frames the process's windows have presented since the process started, every
++/// window's summed (the module doc, "The frames presented"): a count that only grows. A diagnostic
++/// for the host: nothing here decides on it, and the guest sees nothing of it.
++pub fn frames_presented() -> u64 {
++    PRESENTED.load(Ordering::Relaxed)
++}
++
++/// Where a render thread counts the frames it presents: the process's count, or a test's own.
++#[derive(Clone, Copy)]
++struct Presents(&'static AtomicU64);
++
++impl Default for Presents {
++    /// The process's count ([`frames_presented`]).
++    fn default() -> Presents {
++        Presents(&PRESENTED)
++    }
++}
++
+ /// What a draw did.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum Drawn {
+@@ -138,6 +165,8 @@ pub(crate) struct Presenting {
+     renewals: Renewals,
+     /// What the host was told of the window, once ([`Told`]).
+     told: Option<Told>,
++    /// Where its frames presented count.
++    presents: Presents,
+ }
+ 
+ /// What the host is told of a window, once, on stderr (`crate::told`): the first of its first
+@@ -227,6 +256,9 @@ impl Presenting {
+             return false;
+         };
+         let drawn = presenter.draw(drawable, scale, region, cursor, overlay);
++        if drawn == Drawn::Presented {
++            self.presents.0.fetch_add(1, Ordering::Relaxed);
++        }
+         if drawn == Drawn::Presented && self.told.is_none() {
+             self.told = Some(Told::Shown);
+             told::shown(self.display);
+@@ -444,6 +476,45 @@ mod tests {
+         assert_eq!(p.told, Some(Told::Empty), "a lost device");
+     }
+ 
++    /// Each frame presented counts once, and a draw that presented nothing (no image, nothing
++    /// drawn, an ended presenter, a lost device) counts none; a window's presenting counts into
++    /// the process's count, which only grows
++    #[test]
++    fn each_frame_presented_counts_once() {
++        static COUNT: AtomicU64 = AtomicU64::new(0);
++        let mut p = Presenting {
++            presents: Presents(&COUNT),
++            ..Presenting::new(0)
++        };
++        p.make(
++            || {
++                scripted(&[
++                    Drawn::Presented,
++                    Drawn::Retry,
++                    Drawn::Nothing,
++                    Drawn::Presented,
++                    Drawn::Ended,
++                ])
++            },
++            || None,
++        );
++        for _ in 0..5 {
++            p.draw((4, 4), 1.0, REGION, None, None);
++        }
++        assert_eq!(COUNT.load(Ordering::Relaxed), 2);
++        p.make(|| scripted(&[Drawn::Presented, Drawn::Lost]), || None);
++        for _ in 0..3 {
++            p.draw((4, 4), 1.0, REGION, None, None);
++        }
++        assert_eq!(COUNT.load(Ordering::Relaxed), 3, "none after the loss");
++
++        let before = frames_presented();
++        let mut p = Presenting::new(1);
++        p.make(|| scripted(&[Drawn::Presented]), || None);
++        p.draw((4, 4), 1.0, REGION, None, None);
++        assert!(frames_presented() > before, "the process's count");
++    }
++
+     /// Presenters that end too many times in a row leave the window as it is
+     #[test]
+     fn presenters_ending_in_a_row_leave_the_window_as_it_is() {
 diff --git a/crates/reims-vgpu-window/src/sdl/shell.rs b/crates/reims-vgpu-window/src/sdl/shell.rs
 index ae13309a3..5175ce108 100644
 --- a/crates/reims-vgpu-window/src/sdl/shell.rs
@@ -2727,3 +2978,14 @@ index ae13309a3..5175ce108 100644
          if self.grab_asked {
              self.grab_asked = false;
              os::grab_keyboard(self, false);
+diff --git a/crates/reims-vgpu/src/lib.rs b/crates/reims-vgpu/src/lib.rs
+index d17593527..0b2aa4b0a 100644
+--- a/crates/reims-vgpu/src/lib.rs
++++ b/crates/reims-vgpu/src/lib.rs
+@@ -61,5 +61,5 @@ pub type DefaultPlatform = RtPlatform;
+ pub use reims_vgpu_window::{
+     BUTTON_EXTRA, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, BUTTON_SIDE, CloseFn, KeyFn,
+     MomentumPhase, PointerFn, ScrollEvent, ScrollFn, ScrollPhase, WheelFn, WindowCallbacks,
+-    WindowConfig,
++    WindowConfig, frames_presented,
+ };

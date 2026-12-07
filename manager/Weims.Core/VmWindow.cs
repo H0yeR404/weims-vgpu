@@ -40,7 +40,7 @@ public static class VmWindow
         var windows = Find(pid);
         if (windows.Count == 0) return 0;
         uint message = RegisterWindowMessageW(FullScreenMessage);
-        if (message == 0) throw new IOException(Text.Get("Windows 拒绝了全屏消息的注册。", "Windows refused to register the full-screen message."));
+        if (message == 0) throw new IOException(Text.Get("Windows 拒绝了全屏消息的注册。", "Windows refused to register the full-screen message.", "Windows が全画面表示メッセージの登録を拒否しました。"));
         foreach (var window in windows) PostMessageW(window, message, (IntPtr)(int)what, IntPtr.Zero);
         SetForegroundWindow(windows[0]);
         return windows.Count;

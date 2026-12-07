@@ -26,6 +26,8 @@
 <sys:String x:Key="S24">Start VM</sys:String>
 <sys:String x:Key="S25">Shut down</sys:String>
 <sys:String x:Key="FullScreenToggle">Full screen / window</sys:String>
+<sys:String x:Key="ShutdownNow">Shut down now</sys:String>
+<sys:String x:Key="ShutdownNowHint">macOS shuts down at once, without asking about unsaved documents. For a macOS that does not answer Shut down, as in Setup Assistant. After a runtime update it works from the VM's second start.</sys:String>
 <sys:String x:Key="FullScreenHint">Also Ctrl+Alt+Enter in the VM window. In full screen, rest the pointer at the top centre of the screen for the bar.</sys:String>
 <sys:String x:Key="S26">GET STARTED</sys:String>
 <sys:String x:Key="S27">Create VM</sys:String>
@@ -202,9 +204,12 @@
 <sys:String x:Key="S200">Advanced · bring your own boot files</sys:String>
 <sys:String x:Key="S201">Use my boot files and ports instead of automatic preparation</sys:String>
 <sys:String x:Key="S202">After preparation, start recovery and install macOS in its own window.</sys:String>
-<sys:String x:Key="S203">1.2.3 · Keep backups of important data.</sys:String>
+<sys:String x:Key="S203">1.3.0 · Keep backups of important data.</sys:String>
  <sys:String x:Key="UpdateTitle">Software updates</sys:String>
  <sys:String x:Key="UpdateCheck">Check for updates</sys:String>
+ <sys:String x:Key="UpdateAuto">Check for updates automatically</sys:String>
+ <sys:String x:Key="UpdateDot">A newer version is available</sys:String>
+ <sys:String x:Key="UpdateAutoHint">When Manager opens, and once a day while it stays open, it asks GitHub in the channel above. When it finds a newer version, a red dot appears beside Software updates in the sidebar until you open this page; each version is pointed out once.</sys:String>
  <sys:String x:Key="RuntimeBannerAction">Update runtime now</sys:String>
  <sys:String x:Key="ChannelLabel">Update channel</sys:String>
  <sys:String x:Key="ChannelStable">Stable releases</sys:String>
@@ -212,11 +217,14 @@
  <sys:String x:Key="UpdateInstall">Update now</sys:String>
  <sys:String x:Key="UpdateNotes">Release notes</sys:String>
  <sys:String x:Key="UpdateHelp">Downloads from the official GitHub repository and verifies SHA256 before installing. Close all VMs before installation. The manager will restart. Portable copies install into the per-user Weims Manager folder; VM disks and runtime paths are preserved.</sys:String>
- <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.2.3
+ <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.3.0
 
-• System keys (Display &amp; Input): the VM can be given the Windows keys, Alt+Tab, Alt+Esc, Ctrl+Esc, PrtSc and the volume, mute and playback keys. The host's microphone (Display &amp; Input → Sound). Both are off by default.
-• Shared folders: Finder's error -36 on copies is fixed, Finder shows changes made in Windows, and Guest Tools 0.3.2 fixes folders that were unusable or late after a login. It updates itself in macOS.
-• Runtime 1.2.3: no clicks in the sound, Dock icons that were blank on some PCs, and upstream's fix for VMs that did not start on Windows 10. System keys need it too. Shut down your VMs and click Update runtime now.</sys:String>
+• A new look: frosted glass over a snow picture (Light) or a shadow one (Dark), switched at the top right. The app&apos;s icon follows it. Manager&apos;s questions and notices are its own cards now.
+• Overview → Live performance: CPU, GPU, memory and frame rate of the running VM, once a second.
+• Japanese, beside English and Simplified Chinese.
+• Shut down now: macOS shuts down at once, without asking about unsaved documents.
+• Manager checks for updates by itself; a red dot beside Software updates points out a new version.
+• Runtime 1.3.0 is built on the current upstream Reims vGPU. Shut down now and the frame rate need it: shut down your VMs and click Update runtime now.</sys:String>
  <sys:String x:Key="RuntimeWelcome">Let Weims handle the setup</sys:String>
  <sys:String x:Key="RuntimeAutomatic">Weims downloads the required components, verifies them, and saves every path for you. No manual file selection is needed.</sys:String>
  <sys:String x:Key="RuntimeComponents">Virtual machine components</sys:String>
@@ -265,4 +273,15 @@
 <sys:String x:Key="A1">SOUND</sys:String>
 <sys:String x:Key="A2">Give the VM this PC's microphone</sys:String>
 <sys:String x:Key="A3">When on, macOS records from Windows' default recording device; when off, macOS records silence. Each app in macOS still asks for microphone access the first time it records. Where Windows has no recording device or no output device, the VM starts as usual and records silence.</sys:String>
+<sys:String x:Key="ControlCenter">WEIMS CONTROL CENTER</sys:String>
+<sys:String x:Key="HostSection">HOST</sys:String>
+<sys:String x:Key="SpecCpu">Processor</sys:String>
+<sys:String x:Key="SpecMemory">Memory</sys:String>
+<sys:String x:Key="SpecDisplay">Display</sys:String>
+<sys:String x:Key="MonitorTitle">Live performance</sys:String>
+<sys:String x:Key="MonitorSource">Measured on Windows</sys:String>
+<sys:String x:Key="MonitorCpu">CPU usage</sys:String>
+<sys:String x:Key="MonitorGpu">GPU usage</sys:String>
+<sys:String x:Key="MonitorMemory">Memory</sys:String>
+<sys:String x:Key="MonitorFrames">Frame rate</sys:String>
 </ResourceDictionary>

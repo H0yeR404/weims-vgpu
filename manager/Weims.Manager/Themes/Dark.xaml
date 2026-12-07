@@ -1,13 +1,33 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
- <SolidColorBrush x:Key="Ink" Color="#F1F3F7"/>
- <SolidColorBrush x:Key="Muted" Color="#B3BCCB"/>
- <SolidColorBrush x:Key="Accent" Color="#0866D8"/>
+ <!-- Shadow: the dark appearance. Panels are frosted glass over the shadow picture (GlassPanel, Backdrop). -->
+ <BitmapImage x:Key="WallpaperImage" UriSource="pack://application:,,,/Weims.Manager;component/Assets/shadow.jpg" CacheOption="OnLoad"/>
+ <ImageBrush x:Key="Wallpaper" ImageSource="{StaticResource WallpaperImage}" Stretch="UniformToFill" AlignmentX="Right" AlignmentY="Top"/>
+ <LinearGradientBrush x:Key="Veil" MappingMode="Absolute" StartPoint="0,0" EndPoint="1280,0"><GradientStop Color="#B8110F19" Offset="0"/><GradientStop Color="#4A110F19" Offset="0.53"/><GradientStop Color="#00110F19" Offset="0.8"/></LinearGradientBrush>
+ <SolidColorBrush x:Key="Ink" Color="#F5F0FA"/>
+ <SolidColorBrush x:Key="Muted" Color="#C6BED0"/>
+ <SolidColorBrush x:Key="Accent" Color="#FF98B1"/>
  <SolidColorBrush x:Key="OnAccent" Color="#FFFFFF"/>
- <SolidColorBrush x:Key="Canvas" Color="#191B20"/>
- <SolidColorBrush x:Key="Sidebar" Color="#20232A"/>
- <SolidColorBrush x:Key="Card" Color="#272B33"/>
- <SolidColorBrush x:Key="Line" Color="#454D5C"/>
- <SolidColorBrush x:Key="InputBorder" Color="#778398"/>
- <SolidColorBrush x:Key="Hover" Color="#3B4352"/>
- <SolidColorBrush x:Key="SwitchOff" Color="#687386"/>
+ <SolidColorBrush x:Key="Base" Color="#211E2D"/>
+ <SolidColorBrush x:Key="Canvas" Color="#211E2D"/>
+ <SolidColorBrush x:Key="Glass" Color="#C71D1B27"/>
+ <SolidColorBrush x:Key="Sidebar" Color="#C71D1B27"/>
+ <SolidColorBrush x:Key="Card" Color="#E3211D2A"/>
+ <SolidColorBrush x:Key="Inset" Color="#D92E2132"/>
+ <SolidColorBrush x:Key="PopupFill" Color="#262131"/>
+ <SolidColorBrush x:Key="Edge" Color="#3BFFEAF7"/>
+ <SolidColorBrush x:Key="Highlight" Color="#2EFFFFFF"/>
+ <SolidColorBrush x:Key="Line" Color="#24F5E9FF"/>
+ <SolidColorBrush x:Key="InputBorder" Color="#59F5E9FF"/>
+ <SolidColorBrush x:Key="Shadow" Color="#6606040E"/>
+ <SolidColorBrush x:Key="Tint" Color="#7A763B53"/>
+ <SolidColorBrush x:Key="Hover" Color="#7A763B53"/>
+ <SolidColorBrush x:Key="Good" Color="#8FE2AF"/>
+ <SolidColorBrush x:Key="Danger" Color="#D9433E"/>
+ <SolidColorBrush x:Key="OnDanger" Color="#FFFFFF"/>
+ <SolidColorBrush x:Key="Badge" Color="#FF453A"/>
+ <SolidColorBrush x:Key="SwitchOff" Color="#7A7290"/>
+ <LinearGradientBrush x:Key="PrimaryFill" StartPoint="0.3,0" EndPoint="0.7,1"><GradientStop Color="#B85473" Offset="0"/><GradientStop Color="#903B58" Offset="1"/></LinearGradientBrush>
+ <SolidColorBrush x:Key="PrimaryEdge" Color="#E390AA"/>
+ <LinearGradientBrush x:Key="MeterFill" StartPoint="0,0.5" EndPoint="1,0.5"><GradientStop Color="#DA6989" Offset="0"/><GradientStop Color="#FF98B1" Offset="1"/></LinearGradientBrush>
+ <LinearGradientBrush x:Key="Tile" StartPoint="0,0" EndPoint="0.7,1"><GradientStop Color="#E28AA5" Offset="0"/><GradientStop Color="#A8466A" Offset="0.55"/><GradientStop Color="#5E2440" Offset="1"/></LinearGradientBrush>
 </ResourceDictionary>

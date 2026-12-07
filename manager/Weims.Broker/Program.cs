@@ -114,7 +114,7 @@ public static class Program
                     // The answer applies to the number Manager showed. If that request is gone, say so instead of answering for another.
                     var showing = pairing.Showing;
                     if (showing == null || (request["digits"] is JsonValue d && d.TryGetValue<string>(out var digits) && digits != showing.Digits) || !pairing.Decide(name == "pair-confirm"))
-                        return new JsonObject { ["ok"] = false, ["error"] = Text.Get("这次配对请求已经不在了，请在 macOS 里重新发起。", "That pairing request is no longer there. Start it again in macOS.") };
+                        return new JsonObject { ["ok"] = false, ["error"] = Text.Get("这次配对请求已经不在了，请在 macOS 里重新发起。", "That pairing request is no longer there. Start it again in macOS.", "そのペアリング要求はもうありません。macOS でもう一度開始してください。") };
                     server.PublishPairing();
                     break;
                 case "pair-cancel":

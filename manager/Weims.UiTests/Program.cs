@@ -4,6 +4,7 @@ using System.IO;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -51,6 +52,7 @@ internal static class Program
             Check(!systemKeys.IsEnabled && Equals(systemKeys.SelectedValue,"host") && ((TextBlock)w.FindName("SystemKeysHint")).Text.Contains("更新运行组件"),"system keys stay Windows's and cannot be changed for a runtime without them");
             Check(((CheckBox)w.FindName("Microphone")).IsChecked==false && !VmConfig.Load(config.ConfigPath).Data.ContainsKey("microphone"),"the microphone is off unless asked for, and saving display settings writes no key for it");
             Check(((Button)w.FindName("FullScreenButton")).Visibility==Visibility.Collapsed,"full-screen button hidden for a runtime without it");
+            Check(((Button)w.FindName("ShutdownNowButton")).Visibility==Visibility.Collapsed,"shut-down-now button hidden for a runtime without it");
             Check(VmWindow.Find(Environment.ProcessId).Contains(new System.Windows.Interop.WindowInteropHelper(w).Handle),"a process's visible top-level window is found as a display window");
             model.CanEdit=false; Pump(); Check(!save.IsEnabled,"running-state configuration disabled");
             // Guest Tools: its own section on this page, usable while the VM runs, stored without touching other fields.
@@ -125,6 +127,17 @@ internal static class Program
             enModel.Add(config.ConfigPath); enModel.CanEdit = true;
             var english = new MainWindow(enModel, detectOnLoad: false); english.Show(); Pump();
             Check(english.Title == "Weims · Virtual Machine Manager", "English window title");
+            // The overview's monitor: dashes, and why, while the VM does not run; figures, units and bars from a reading.
+            enModel.Page = 0; Pump();
+            Check(enModel.Monitor is { Cpu: "—", Gpu: "—", Memory: "—", Frames: "—" } && ((TextBlock)english.FindName("MonitorNote")).Text.Contains("While the VM runs") && ((FrameworkElement)english.FindName("MonitorPanel")).IsVisible, "the overview's monitor says what it shows while the VM does not run");
+            var sample = new VmReading(24.4, 38.2, (long)(8.2 * 1024 * 1024 * 1024), 32L << 30, 59.6);
+            enModel.Monitor.Show(sample, true); Pump();
+            Check(enModel.Monitor is { Cpu: "24", CpuUnit: "%", Gpu: "38", GpuUnit: "%", Memory: "8.2", MemoryUnit: " / 32 GiB", Frames: "60", FramesUnit: " FPS" } && Math.Abs(enModel.Monitor.MemoryLevel - 25.625) < 0.01 && Math.Abs(enModel.Monitor.FramesLevel - 59.6 / 60 * 100) < 0.01 && enModel.Monitor.Note.Contains("Task Manager"), "a reading shows as figures, units and bars");
+            Check(((TextBlock)english.FindName("CpuFigure")).Inlines.OfType<System.Windows.Documents.Run>().Select(r => r.Text).SequenceEqual(new[] { "24", "%" }), "the CPU tile shows the reading");
+            Shot(english, Path.Combine(output, "en-monitor.png"));
+            enModel.Monitor.Show(new VmReading(10, null, 1L << 30, 32L << 30, null), false); Pump();
+            Check(enModel.Monitor is { Gpu: "—", GpuLevel: 0, Frames: "—", FramesUnit: "" } && enModel.Monitor.Note.Contains("runtime update"), "without GPU counters or a runtime that counts frames, those tiles show a dash and the note says why");
+            enModel.Monitor.Show(sample, true); Pump();
             Check(((ComboBox)english.FindName("LanguagePicker")).SelectedIndex == 1, "English is selected by default");
             for (int i = 0; i < 7; i++) { enModel.Page = i; Pump(); Shot(english, Path.Combine(output, $"en-page-{i}.png")); }
             enModel.Page = 4; english.Width = 960; english.Height = 660; Pump(); Shot(english, Path.Combine(output,"en-runtime-minimum.png"));
@@ -162,11 +175,16 @@ internal static class Program
 
             Shot(english, Path.Combine(output,"zh-runtime-simple.png"));
             Check(enModel.Selected!.SshPortInput == "unsaved-invalid-port", "language change preserves unsaved invalid field text");
-            var theme = (ComboBox)english.FindName("ThemePicker");
-            Check(Equals(theme.SelectedValue, "light"), "light appearance is the default");
+            var theme = (System.Windows.Controls.Primitives.Selector)english.FindName("ThemePicker");
+            Check(Equals(theme.SelectedValue, "light") && theme.Items.Count == 2, "light appearance is the default, of the two the switch offers");
+            Check(Backdrop.Frosted != null && Descendants(english).OfType<GlassPanel>().Count() >= 4 && ((ImageBrush)((Grid)english.FindName("Stage")).Background).ImageSource is System.Windows.Media.Imaging.BitmapImage { UriSource: var snow } && snow.OriginalString.EndsWith("snow.jpg"), "the light appearance lays frosted panels over the snow picture");
+            string IconName(Window w) => w.Icon is System.Windows.Media.Imaging.BitmapFrame { Decoder: System.Windows.Media.Imaging.IconBitmapDecoder { Frames.Count: > 4 } } frame ? Path.GetFileName(frame.ToString()) : "";
+            Check(IconName(english) == "weims.ico", "the light appearance gives the window the light icon, all sizes of it");
             theme.SelectedValue = "dark"; Pump();
+            Check(IconName(english) == "weims-dark.ico", "the dark appearance gives the open window the dark icon");
             Color BrushColor(Brush brush) => ((SolidColorBrush)brush).Color;
-            Check(BrushColor(english.Background) == Color.FromRgb(25,27,32), "dark palette applied to the existing window immediately");
+            Check(BrushColor(english.Background) == Color.FromRgb(0x21,0x1E,0x2D), "dark palette applied to the existing window immediately");
+            Check(((ImageBrush)((Grid)english.FindName("Stage")).Background).ImageSource is System.Windows.Media.Imaging.BitmapImage { UriSource: var shadow } && shadow.OriginalString.EndsWith("shadow.jpg") && Backdrop.Frosted != null, "the dark appearance is the shadow picture, frosted behind the panels");
             Check(File.ReadAllText(Path.Combine(enModel.DataDirectory, "theme.txt")) == "dark", "appearance selection saved");
             Check(enModel.Page == 4 && enModel.Selected!.SshPortInput == "unsaved-invalid-port", "theme switch preserves current page and unsaved edits");
             Check(ReferenceEquals(english.DataContext, enModel), "theme switch keeps existing view model");
@@ -176,7 +194,7 @@ internal static class Program
             var languageTop = language.TranslatePoint(new Point(0, 0), english);
             Check(themeBottom.Y < english.ActualHeight && navigationBottom.Y < languageTop.Y, "appearance and navigation fit minimum window height");
             language.SelectedIndex = 1; Pump();
-            Check(app.Theme == "dark" && BrushColor(english.Background) == Color.FromRgb(25,27,32), "language switch does not reset dark appearance");
+            Check(app.Theme == "dark" && BrushColor(english.Background) == Color.FromRgb(0x21,0x1E,0x2D), "language switch does not reset dark appearance");
             for (int i=0;i<7;i++) { enModel.Page=i; Pump(); Shot(english,Path.Combine(output,$"dark-page-{i}.png")); }
             enModel.Page=2; Pump();
             Check(Descendants(english).OfType<TextBlock>().Any(t=>t.Text=="GUEST TOOLS") && Equals(((CheckBox)english.FindName("IntegrationEnabled")).Content,"Enable Guest Tools integration for this VM") && Equals(((Button)english.FindName("PairButton")).Content,"Pair Guest Tools…"), "Guest Tools section is present in English");
@@ -193,17 +211,34 @@ internal static class Program
             Check(BrushColor(editor.Foreground)==BrushColor((Brush)app.FindResource("Ink")), "editable combo uses readable dark foreground");
             darkResolution.IsDropDownOpen=true; Pump();
             var popup=(System.Windows.Controls.Primitives.Popup)darkResolution.Template.FindName("PART_Popup",darkResolution);
-            Check(BrushColor(((Border)popup.Child).Background)==BrushColor((Brush)app.FindResource("Card")), "dropdown popup uses dark surface");
+            Check(BrushColor(((Border)popup.Child).Background)==BrushColor((Brush)app.FindResource("PopupFill")) && BrushColor(((Border)popup.Child).Background).A==255, "dropdown popup uses an opaque dark surface");
             var resolutionItem=(ComboBoxItem)darkResolution.ItemContainerGenerator.ContainerFromIndex(0);
             resolutionItem.IsSelected=true; darkResolution.IsDropDownOpen=false; Pump();
             Check(enModel.Selected.Resolution=="1280x800", "themed dropdown selection still updates editable configuration");
             var darkWizard=new RecoveryWindow(enModel.Engine,null) {Owner=english}; darkWizard.Show(); Pump();
             Check(BrushColor(darkWizard.Background)==BrushColor(english.Background), "new recovery window uses selected theme");
+            Check(IconName(darkWizard)=="weims-dark.ico", "a new window takes the dark icon too");
+            // Shortcuts: only one that starts this exe changes, to weims-dark.ico beside the exe and back to the exe's own icon.
+            var linkHome = Directory.CreateTempSubdirectory("weims-shortcuts-").FullName;
+            try
+            {
+                var fakeExe = Path.Combine(linkHome, "Weims.Manager.exe"); File.WriteAllBytes(fakeExe, []);
+                var otherExe = Path.Combine(linkHome, "Other.exe"); File.WriteAllBytes(otherExe, []);
+                var ours = Path.Combine(linkHome, "Weims Manager.lnk"); var theirs = Path.Combine(linkHome, "Other.lnk");
+                ShortcutIcons.Create(ours, fakeExe); ShortcutIcons.Create(theirs, otherExe);
+                Check(ShortcutIcons.Sync(fakeExe, true, [ours, theirs]) == 0 && ShortcutIcons.IconOf(ours).Path == fakeExe, "without weims-dark.ico beside the exe no shortcut changes");
+                File.Copy(Path.Combine(AppContext.BaseDirectory, ShortcutIcons.DarkIconFile), Path.Combine(linkHome, ShortcutIcons.DarkIconFile));
+                Check(ShortcutIcons.Sync(fakeExe, true, [ours, theirs, Path.Combine(linkHome, "missing.lnk")]) == 1 && ShortcutIcons.IconOf(ours) == (Path.Combine(linkHome, ShortcutIcons.DarkIconFile), 0) && ShortcutIcons.IconOf(theirs).Path == otherExe, "dark: the app's shortcut takes weims-dark.ico, another program's shortcut is untouched");
+                Check(ShortcutIcons.Sync(fakeExe, true, [ours]) == 0, "a shortcut that already matches is not rewritten");
+                Check(ShortcutIcons.Sync(fakeExe, false, [ours, theirs]) == 1 && ShortcutIcons.IconOf(ours) == (fakeExe, 0), "light: the shortcut is back on the exe's own icon");
+            }
+            finally { Directory.Delete(linkHome, true); }
             Check(Descendants(darkWizard).OfType<Label>().All(l=>BrushColor(l.Foreground)==BrushColor((Brush)app.FindResource("Ink"))), "wizard labels use dark foreground");
             Check(Descendants(darkWizard).OfType<CheckBox>().All(c=>BrushColor(c.Foreground)==BrushColor((Brush)app.FindResource("Ink"))), "wizard switches use dark foreground");
             Shot(darkWizard,Path.Combine(output,"dark-recovery-wizard.png"));
             theme.SelectedValue="light"; Pump();
-            Check(BrushColor(english.Background)==Color.FromRgb(246,247,250) && BrushColor(darkWizard.Background)==BrushColor(english.Background), "switching back updates all open windows");
+            Check(BrushColor(english.Background)==Color.FromRgb(0xEF,0xF1,0xF8) && BrushColor(darkWizard.Background)==BrushColor(english.Background), "switching back updates all open windows");
+            Check(IconName(english)=="weims.ico" && IconName(darkWizard)=="weims.ico", "switching back gives all open windows the light icon");
             darkWizard.Close();
             theme.SelectedValue="dark"; Pump(); app.ApplyTheme("light"); app.LoadTheme(enModel.DataDirectory); Pump();
             Check(app.Theme=="dark", "persisted dark preference reloads");
@@ -212,6 +247,24 @@ internal static class Program
             Check(app.Theme=="light", "unknown saved theme falls back to light");
             language.SelectedIndex = 1; Pump();
             Check(english.Title == "Weims · Virtual Machine Manager", "switch back to English without reopening window");
+            // Shut down now asks in a card of the Manager's own: its theme, its language, its rounded corners.
+            ConfirmDialog Question() { var q = MainWindow.ShutdownNowQuestion; var d = new ConfirmDialog(q.Heading, q.Body, q.Confirm, q.Cancel) { Owner = english }; d.Show(); Pump(); return d; }
+            var ask = Question(); var card = (Border)ask.FindName("Card");
+            Check(BrushColor(card.Background) == BrushColor((Brush)app.FindResource("PopupFill")) && BrushColor(card.Background) == Color.FromRgb(0xF7,0xF9,0xFE) && card.CornerRadius.TopLeft >= 12 && ask.WindowStyle == WindowStyle.None && ask.AllowsTransparency, "shut-down-now question is a rounded card in the light theme");
+            Check(Equals(((Button)ask.FindName("CancelButton")).Content, "Cancel") && Equals(((Button)ask.FindName("ConfirmButton")).Content, "Shut down now") && ((TextBlock)ask.FindName("Heading")).Text == "Shut macOS down now?", "shut-down-now question speaks the Manager's English");
+            Check(FocusManager.GetFocusedElement(ask) == ask.FindName("CancelButton") && ((Button)ask.FindName("CancelButton")).IsCancel, "Cancel has the focus, and Esc cancels");
+            Shot(ask, Path.Combine(output,"en-light-shutdown-now.png"));
+            // The message boxes the Manager showed before are this card too: a notice has one button, which Enter and Esc press.
+            var notice = new ConfirmDialog("Please check", "Correct the highlighted fields; ports must be integers.", "OK", null, ConfirmDialog.Kind.Notice) { Owner = english }; notice.Show(); Pump();
+            Check(((Button)notice.FindName("CancelButton")).Visibility == Visibility.Collapsed && ((Button)notice.FindName("ConfirmButton")) is { IsDefault: true, IsCancel: true } && FocusManager.GetFocusedElement(notice) == notice.FindName("ConfirmButton"), "a notice is the same card with one button, which Enter and Esc press");
+            Shot(notice, Path.Combine(output,"en-light-notice.png")); notice.Close();
+            theme.SelectedValue="dark"; Pump();
+            Check(BrushColor(card.Background) == BrushColor((Brush)app.FindResource("PopupFill")) && BrushColor(card.Background) == Color.FromRgb(0x26,0x21,0x31), "an open question follows the dark theme");
+            ask.Close(); language.SelectedIndex = 0; Pump();
+            ask = Question();
+            Check(Equals(((Button)ask.FindName("CancelButton")).Content, "取消") && Equals(((Button)ask.FindName("ConfirmButton")).Content, "立即关机") && ((TextBlock)ask.FindName("Heading")).Text.Contains("立即关机"), "shut-down-now question speaks the Manager's Chinese");
+            Shot(ask, Path.Combine(output,"zh-dark-shutdown-now.png")); ask.Close();
+            theme.SelectedValue="light"; language.SelectedIndex = 1; Pump();
             enModel.Page = 6; Pump();
             Check(Descendants(english).OfType<Button>().Any(b => Equals(b.Content, "Check for updates")), "update page available in English");
             Check(!((Button)english.FindName("InstallUpdateButton")).IsEnabled, "install is disabled without a newer verified release");
@@ -222,12 +275,70 @@ internal static class Program
             Check(File.ReadAllText(Path.Combine(enModel.DataDirectory, "update-channel.txt")) == other && ((TextBlock)english.FindName("UpdateChannel")).Text != before, "update channel choice saved and explained");
             channel.SelectedValue = own; Pump();
             Check(ReleaseChannel.Read(enModel.DataDirectory, MainWindow.VersionNumber) == own, "update channel can be switched back");
+            var autoCheck = (CheckBox)english.FindName("AutoUpdateCheck");
+            Check(autoCheck.IsChecked == true && Equals(autoCheck.Content, "Check for updates automatically"), "automatic update checks start on");
+            autoCheck.IsChecked = false; autoCheck.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); Pump();
+            Check(File.ReadAllText(Path.Combine(enModel.DataDirectory, "update-check.txt")) == "off" && !AutomaticUpdateCheck.Enabled(enModel.DataDirectory), "turning automatic update checks off is saved");
+            autoCheck.IsChecked = true; autoCheck.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); Pump();
+            Check(AutomaticUpdateCheck.Enabled(enModel.DataDirectory), "turning automatic update checks on again is saved");
+            // What an automatic check found is pointed out by a red dot beside Software updates, until that page shows it.
+            enModel.Page = 0; Pump();
+            var dot = (System.Windows.Shapes.Ellipse)english.FindName("UpdateDot");
+            Check(dot.Visibility != Visibility.Visible, "no red dot while no newer version was found");
+            ManagerRelease Found(string tag) => new(tag, ReleaseVersion.Parse(tag), "Notes", $"Weims-Manager-{tag.TrimStart('v')}-Setup-x64.exe", $"https://github.com/{ManagerUpdates.Repository}/releases/download/{tag}/Weims-Manager-{tag.TrimStart('v')}-Setup-x64.exe", 4, new string('0', 64));
+            english.UpdateFound(Found("v99.0.0")); Pump();
+            Check(dot.Visibility == Visibility.Visible && BrushColor(dot.Fill) == BrushColor((Brush)app.FindResource("Badge")), "an update found by the automatic check puts a red dot beside Software updates");
+            Shot(english, Path.Combine(output, "en-update-dot.png"));
+            theme.SelectedValue = "dark"; language.SelectedIndex = 0; Pump();
+            Check(dot.Visibility == Visibility.Visible, "the red dot stays through a change of theme and language");
+            Shot(english, Path.Combine(output, "zh-dark-update-dot.png"));
+            theme.SelectedValue = "light"; language.SelectedIndex = 1; Pump();
+            enModel.Page = 6; Pump();
+            Check(dot.Visibility != Visibility.Visible && File.ReadAllText(Path.Combine(enModel.DataDirectory, "update-notice.txt")) == "v99.0.0", "opening Software updates takes the dot away and remembers the version");
+            enModel.Page = 0; english.UpdateFound(Found("v99.0.0")); Pump();
+            Check(dot.Visibility != Visibility.Visible, "a version already shown brings no dot back");
+            english.UpdateFound(Found("v99.1.0")); Pump();
+            Check(dot.Visibility == Visibility.Visible, "a later version brings the dot back");
+            // A change of channel drops what was found, and the dot with it.
+            channel.SelectedValue = other; Pump(); channel.SelectedValue = own; Pump();
+            Check(dot.Visibility != Visibility.Visible && !((Button)english.FindName("InstallUpdateButton")).IsEnabled, "what was found goes with a change of channel, the dot too");
+            enModel.Page = 6; Pump();
             language.SelectedIndex = 0; Pump();
             Check(((TextBlock)english.FindName("UpdateChannel")).Text.Contains("正式版"), "update channel text switches language");
             Shot(english, Path.Combine(output,"zh-updates.png"));
             language.SelectedIndex = 1; Pump();
             Check(((TextBox)english.FindName("ReleaseNotes")).Text.Contains("\n"), "bundled update notes preserve readable paragraphs");
             Shot(english, Path.Combine(output,"en-updates.png"));
+            // Japanese: the whole window, the texts made in code, the dialog and the wizard, as for the other two.
+            var jaTable = new ResourceDictionary { Source = new Uri("/Weims.Manager;component/Strings/ja.xaml", UriKind.Relative) };
+            var enTable = new ResourceDictionary { Source = new Uri("/Weims.Manager;component/Strings/en.xaml", UriKind.Relative) };
+            static IEnumerable<string> Keys(ResourceDictionary table) => table.Keys.Cast<object>().Select(k => k.ToString()!).OrderBy(k => k, StringComparer.Ordinal);
+            Check(Keys(jaTable).SequenceEqual(Keys(enTable)) && jaTable.Values.Cast<object>().All(v => v is string s && s.Trim().Length > 0), "the Japanese table has every key of the English one, none empty");
+            language.SelectedIndex = 2; Pump();
+            Check(File.ReadAllText(Path.Combine(enModel.DataDirectory, "language.txt")) == "ja" && Text.Current == Language.Japanese && enModel.Message == "日本語に切り替えました。", "Japanese is chosen, saved and confirmed in Japanese");
+            Check(english.Title == (string)jaTable["S0"] && english.Title.StartsWith("Weims · ") && english.Title != "Weims · Virtual Machine Manager", "the window title is Japanese");
+            Check(Descendants(english).OfType<Button>().Any(b => Equals(b.Content, jaTable["UpdateCheck"])), "the Updates page is Japanese");
+            string channelText = ((TextBlock)english.FindName("UpdateChannel")).Text;
+            Check(channelText.Length > 0 && !channelText.Contains("stable") && !channelText.Contains("正式版。"), "texts made in code are Japanese");
+            for (int i = 0; i < 7; i++) { enModel.Page = i; Pump(); Shot(english, Path.Combine(output, $"ja-page-{i}.png")); }
+            var jaSize = (english.Width, english.Height); english.Width = 960; english.Height = 660; Pump();
+            Check(navigation.TranslatePoint(new Point(0, navigation.ActualHeight), english).Y < language.TranslatePoint(new Point(0, 0), english).Y, "the Japanese navigation fits the minimum window height");
+            english.Width = jaSize.Width; english.Height = jaSize.Height; Pump();
+            theme.SelectedValue = "dark"; Pump();
+            for (int i = 0; i < 7; i++) { enModel.Page = i; Pump(); Shot(english, Path.Combine(output, $"ja-dark-page-{i}.png")); }
+            enModel.Page = 0; english.UpdateFound(Found("v99.2.0")); Pump();
+            Check(dot.Visibility == Visibility.Visible, "the red dot is shown in Japanese too");
+            Shot(english, Path.Combine(output, "ja-dark-update-dot.png"));
+            ask = Question();
+            string jaCancel = (string)((Button)ask.FindName("CancelButton")).Content, jaHeading = ((TextBlock)ask.FindName("Heading")).Text;
+            Check(jaCancel is not ("Cancel" or "取消") && jaHeading != "Shut macOS down now?" && !jaHeading.Contains("立即"), "shut-down-now question speaks the Manager's Japanese");
+            Shot(ask, Path.Combine(output, "ja-dark-shutdown-now.png")); ask.Close();
+            var jaWizard = new RecoveryWindow(enModel.Engine, null) { Owner = english }; jaWizard.Show(); Pump();
+            Check(jaWizard.Title is not ("Weims · Recovery Setup" or "") && !jaWizard.Title.Contains("恢复"), "the recovery wizard is Japanese");
+            Shot(jaWizard, Path.Combine(output, "ja-recovery-wizard.png")); jaWizard.Close();
+            enModel.Page = 6; Pump();
+            theme.SelectedValue = "light"; language.SelectedIndex = 1; Pump();
+            Check(Text.Current == Language.English && english.Title == "Weims · Virtual Machine Manager", "back to English from Japanese");
             var englishWizard = new RecoveryWindow(enModel.Engine, null) { Owner = english }; englishWizard.Show(); Pump();
             Check(((CheckBox)englishWizard.FindName("DownloadRecovery")).IsChecked == true, "Apple recovery download enabled by default");
             Check(((CheckBox)englishWizard.FindName("ManualBoot")).IsChecked != true, "manual boot preparation disabled by default");

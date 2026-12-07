@@ -59,6 +59,40 @@ public static class ReleaseChannel
     }
 }
 
+/// <summary>
+/// Whether Manager looks for a newer release by itself: as it opens and once a day while it stays open, in the chosen
+/// channel, and points out a version it finds with a red dot beside Software updates until that page has shown it. On unless turned off; the choice is kept in the
+/// settings folder. A check that fails says nothing: the Updates page still checks when asked.
+/// </summary>
+public static class AutomaticUpdateCheck
+{
+    public static readonly TimeSpan Interval = TimeSpan.FromDays(1);
+    static string File(string dataDirectory) => Path.Combine(dataDirectory, "update-check.txt");
+    static string NoticeFile(string dataDirectory) => Path.Combine(dataDirectory, "update-notice.txt");
+    public static bool Enabled(string dataDirectory)
+    {
+        try { return System.IO.File.ReadAllText(File(dataDirectory)).Trim() != "off"; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
+    }
+    public static void SetEnabled(string dataDirectory, bool enabled)
+    {
+        Directory.CreateDirectory(dataDirectory);
+        System.IO.File.WriteAllText(File(dataDirectory), enabled ? "on" : "off");
+    }
+    /// <summary>Whether <paramref name="release"/> is still to be pointed out: the Updates page never showed that version.</summary>
+    public static bool NoticeDue(string dataDirectory, ManagerRelease release)
+    {
+        try { return System.IO.File.ReadAllText(NoticeFile(dataDirectory)).Trim() != release.Tag; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
+    }
+    /// <summary>Remembers that the Updates page showed <paramref name="release"/>, so it is not pointed out again.</summary>
+    public static void NoticeShown(string dataDirectory, ManagerRelease release)
+    {
+        try { Directory.CreateDirectory(dataDirectory); System.IO.File.WriteAllText(NoticeFile(dataDirectory), release.Tag); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+}
+
 public sealed record ManagerRelease(string Tag, ReleaseVersion Version, string Notes, string AssetName, string DownloadUrl, long Size, string Sha256);
 
 public sealed class ManagerUpdates : IDisposable
@@ -99,7 +133,7 @@ public sealed class ManagerUpdates : IDisposable
                 if (!TrustedAsset(url, tag, name)) throw new InvalidDataException("Unexpected update download URL.");
                 string digest = asset.TryGetProperty("digest", out var d) ? d.GetString() ?? "" : "";
                 // Never offer executable updates without GitHub's published SHA-256 digest.
-                if (!Regex.IsMatch(digest, "^sha256:[a-fA-F0-9]{64}$")) throw new InvalidDataException(Text.Get("发布包缺少 SHA256 校验信息，请通过 GitHub 手动检查。", "Release has no SHA256 digest. Please review it on GitHub."));
+                if (!Regex.IsMatch(digest, "^sha256:[a-fA-F0-9]{64}$")) throw new InvalidDataException(Text.Get("发布包缺少 SHA256 校验信息，请通过 GitHub 手动检查。", "Release has no SHA256 digest. Please review it on GitHub.", "リリースに SHA256 ダイジェストがありません。GitHub で確認してください。"));
                 long size = asset.GetProperty("size").GetInt64();
                 if (size <= 0 || size > 2L * 1024 * 1024 * 1024) throw new InvalidDataException("Invalid installer size.");
                 best = new(tag, version, release.TryGetProperty("body", out var body) ? body.GetString() ?? "" : "", name, url, size, digest[7..]);
@@ -156,7 +190,7 @@ public sealed class ManagerUpdates : IDisposable
     {
         await using var file = File.OpenRead(path);
         string actual = Convert.ToHexString(await SHA256.HashDataAsync(file, token));
-        if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException(Text.Get("更新包 SHA256 校验失败，未执行安装。", "Update SHA256 verification failed. Installation was not started."));
+        if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException(Text.Get("更新包 SHA256 校验失败，未执行安装。", "Update SHA256 verification failed. Installation was not started.", "アップデートの SHA256 検証に失敗しました。インストールは開始していません。"));
     }
     public void Dispose() => http.Dispose();
 }

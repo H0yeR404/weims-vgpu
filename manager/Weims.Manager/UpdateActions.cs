@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Threading;
 using Weims.Core;
 
 namespace Weims.Manager;
@@ -20,24 +21,25 @@ public partial class MainWindow
         // What the chosen channel means for the version that is installed.
         bool previewBuild = ReleaseVersion.Parse(VersionNumber).Preview != null;
         UpdateChannel.Text = Channel == ReleaseChannel.Preview
-            ? Text.Get("会收到更新的预览版和正式版。预览版以 Weims Manager Preview 的名字安装，与正式版并存，共用同一份设置。", "Newer preview and stable releases are offered. A preview installs as Weims Manager Preview beside the stable app and uses the same settings.")
+            ? Text.Get("会收到更新的预览版和正式版。预览版以 Weims Manager Preview 的名字安装，与正式版并存，共用同一份设置。", "Newer preview and stable releases are offered. A preview installs as Weims Manager Preview beside the stable app and uses the same settings.", "新しいプレビューと正式リリースが提供されます。プレビューは Weims Manager Preview という名前で正式リリースのアプリと並べてインストールされ、同じ設定を使います。")
             : previewBuild
-                ? Text.Get("只会收到正式版。现在装的是预览版，它会保留到出现比它新的正式版为止。", "Only stable releases are offered. The installed preview stays until a stable release newer than it exists.")
-                : Text.Get("只会收到正式版。", "Only stable releases are offered.");
+                ? Text.Get("只会收到正式版。现在装的是预览版，它会保留到出现比它新的正式版为止。", "Only stable releases are offered. The installed preview stays until a stable release newer than it exists.", "正式リリースのみが提供されます。インストール済みのプレビューは、それより新しい正式リリースが出るまでそのまま残ります。")
+                : Text.Get("只会收到正式版。", "Only stable releases are offered.", "正式リリースのみが提供されます。");
         UpdateStatus.Text = updateState switch
         {
-            "checking" => Text.Get("正在检查 GitHub 发布…", "Checking GitHub releases…"),
-            "current" => Text.Get("当前没有更新的兼容版本。", "No newer compatible release is available."),
-            "available" => Text.Get("可用更新：", "Update available: ") + update?.Tag,
-            "downloading" => Text.Get("正在下载并校验更新…", "Downloading and verifying update…"),
-            "ready" => Text.Get("更新已下载并校验。关闭所有 QEMU 虚拟机和其他管理器窗口后，点击一键更新继续安装。", "Update downloaded and verified. Close all QEMU VMs and other Manager windows, then click Update now to install."),
-            "cancelled" => Text.Get("已取消，可以重试。", "Cancelled. You can retry."),
-            "failed" => Text.Get("更新未完成，请检查下方错误后重试。", "Update incomplete. Review the error below and retry."),
-            _ => Text.Get("点击检查更新以连接 GitHub。", "Click Check for updates to connect to GitHub.")
+            "checking" => Text.Get("正在检查 GitHub 发布…", "Checking GitHub releases…", "GitHub のリリースを確認しています…"),
+            "current" => Text.Get("当前没有更新的兼容版本。", "No newer compatible release is available.", "互換性のある新しいリリースはありません。"),
+            "available" => Text.Get("可用更新：", "Update available: ", "利用可能なアップデート：") + update?.Tag,
+            "downloading" => Text.Get("正在下载并校验更新…", "Downloading and verifying update…", "アップデートをダウンロードして検証しています…"),
+            "ready" => Text.Get("更新已下载并校验。关闭所有 QEMU 虚拟机和其他管理器窗口后，点击一键更新继续安装。", "Update downloaded and verified. Close all QEMU VMs and other Manager windows, then click Update now to install.", "アップデートをダウンロードして検証しました。すべての QEMU VM とほかのマネージャーのウィンドウを閉じてから、「今すぐアップデート」をクリックしてインストールしてください。"),
+            "cancelled" => Text.Get("已取消，可以重试。", "Cancelled. You can retry.", "キャンセルしました。再試行できます。"),
+            "failed" => Text.Get("更新未完成，请检查下方错误后重试。", "Update incomplete. Review the error below and retry.", "アップデートが完了していません。下のエラーを確認して再試行してください。"),
+            _ => Text.Get("点击检查更新以连接 GitHub。", "Click Check for updates to connect to GitHub.", "「アップデートを確認」をクリックすると GitHub に接続します。")
         };
         if (update == null) ReleaseNotes.SetResourceReference(System.Windows.Controls.TextBox.TextProperty, "UpdateCurrentNotes");
-        else ReleaseNotes.Text = string.IsNullOrWhiteSpace(update.Notes) ? Text.Get("此版本未提供更新说明。", "No release notes were provided for this version.") : update.Notes;
+        else ReleaseNotes.Text = string.IsNullOrWhiteSpace(update.Notes) ? Text.Get("此版本未提供更新说明。", "No release notes were provided for this version.", "このバージョンにはリリースノートがありません。") : update.Notes;
         InstallUpdateButton.IsEnabled = update != null && !vm.Busy;
+        FollowUpdateDot();
     }
     string Channel => ChannelPicker.SelectedValue as string ?? ReleaseChannel.Read(vm.DataDirectory, VersionNumber);
     bool changingChannel;
@@ -50,7 +52,7 @@ public partial class MainWindow
             ReleaseChannel.Write(vm.DataDirectory, choice);
             // What was found or downloaded belongs to the channel that was left.
             update = null; downloadedUpdate = null; updateState = "idle";
-            vm.Message = Text.Get("更新频道已切换，点击检查更新。", "Update channel changed. Click Check for updates.");
+            vm.Message = Text.Get("更新频道已切换，点击检查更新。", "Update channel changed. Click Check for updates.", "アップデートチャネルを変更しました。「アップデートを確認」をクリックしてください。");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -125,7 +127,7 @@ public partial class MainWindow
             {
                 for (int i = 0; i < 300 && !File.Exists(job + ".ready"); i++)
                 {
-                    if (child.HasExited) throw new IOException(Text.Get("更新助手启动失败，请查看 updates 文件夹中的日志。", "Update helper failed. See the log in the updates folder."));
+                    if (child.HasExited) throw new IOException(Text.Get("更新助手启动失败，请查看 updates 文件夹中的日志。", "Update helper failed. See the log in the updates folder.", "アップデートヘルパーの起動に失敗しました。updates フォルダー内のログを確認してください。"));
                     await Task.Delay(100, token);
                 }
                 if (!File.Exists(job + ".ready")) throw new IOException("Update helper did not become ready. Manager remains open.");
@@ -141,4 +143,63 @@ public partial class MainWindow
         });
     }
     void CancelUpdate(object sender, RoutedEventArgs e) => updateCancellation?.Cancel();
+
+    // The automatic check (AutomaticUpdateCheck): as the window opens and once a day while it stays open.
+    readonly DispatcherTimer updateTimer = new() { Interval = AutomaticUpdateCheck.Interval };
+    readonly CancellationTokenSource closing = new();
+    bool automaticUpdateChecks, checkingQuietly;
+    void FollowAutomaticChecks()
+    {
+        if (automaticUpdateChecks && AutomaticUpdateCheck.Enabled(vm.DataDirectory)) updateTimer.Start(); else updateTimer.Stop();
+    }
+    async void ToggleAutoUpdateCheck(object sender, RoutedEventArgs e)
+    {
+        bool on = AutoUpdateCheck.IsChecked == true;
+        try { AutomaticUpdateCheck.SetEnabled(vm.DataDirectory, on); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { AutoUpdateCheck.IsChecked = !on; vm.Message = ex.Message; return; }
+        vm.Message = on ? Text.Get("已开启自动检查更新。", "Automatic update checks are on.", "「アップデートを自動的に確認」をオンにしました。") : Text.Get("已关闭自动检查更新。需要时在此页点击“检查更新”。", "Automatic update checks are off. Click Check for updates on this page when you want to.", "「アップデートを自動的に確認」をオフにしました。必要なときは、このページで「アップデートを確認」をクリックしてください。");
+        FollowAutomaticChecks();
+        if (on) await CheckUpdatesQuietly();
+    }
+    /// <summary>
+    /// Looks for a newer release without taking the window's controls, and points it out the first time a version is
+    /// found (<see cref="UpdateFound"/>). A check that fails says nothing: no network, GitHub's limits or a release without its
+    /// digest are not the person's to deal with here, and the button on the Updates page reports them.
+    /// </summary>
+    async Task CheckUpdatesQuietly()
+    {
+        if (!automaticUpdateChecks || checkingQuietly || vm.Busy || !AutomaticUpdateCheck.Enabled(vm.DataDirectory) || updateState is "checking" or "downloading" or "ready") return;
+        checkingQuietly = true;
+        ManagerRelease? found;
+        try
+        {
+            using var service = new ManagerUpdates();
+            found = await service.Check(VersionNumber, Channel == ReleaseChannel.Preview, closing.Token);
+        }
+        catch (Exception) { return; }
+        finally { checkingQuietly = false; }
+        // Meanwhile the person may have checked, downloaded or closed the window.
+        if (found == null || closing.IsCancellationRequested || vm.Busy || updateState is "checking" or "downloading" or "ready") return;
+        UpdateFound(found);
+    }
+    /// <summary>
+    /// What an automatic check found: the Updates page offers it, and while that version was never shown there, a red
+    /// dot beside Software updates in the sidebar points to it. Opening the page takes the dot away for that version
+    /// for good (AutomaticUpdateCheck.NoticeShown); a later version brings it back.
+    /// </summary>
+    public void UpdateFound(ManagerRelease found)
+    {
+        if (update?.Tag != found.Tag) { update = found; downloadedUpdate = null; updateState = "available"; RefreshUpdateText(); }
+        dotRelease = AutomaticUpdateCheck.NoticeDue(vm.DataDirectory, found) ? found : null;
+        FollowUpdateDot();
+    }
+    ManagerRelease? dotRelease;
+    /// <summary>Shows the red dot while a version is still to be pointed out, and takes it away once the page shows it.</summary>
+    void FollowUpdateDot()
+    {
+        if (dotRelease != null && (update?.Tag != dotRelease.Tag || updateState != "available")) dotRelease = null;
+        if (dotRelease != null && vm.Page == UpdatesPage) { AutomaticUpdateCheck.NoticeShown(vm.DataDirectory, dotRelease); dotRelease = null; }
+        UpdateDot.Visibility = dotRelease != null ? Visibility.Visible : Visibility.Collapsed;
+    }
+    public const int UpdatesPage = 6;
 }

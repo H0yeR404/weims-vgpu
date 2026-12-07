@@ -18,7 +18,8 @@ public partial class MainWindow
         {
             File.WriteAllText(Path.Combine(vm.DataDirectory, "theme.txt"), choice);
             app.ApplyTheme(choice);
-            vm.Message = Text.Get("外观已切换，无需重启。", "Appearance updated. No restart needed.");
+            app.SyncShortcutIcons();
+            vm.Message = Text.Get("外观已切换，无需重启。", "Appearance updated. No restart needed.", "外観を変更しました。再起動は不要です。");
         }
         catch (Exception ex) { ThemePicker.SelectedValue = app.Theme; vm.Message = ex.Message; }
         finally { changingTheme = false; }

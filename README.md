@@ -20,13 +20,18 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
-[Download](https://github.com/H0yeR404/weims-vgpu/releases/latest) · [Quick Start](#quick-start--windows--123) · [Guest Tools](#guest-tools-clipboard-files-and-shared-folders) · [Build from source](#build-from-source) · [Tested environment](#tested-environment)
+[Download](https://github.com/H0yeR404/weims-vgpu/releases/latest) · [Quick Start](#quick-start--windows--130) · [Guest Tools](#guest-tools-clipboard-files-and-shared-folders) · [Build from source](#build-from-source) · [Tested environment](#tested-environment)
 
 </div>
 
-> Latest release: **1.2.3** — the VM can be given the keys Windows keeps for itself and the host's microphone; shared folders work with Finder's copies (error -36) and after a login; no clicks in the sound; Dock icons that were blank on some PCs. [Download](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.3)
+> Latest release: **1.3.0** — a new Manager of frosted glass in light and dark, with an icon that follows it; live CPU, GPU, memory and frame rate of the running VM; Japanese; Shut down now; automatic update checks; the runtime moves to the current upstream Reims vGPU. [Download](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.3.0)
 
 ![macOS Tahoe on Windows](docs/images/macos-tahoe.png)
+
+<p align="center">
+<img src="docs/images/manager-light.webp" width="49%" alt="Weims Manager in the light appearance">
+<img src="docs/images/manager-dark.webp" width="49%" alt="Weims Manager in the dark appearance">
+</p>
 
 ## What you get
 
@@ -38,18 +43,20 @@
 | **Guest Tools** | Shared clipboard, copy and paste of files, and folders of this PC mounted in macOS. |
 | **Mac models** | A VM is an iMac (27-inch, 2020) or a MacBook Pro (16-inch, 2019). |
 | **Command line** | Everything Manager does, from `Weims.Cli.exe`. |
+| **Live performance** | CPU, GPU, memory and frame rate of the running VM, once a second. |
+| **Light and dark** | Frosted glass over a snow or a shadow picture, in English, Simplified Chinese or Japanese. |
 
-## Quick Start — Windows · 1.2.3
+## Quick Start — Windows · 1.3.0
 
 > The manager is still under development. Automatic preparation has reached the Tahoe recovery menu on the test host; a complete fresh installation to the desktop has not been validated.
 
 Requirements: Windows 10 2004+/11 x64, BIOS/UEFI virtualization, **Windows Hypervisor Platform (WHPX)** enabled (restart Windows after enabling it), and a GPU and driver supporting Vulkan 1.3. Enable WHPX in **Turn Windows features on or off**. The app does not enable firmware virtualization or Windows features for you. WSL2, MSYS2, Rust and the .NET SDK are **not needed for the packaged app**. Internet access to GitHub, Apple and upstream download servers is required.
 
-> **Windows 10:** up to 1.2.2, VMs could fail to start there with `WHPX: Failed to create a virtual processor, hr=80070057`. Runtime 1.2.3 carries upstream's fix for it. We have no Windows 10 host and have not checked it ourselves: if a VM still does not start there, please open an issue with the VM's log.
+> **Windows 10:** up to 1.2.2, VMs could fail to start there with `WHPX: Failed to create a virtual processor, hr=80070057`. Runtimes since 1.2.3 carry upstream's fix for it. We have no Windows 10 host and have not checked it ourselves: if a VM still does not start there, please open an issue with the VM's log.
 
 ### Install and create a VM
 
-1. Download `Weims-Manager-1.2.3-Setup-x64.exe` from the [release](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.2.3), or extract the portable ZIP. The installer and app use the Weims icon. The installer uses the stable Weims Manager application folder. English and light appearance are the defaults; language and appearance can be changed immediately in the sidebar.
+1. Download `Weims-Manager-1.3.0-Setup-x64.exe` from the [release](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.3.0), or extract the portable ZIP. The installer and app use the Weims icon. The installer uses the stable Weims Manager application folder. English and the light appearance are the defaults; change the appearance at the top right and the language at the bottom of the sidebar, both at once.
 2. Open **Weims Manager → Create VM**. Choose a new VM location, name and disk capacity (default **200 GiB**). Keep automatic Apple Tahoe recovery download enabled, or select your own compatible `BaseSystem.dmg` / `.img`. Full ISO and ARM macOS are not supported.
 3. Click **Create**. The app prepares PowerShell and QEMU/Reims, downloads and verifies Apple recovery, generates OpenCore with a new machine identity, prepares OVMF and matching graphics drivers/ROM, converts recovery media, and creates the empty disk. No manual WSL, EFI editing, firmware copying or SMC-key entry is needed. Existing destinations are rejected. Sparse capacity does not reserve physical disk space.
 4. Start the VM. In OpenCore select recovery (press **Space** if hidden). In **Disk Utility → View → Show All Devices**, erase **only the new empty system disk**, identified by its capacity, as **GUID Partition Map / APFS**. Never erase the recovery or OpenCore disks.
@@ -58,6 +65,8 @@ Requirements: Windows 10 2004+/11 x64, BIOS/UEFI virtualization, **Windows Hyper
 macOS's resolution follows the VM's window: drag an edge and the image fills the new size. The window opens at the startup resolution set under **Display & Input** (**800–4096 × 600–2160**). New VMs have the free pointer on: the pointer moves in and out of the window, and Windows keeps its own shortcuts, except that the Windows key goes to macOS as Command while the pointer is inside the VM's image. With it off, a click in the window captures keyboard and pointer and **Ctrl+Alt+Win** releases them; games that need relative mouse motion use that mode. While the VM runs, **Ctrl+Alt+Enter** in its window, or **Full screen / window** in Manager, switches between a window and full screen; in full screen, resting the pointer at the top centre of the screen shows a small bar that minimizes the window or returns to a window. macOS has sound output. The clipboard, copying and pasting files, and shared folders need Guest Tools, described below.
 
 macOS takes a VM for an iMac (27-inch, 2020) or, with the runtime of this version, a MacBook Pro (16-inch, 2019): choose in **Create VM**, and change it later under **Hardware & Network → Mac model** while the VM is stopped. Another model comes with another serial number, so iCloud, iMessage and the App Store see a new device; sign out of your Apple Account in macOS before the change and sign in again after it. The disk, the system UUID and the network address stay, and going back to a model brings back the serial number it had. Graphics and hardware video decoding work the same on both.
+
+While a VM runs, **Overview → Live performance** shows once a second what it takes of this PC: CPU against the VM's processors, GPU as Task Manager shows it for QEMU, the memory QEMU holds, and the frames the VM's window shows a second. The frame rate needs the runtime of this version, and stays low while nothing on screen changes.
 
 ### Command line (included with installer and portable ZIP)
 
@@ -68,26 +77,31 @@ Run in Windows PowerShell from the application's installation/extraction directo
 .\Weims.Cli.exe start --config D:\VMs\macOS-Tahoe\state\config.json
 .\Weims.Cli.exe status --config D:\VMs\macOS-Tahoe\state\config.json
 .\Weims.Cli.exe shutdown --config D:\VMs\macOS-Tahoe\state\config.json
+.\Weims.Cli.exe shutdown-now --config D:\VMs\macOS-Tahoe\state\config.json
 .\Weims.Cli.exe model --config D:\VMs\macOS-Tahoe\state\config.json --model MacBookPro16,1
 ```
 
+`shutdown` asks macOS to shut down the way its Apple menu does, so it asks about unsaved documents first. `shutdown-now`, or **Shut down now** in Manager, shuts macOS down at once without asking, and unsaved work is lost. Use it when macOS does not answer `shutdown`, for example in Setup Assistant. After a runtime update it works from the VM's second start.
+
 For an existing VM, use its actual `state/config.json` with `start`; do not recreate its disk. A VM made with an earlier version gets its boot image made again at its first start, with this runtime's graphics drivers and the same Mac identity; the previous image stays beside it as `OpenCore.img.previous`. Run `setup` first if this profile has no runtime. GUI and CLI use the same profile: an updater-retained custom profile takes precedence; otherwise an existing `%LOCALAPPDATA%\Weims\Manager-Preview` is reused, or `%LOCALAPPDATA%\Weims\Manager` is used for fresh stable installs. Use `--data-dir` to choose another profile. Please do not launch the same disk twice. `shutdown` asks macOS to quit all apps and shut down; macOS asks about unsaved documents first, and QEMU exits when the guest has powered off. `stop` is only needed for a VM started by 1.1.0 or older whose QEMU stayed behind after shutdown.
 
-[1.2.3 release notes](https://github.com/H0yeR404/weims-vgpu/blob/v1.2.3/docs/release-1.2.3.md). This version comes with runtime 1.2.3. After upgrading, shut down your VMs and click **Update runtime now** at the top of Manager: the system keys, the sound without clicks, the Dock icons fix and the Windows 10 fix are in the new runtime. A runtime older than 1.2.0 must be updated before VMs can start.
+[1.3.0 release notes](https://github.com/H0yeR404/weims-vgpu/blob/v1.3.0/docs/release-1.3.0.md). This version comes with runtime 1.3.0, built on the current upstream Reims vGPU. After upgrading, shut down your VMs and click **Update runtime now** at the top of Manager: Shut down now and the frame rate under Live performance need the new runtime. A runtime older than 1.2.0 must be updated before VMs can start.
 
 ## Appearance, language and updates
 
-Choose **Appearance → Light / Dark** in the sidebar. The current window and open setup windows change immediately; the choice is saved without restarting or discarding unsaved configuration. Windows high contrast takes precedence. English remains the default language, and English/Chinese also switch immediately.
+Choose **Light** or **Dark** at the top right of Manager. Light lays frosted-glass panels over a snow picture, Dark over a shadow one. The current window and open setup windows change immediately; the choice is saved without restarting or discarding unsaved configuration. The app icon follows the appearance: light by default, dark with Dark, in the window, on the taskbar and on Weims's Start menu, desktop and pinned taskbar shortcuts. Windows high contrast takes precedence and shows plain system colours without the picture. English remains the default language. English, Simplified Chinese and Japanese switch immediately at the bottom of the sidebar, the messages Manager gives included.
 
-In **Software updates → Check for updates**, read the release notes and select **Update now**. The official installer is downloaded and SHA256-verified. Close all QEMU VMs and other Manager windows before installation; only the software update restarts Manager. Users of 1.1.0 and later can update to 1.2.3 through their existing updater, and the previews are offered it too. Users of 1.0.1 need to download the installer manually once.
+In **Software updates → Check for updates**, read the release notes and select **Update now**. The official installer is downloaded and SHA256-verified. Close all QEMU VMs and other Manager windows before installation; only the software update restarts Manager. Users of 1.1.0 and later can update to 1.3.0 through their existing updater, and the previews are offered it too. Users of 1.0.1 need to download the installer manually once.
 
 The **Update channel** decides what a check offers: **Stable releases** offers stable releases only, **Preview and stable releases** offers both. Until you choose, a stable Manager is on the stable channel and a preview Manager on the preview channel. A preview installs as Weims Manager Preview beside the stable app and uses the same settings. Going back from the preview channel to the stable one does not downgrade: the installed preview stays until a stable release newer than it exists.
+
+Manager also checks by itself, in the chosen channel: when it opens, and once a day while it stays open. When it finds a newer version, a red dot appears beside **Software updates** in the sidebar until you open that page; each version is pointed out once, and the page shows it until you update. A check that fails, for example without a network, shows nothing. To stop the automatic checks, clear **Check for updates automatically** on the same page.
 
 The updater preserves the chosen settings directory for subsequent GUI and CLI launches. Updating a portable copy installs into the per-user application folder. The runtime and VM disks are not replaced. The retained Preview application is not automatically uninstalled; after upgrading, use the stable Weims Manager shortcut.
 
 ## One-click runtime setup
 
-First-time users open the runtime page automatically. **One-click setup** downloads, verifies and saves runtime paths; a valid existing runtime is reused. If the runtime that Manager installed is older than the one this version comes with, a notice appears at the top of Manager and **Update runtime now** switches to the newer one. What 1.2.1 and 1.2.3 add needs the runtime of 1.2.3, and a runtime older than 1.2.0 cannot start VMs at all. A runtime you chose yourself is left alone. Manual paths remain available under **Advanced**. Starting an imported VM prepares missing components automatically. Firmware virtualization, Windows features and GPU drivers may still require manual action.
+First-time users open the runtime page automatically. **One-click setup** downloads, verifies and saves runtime paths; a valid existing runtime is reused. If the runtime that Manager installed is older than the one this version comes with, a notice appears at the top of Manager and **Update runtime now** switches to the newer one. What 1.2.1, 1.2.3 and 1.3.0 add needs the runtime of 1.3.0, and a runtime older than 1.2.0 cannot start VMs at all. A runtime you chose yourself is left alone. Manual paths remain available under **Advanced**. Starting an imported VM prepares missing components automatically. Firmware virtualization, Windows features and GPU drivers may still require manual action.
 
 ## Guest Tools: clipboard, files and shared folders
 
@@ -164,7 +178,7 @@ pwsh -File manager/build.ps1 -SelfContained
 
 This is the tested machine, not a minimum or recommended specification. Host display refresh rate is separate from guest rendering FPS. The host's existing PowerShell version is also separate from the pinned PowerShell 7.7.0 package used by automatic setup when needed.
 
-This version's runtime was run on this machine on 2026-11-24 and 25 with a macOS 26.7.2 guest: boot, graphics, free pointer, window resizing, sound and shutdown worked, and so did Guest Tools' clipboard, file copy and paste, and shared folders. One window-drag test gave 56 frames per second. This says nothing about long-term stability or other GPUs. The [validation record](docs/validation.md) lists what was tested and what was not.
+The 1.2 runtime was run on this machine on 2026-11-24 and 25 with a macOS 26.7.2 guest: boot, graphics, free pointer, window resizing, sound and shutdown worked, and so did Guest Tools' clipboard, file copy and paste, and shared folders. One window-drag test gave 56 frames per second. The 1.3.0 runtime, on the newer upstream code, was run here on 2026-12-07: boot, graphics, the free pointer, click-to-capture, the system keys, Shut down now and shutdown worked, and the frame counter read 29 frames per second at the login window. This says nothing about long-term stability or other GPUs. The [validation record](docs/validation.md) lists what was tested and what was not.
 
 ## Upstream and licensing
 

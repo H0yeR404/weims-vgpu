@@ -92,7 +92,7 @@ public sealed class ControlServer
             try { candidate.Start(); return candidate; }
             catch (SocketException) { candidate.Dispose(); }
         }
-        throw new IOException(Text.Get($"端口 {Integration.PortBase}–{Integration.PortBase + Integration.PortCount - 1} 全部被占用。", $"All ports {Integration.PortBase}–{Integration.PortBase + Integration.PortCount - 1} are in use."));
+        throw new IOException(Text.Get($"端口 {Integration.PortBase}–{Integration.PortBase + Integration.PortCount - 1} 全部被占用。", $"All ports {Integration.PortBase}–{Integration.PortBase + Integration.PortCount - 1} are in use.", $"ポート {Integration.PortBase}〜{Integration.PortBase + Integration.PortCount - 1} はすべて使用中です。"));
     }
 
     public async Task Run(CancellationToken stop)
