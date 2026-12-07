@@ -1,123 +1,16 @@
-diff --git a/crates/reims-vgpu-vulkan/src/answer.rs b/crates/reims-vgpu-vulkan/src/answer.rs
-index e13cc30d8..86b9d7728 100644
---- a/crates/reims-vgpu-vulkan/src/answer.rs
-+++ b/crates/reims-vgpu-vulkan/src/answer.rs
-@@ -87,9 +87,8 @@ fn dies(sel: &'static str, line: &str) -> ! {
-     )
- }
- 
--/// The death of a send at which Metal reads `what` at a NULL or near-NULL address, in the zero
--/// region every arm64 macOS executable maps (`__PAGEZERO`, below core's `ZERO_REGION_END`), where
--/// the read ends the process with a segmentation fault.
-+/// The death of a send at which Metal reads `what` at a NULL or near-NULL address, below the
-+/// host's `ZERO_REGION_END`, where the read ends the process with a segmentation fault.
- pub fn metal_reads_near_null(sel: &'static str, what: &str) -> ! {
-     fatal_with_detail(
-         DeathId::Platform {
-diff --git a/crates/reims-vgpu-vulkan/src/core/host/types.rs b/crates/reims-vgpu-vulkan/src/core/host/types.rs
-index 4145b24b9..c3e762490 100644
---- a/crates/reims-vgpu-vulkan/src/core/host/types.rs
-+++ b/crates/reims-vgpu-vulkan/src/core/host/types.rs
-@@ -70,8 +70,14 @@ const _: () = assert!(size_of::<PhysicalMemoryRange>() == 16);
- /// Where the zero region ends: every arm64 macOS executable, QEMU included, maps
- /// `__PAGEZERO` over `[0, 4 GiB)` (ld64's default `-pagezero_size`, `otool -l`), so an access below
- /// it faults. Name is ours: the "NULL or near-NULL" access.
-+#[cfg(not(windows))]
- pub const ZERO_REGION_END: usize = 0x1_0000_0000;
- 
-+/// Where the zero region ends on Windows. Win64 leaves the first 64 KiB unmapped, but readable
-+/// host memory backing a guest upload can be mapped below 4 GiB.
-+#[cfg(windows)]
-+pub const ZERO_REGION_END: usize = 0x1_0000;
-+
- #[cfg(test)]
- mod tests {
-     use super::*;
-diff --git a/crates/reims-vgpu-vulkan/src/gpu/resource.rs b/crates/reims-vgpu-vulkan/src/gpu/resource.rs
-index 1f49ec697..abf3a7934 100644
---- a/crates/reims-vgpu-vulkan/src/gpu/resource.rs
-+++ b/crates/reims-vgpu-vulkan/src/gpu/resource.rs
-@@ -40,3 +40,69 @@ pub(crate) fn first_bytes(sel: &'static str, range: HostRange<'_>, most: usize)
-     }
-     copy
- }
-+
-+#[cfg(all(test, windows))]
-+mod tests {
-+    use super::*;
-+    use crate::core::host::HostPtr;
-+    use core::ffi::c_void;
-+    use windows_sys::Win32::System::Memory::{
-+        MEM_ADDRESS_REQUIREMENTS, MEM_COMMIT, MEM_EXTENDED_PARAMETER, MEM_EXTENDED_PARAMETER_0,
-+        MEM_EXTENDED_PARAMETER_1, MEM_RELEASE, MEM_RESERVE,
-+        MemExtendedParameterAddressRequirements, PAGE_READWRITE, VirtualAlloc2, VirtualFree,
-+    };
-+
-+    /// A texture upload can read a valid host mapping below 4 GiB on Windows.
-+    #[test]
-+    #[allow(unsafe_code)]
-+    fn copies_bytes_from_below_four_gib() {
-+        struct Allocation(*mut c_void);
-+
-+        impl Drop for Allocation {
-+            fn drop(&mut self) {
-+                // SAFETY: the address is the base of the allocation owned by this guard.
-+                unsafe { VirtualFree(self.0, 0, MEM_RELEASE) };
-+            }
-+        }
-+
-+        let mut range = MEM_ADDRESS_REQUIREMENTS {
-+            HighestEndingAddress: std::ptr::without_provenance_mut(0xffff_ffff),
-+            ..Default::default()
-+        };
-+        let mut parameter = MEM_EXTENDED_PARAMETER {
-+            Anonymous1: MEM_EXTENDED_PARAMETER_0 {
-+                _bitfield: u64::try_from(MemExtendedParameterAddressRequirements).unwrap(),
-+            },
-+            Anonymous2: MEM_EXTENDED_PARAMETER_1 {
-+                Pointer: std::ptr::from_mut(&mut range).cast(),
-+            },
-+        };
-+        // SAFETY: `parameter` and its address requirements stay live for the call. The null
-+        // process and base ask Windows to choose a free address in the current process.
-+        let at = unsafe {
-+            VirtualAlloc2(
-+                std::ptr::null_mut(),
-+                std::ptr::null_mut(),
-+                4096,
-+                MEM_RESERVE | MEM_COMMIT,
-+                PAGE_READWRITE,
-+                &mut parameter,
-+                1,
-+            )
-+        };
-+        assert!(
-+            !at.is_null(),
-+            "VirtualAlloc2: {}",
-+            std::io::Error::last_os_error()
-+        );
-+        let allocation = Allocation(at);
-+        assert!(allocation.0.addr() < 0x1_0000_0000);
-+        let data = [0x13_u8, 0x57, 0x9b, 0xdf];
-+        // SAFETY: `allocation` owns a writable page and keeps it mapped through the read.
-+        let bytes = unsafe {
-+            std::ptr::copy_nonoverlapping(data.as_ptr(), allocation.0.cast(), data.len());
-+            HostRange::new(HostPtr::from_ptr(allocation.0), 4)
-+        };
-+        assert_eq!(first_bytes("replaceRegion:", bytes, data.len()), data);
-+    }
-+}
 diff --git a/crates/reims-vgpu-window/src/env.rs b/crates/reims-vgpu-window/src/env.rs
-index 0380618f5..1a83e7039 100644
+index b3da78788..0c72aa0e4 100644
 --- a/crates/reims-vgpu-window/src/env.rs
 +++ b/crates/reims-vgpu-window/src/env.rs
-@@ -10,6 +10,13 @@
+@@ -14,6 +14,15 @@
  //!   place of AppKit's, in a build with the `macos-sdl` feature, on by default (one without it
  //!   logs that, and opens AppKit's). Default: AppKit's. Linux has SDL3's alone, and reads no
  //!   value.
 +//! - `REIMS_VGPU_WINDOW_FREE_POINTER`: `1`, `true`, `yes` or `on`, in any case, keeps a click in
 +//!   the image from capturing input: the pointer is never held over the image, and the host keeps
-+//!   its own shortcuts. Default: a click captures.
++//!   its own shortcuts. Any other value: a click in the image captures input, the keyboard and the
++//!   pointer, until the release chord. Unset: no click captures, and the window holds the
++//!   keyboard's grab while it has the keyboard (`crate::grab`).
 +//! - `REIMS_VGPU_WINDOW_SYSTEM_KEYS`: on Windows, `focused` gives the guest the keys Windows
 +//!   takes for itself (the Windows keys, Alt+Tab, Alt+Esc, Ctrl+Esc, Print Screen, and the
 +//!   volume, mute and playback keys) while the window has the keyboard; `fullscreen` does so only
@@ -125,27 +18,41 @@ index 0380618f5..1a83e7039 100644
  
  use std::sync::OnceLock;
  
-@@ -19,6 +26,10 @@ pub const BORDERLESS_VAR: &str = "REIMS_VGPU_WINDOW_BORDERLESS";
- pub const SCREENS_VAR: &str = "REIMS_VGPU_WINDOW_SCREENS";
- /// The window implementation's variable (macOS).
- pub const IMPL_VAR: &str = "REIMS_VGPU_WINDOW_IMPL";
+@@ -27,6 +36,11 @@ pub const IMPL_VAR: &str = "REIMS_VGPU_WINDOW_IMPL";
+ pub const REFRESH_RATE_VAR: &str = "REIMS_VGPU_WINDOW_REFRESH_RATE";
+ /// The highest refresh rate the variable takes, in hertz.
+ pub const REFRESH_RATE_MAX_HZ: f64 = 1000.0;
 +/// The free pointer switch's variable.
 +pub const FREE_POINTER_VAR: &str = "REIMS_VGPU_WINDOW_FREE_POINTER";
 +/// The system keys' variable (Windows).
 +pub const SYSTEM_KEYS_VAR: &str = "REIMS_VGPU_WINDOW_SYSTEM_KEYS";
- 
++
  /// What the variables say.
- #[derive(Clone, Debug, Default, PartialEq)]
-@@ -29,6 +40,32 @@ pub struct Settings {
-     pub screens: Vec<usize>,
-     /// Which window a display opens on macOS.
+ #[derive(Clone, Debug, PartialEq)]
+ pub struct Settings {
+@@ -38,6 +52,12 @@ pub struct Settings {
      pub window_impl: WindowImpl,
-+    /// A click in the image does not capture input.
-+    pub free_pointer: bool,
+     /// The one refresh rate each display offers, in thousandths of a hertz; `None` when unset.
+     pub refresh_mhz: Option<u32>,
++    /// A click in the image does not capture input (`Some(true)`), or captures it
++    /// (`Some(false)`); `None` where unset, where no click captures and the window holds the
++    /// keyboard's grab while it has the keyboard.
++    pub free_pointer: Option<bool>,
 +    /// When the keys Windows takes for itself are the guest's.
 +    pub system_keys: SystemKeys,
-+}
-+
+ }
+ 
+ impl Default for Settings {
+@@ -47,10 +67,34 @@ impl Default for Settings {
+             screens: Vec::new(),
+             window_impl: WindowImpl::AppKit,
+             refresh_mhz: None,
++            free_pointer: None,
++            system_keys: SystemKeys::Host,
+         }
+     }
+ }
+ 
 +/// When the keys Windows takes for itself go to the guest (`REIMS_VGPU_WINDOW_SYSTEM_KEYS`).
 +#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 +pub enum SystemKeys {
@@ -166,28 +73,21 @@ index 0380618f5..1a83e7039 100644
 +        Some(value) if value.eq_ignore_ascii_case("fullscreen") => SystemKeys::FullScreen,
 +        _ => SystemKeys::Host,
 +    }
- }
- 
++}
++
  /// Which window a display opens on macOS (`REIMS_VGPU_WINDOW_IMPL`). Linux has SDL3's alone.
-@@ -56,6 +93,8 @@ pub fn parse(borderless: Option<&str>, screens: Option<&str>) -> Settings {
-         borderless: borderless.is_some_and(parse_switch),
-         screens: screens.and_then(parse_screens).unwrap_or_default(),
-         window_impl: WindowImpl::AppKit,
-+        free_pointer: false,
-+        system_keys: SystemKeys::Host,
-     }
- }
- 
-@@ -84,6 +123,8 @@ pub fn settings() -> &'static Settings {
-         let (borderless, screens) = (var(BORDERLESS_VAR), var(SCREENS_VAR));
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+ pub enum WindowImpl {
+@@ -120,6 +164,8 @@ pub fn settings() -> &'static Settings {
          Settings {
              window_impl: parse_impl(var(IMPL_VAR).as_deref()),
-+            free_pointer: var(FREE_POINTER_VAR).as_deref().is_some_and(parse_switch),
+             refresh_mhz: parse_refresh_rate(var(REFRESH_RATE_VAR).as_deref()),
++            free_pointer: var(FREE_POINTER_VAR).as_deref().map(parse_switch),
 +            system_keys: parse_system_keys(var(SYSTEM_KEYS_VAR).as_deref()),
              ..parse(borderless.as_deref(), screens.as_deref())
          }
      })
-@@ -139,6 +180,25 @@ mod tests {
+@@ -191,6 +237,25 @@ mod tests {
          assert_eq!(parse_impl(None), WindowImpl::AppKit);
      }
  
@@ -213,42 +113,65 @@ index 0380618f5..1a83e7039 100644
      /// The settings are read once and kept
      #[test]
      fn the_settings_are_read_once() {
+diff --git a/crates/reims-vgpu-window/src/native/macos/sdl/input.rs b/crates/reims-vgpu-window/src/native/macos/sdl/input.rs
+index 668339aec..fe37a01aa 100644
+--- a/crates/reims-vgpu-window/src/native/macos/sdl/input.rs
++++ b/crates/reims-vgpu-window/src/native/macos/sdl/input.rs
+@@ -72,6 +72,14 @@ impl Input {
+         false
+     }
+ 
++    /// Where the pointer is held over `image`: nowhere, as nothing captures on macOS.
++    pub(crate) fn pointer_confinement(
++        &self,
++        _image: crate::geometry::Rect,
++    ) -> Option<crate::geometry::Rect> {
++        None
++    }
++
+     /// What the title ends with: ⌃⌥⌘ while a game's lock holds.
+     pub(crate) fn title_suffix(&self) -> &'static str {
+         self.0.title_suffix()
 diff --git a/crates/reims-vgpu-window/src/native/sdl_thread.rs b/crates/reims-vgpu-window/src/native/sdl_thread.rs
-index a0f4bfdf3..e2c91f7f0 100644
+index 53280ae57..406772603 100644
 --- a/crates/reims-vgpu-window/src/native/sdl_thread.rs
 +++ b/crates/reims-vgpu-window/src/native/sdl_thread.rs
-@@ -10,7 +10,7 @@
- //! thread, and the host's screens as SDL lists them.
+@@ -12,7 +12,7 @@
  
+ pub(super) mod dialog;
  mod input;
 -mod keymap;
 +pub(crate) mod keymap;
+ #[cfg(target_os = "linux")]
+ mod question;
  mod render;
- pub(crate) mod sdl;
- mod ui;
 diff --git a/crates/reims-vgpu-window/src/native/sdl_thread/input.rs b/crates/reims-vgpu-window/src/native/sdl_thread/input.rs
-index 619ad1fb2..1415034b7 100644
+index eddc2ef7f..1c4f2516c 100644
 --- a/crates/reims-vgpu-window/src/native/sdl_thread/input.rs
 +++ b/crates/reims-vgpu-window/src/native/sdl_thread/input.rs
-@@ -59,9 +59,11 @@ use crate::config::{
+@@ -78,12 +78,64 @@ use crate::config::{
      BUTTON_EXTRA, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, BUTTON_SIDE, PointerBeyond,
      PointerMotion, ScrollEvent, WindowCallbacks,
  };
 +use crate::env::SystemKeys;
  use crate::game::Game;
  use crate::geometry::{self, Rect};
- use crate::keys::{KeyEvent, KeyState};
+ use crate::grab::{self, Grab};
+-use crate::keys::{KeyEvent, KeyState};
++use crate::keys::{KeyEvent, KeyState, Modifiers};
 +use crate::native::sdl_thread::keymap::MediaKeys;
  use crate::scroll::POINTS_PER_LINE;
  
- /// How soon after the window gains the keyboard a click is the one that focused it, in
-@@ -70,6 +72,18 @@ pub(crate) const FOCUS_CLICK_NS: u64 = 100_000_000;
- 
- /// What the title ends with while captured: what capture is on and how to release it.
- const CAPTURED_SUFFIX: &str = " \u{2014} input captured (press Ctrl+Alt+Super to release)";
++/// How soon after the window gains the keyboard a click is the one that focused it, in
++/// nanoseconds of SDL's event clock: the compositor gives the keyboard and the click together.
++pub(crate) const FOCUS_CLICK_NS: u64 = 100_000_000;
++
++/// What the title ends with while captured: what capture is on and how to release it.
++const CAPTURED_SUFFIX: &str = " \u{2014} input captured (press Ctrl+Alt+Super to release)";
++/// What the title ends with where a click captures, before it has.
++const UNCAPTURED_SUFFIX: &str = " \u{2014} click to capture input";
 +/// What the title ends with where a click does not capture.
-+const FREE_POINTER_SUFFIX: &str =
-+    " \u{2014} free pointer \u{00B7} Ctrl+Alt+Enter: full screen";
++const FREE_POINTER_SUFFIX: &str = " \u{2014} free pointer \u{00B7} Ctrl+Alt+Enter: full screen";
 +
 +/// Return's usage, and the keypad's Enter's: with Ctrl and Alt, the chord for full screen.
 +const ENTER_USAGES: [u16; 2] = [0x28, 0x58];
@@ -258,26 +181,68 @@ index 619ad1fb2..1415034b7 100644
 +/// What Print Screen sends while the guest has the system keys: left Command, left Shift and 5,
 +/// macOS's chord for its screenshot tools.
 +const SCREENSHOT_CHORD: [u16; 3] = [0xE3, 0xE1, 0x22];
- 
++
++/// How a click and the keyboard's grab work (`REIMS_VGPU_WINDOW_FREE_POINTER`).
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub(crate) enum PointerMode {
++    /// Where the variable is unset: no click captures, and the window holds the keyboard grab
++    /// whenever it has the keyboard, until the release chord (`crate::grab`).
++    #[default]
++    Grab,
++    /// The free pointer (the variable on): no click captures, the click that focuses the window
++    /// is not sent, the window never holds the keyboard grab (the Windows keys and the system
++    /// keys are taken by `crate::native::windows::superkey` instead), and the host's pointer is
++    /// never held: no game's lock, no drag past the image's edge.
++    Free,
++    /// A click captures (the variable off): a click in the image captures input, the one that
++    /// focuses the window unsent; while captured the window holds the keyboard grab and the
++    /// pointer over the image, until the release chord or the keyboard's loss. A game's lock and
++    /// a drag past the image's edge need capture.
++    Capture,
++}
++
++impl PointerMode {
++    /// The mode the free pointer's setting names, `None` where unset.
++    pub(crate) fn of(free_pointer: Option<bool>) -> PointerMode {
++        match free_pointer {
++            None => PointerMode::Grab,
++            Some(true) => PointerMode::Free,
++            Some(false) => PointerMode::Capture,
++        }
++    }
++}
++
  /// What the window knows when an event reaches it.
  #[derive(Clone, Copy, Debug, Default, PartialEq)]
-@@ -90,6 +104,8 @@ pub(crate) struct Reaction {
-     /// The capture state changed: the keyboard grab, the pointer's hold, the title and the cursor
-     /// follow it.
-     pub(crate) capture_changed: bool,
+ pub(crate) struct At {
+@@ -100,8 +152,11 @@ pub(crate) struct At {
+ /// What the window does after an event.
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+ pub(crate) struct Reaction {
+-    /// The keyboard grab or the window's focus changed: the grab and the title follow it.
++    /// The keyboard grab, capture or the window's focus changed: the grab, the pointer's hold
++    /// and the title follow it.
+     pub(crate) held_changed: bool,
 +    /// The person pressed Ctrl+Alt+Enter: the window enters full screen, or leaves it.
 +    pub(crate) full_screen: bool,
  }
  
  /// What the input sends the host, in the order it is sent.
-@@ -170,6 +186,14 @@ pub(crate) struct Input {
+@@ -180,8 +235,20 @@ fn fixed(points: f64) -> i32 {
+ pub(crate) struct Input {
+     /// The keys the guest was told are down.
      keys: KeyState,
-     /// Who gets the keyboard.
-     capture: Capture,
-+    /// A click in the image does not capture (`REIMS_VGPU_WINDOW_FREE_POINTER`): the pointer is
-+    /// never held over the image, never leaves it for another display and never drives the
-+    /// guest's own mouse, all of which need capture.
-+    free_pointer: bool,
+-    /// Whether the window holds the keyboard grab.
++    /// Whether the window holds the keyboard grab, in [`PointerMode::Grab`].
+     grab: Grab,
++    /// How a click and the keyboard's grab work.
++    mode: PointerMode,
++    /// Whether input is captured, in [`PointerMode::Capture`].
++    captured: bool,
++    /// When the window last gained the keyboard, in SDL's event clock.
++    focused_at: Option<u64>,
++    /// When the button last pressed went down, in SDL's event clock ([`Self::button_down_at`]).
++    clicked_at: u64,
 +    /// When the keys the host takes for itself are the guest's (`REIMS_VGPU_WINDOW_SYSTEM_KEYS`).
 +    system_keys: SystemKeys,
 +    /// Whether they are the guest's now ([`Self::set_system`]).
@@ -285,11 +250,11 @@ index 619ad1fb2..1415034b7 100644
      /// The `BUTTON_*` bits of the buttons the guest was told are down.
      buttons: u32,
      /// The pointer event last sent.
-@@ -220,6 +244,13 @@ impl Input {
+@@ -232,6 +299,13 @@ impl Input {
          Input {
              beyond,
              motion,
-+            free_pointer: crate::env::settings().free_pointer,
++            mode: PointerMode::of(crate::env::settings().free_pointer),
 +            // Windows alone has the hook that takes them ([`Self::set_system`]).
 +            system_keys: if cfg!(windows) {
 +                crate::env::settings().system_keys
@@ -299,38 +264,169 @@ index 619ad1fb2..1415034b7 100644
              ..Input::default()
          }
      }
-@@ -287,7 +318,9 @@ impl Input {
+@@ -290,18 +364,73 @@ impl Input {
+     /// until the release chord, which holds until the window next gains the keyboard. The OS holds
+     /// it only while the window has the keyboard.
+     pub(crate) fn holds_keyboard(&self) -> bool {
+-        self.grab.holds_keyboard(HOST_OS)
++        match self.mode {
++            PointerMode::Grab => self.grab.holds_keyboard(HOST_OS),
++            PointerMode::Free => false,
++            PointerMode::Capture => self.captured,
++        }
++    }
++
++    /// How a click and the keyboard's grab work.
++    pub(crate) fn mode(&self) -> PointerMode {
++        self.mode
++    }
++
++    /// Whether input is captured ([`PointerMode::Capture`]).
++    pub(crate) fn is_captured(&self) -> bool {
++        self.captured
++    }
++
++    /// Where the pointer is held over `image`, in the window's points: the image while captured.
++    pub(crate) fn pointer_confinement(&self, image: Rect) -> Option<Rect> {
++        (self.captured && image.width > 0.0 && image.height > 0.0).then_some(image)
++    }
++
++    /// Whether the host's pointer may be held, for a game's lock or a drag past the image's edge:
++    /// always where no click captures, never with the free pointer, and while captured where a
++    /// click captures.
++    fn may_hold_pointer(&self) -> bool {
++        match self.mode {
++            PointerMode::Grab => true,
++            PointerMode::Free => false,
++            PointerMode::Capture => self.captured,
++        }
++    }
++
++    /// Whether `held` is the release chord while it has something to let go: the keyboard's grab
++    /// or capture, or a game's lock.
++    fn release_chord(&self, held: Modifiers) -> bool {
++        match self.mode {
++            PointerMode::Grab => self.grab.release_chord(held, HOST_OS, self.game.is_on()),
++            PointerMode::Free | PointerMode::Capture => {
++                held.control && held.option && held.command && (self.captured || self.game.is_on())
++            }
++        }
++    }
++
++    /// Whether the click going down now is the one that focused the window: the window has not
++    /// the keyboard, or gained it just before ([`FOCUS_CLICK_NS`]).
++    fn focusing(&self) -> bool {
++        !self.focused
++            || self
++                .focused_at
++                .is_some_and(|t| self.clicked_at.saturating_sub(t) < FOCUS_CLICK_NS)
+     }
  
-     /// What the title ends with: the release chord while captured, that a click captures while not.
+     /// What the title ends with: the release chord while the window has the keyboard and holds
+     /// its grab, or a game's lock holds the pointer, in the host's OS's names for its keys
+     /// ([`grab::held_suffix`]); nothing otherwise.
      pub(crate) fn title_suffix(&self) -> &'static str {
--        if self.is_captured() {
-+        if self.free_pointer {
-+            FREE_POINTER_SUFFIX
-+        } else if self.is_captured() {
-             CAPTURED_SUFFIX
-         } else {
-             UNCAPTURED_SUFFIX
-@@ -418,7 +451,10 @@ impl Input {
-                 .focused_at
-                 .is_some_and(|t| timestamp.saturating_sub(t) < FOCUS_CLICK_NS);
-         let was_captured = self.is_captured();
--        let forward = if was_captured {
-+        let forward = if self.free_pointer {
-+            // Sent like a captured click, but the one that focuses the window; nothing is captured.
-+            !focusing
-+        } else if was_captured {
-             true
-         } else {
-             self.capture.click_in_image(!focusing).forward
-@@ -429,6 +465,7 @@ impl Input {
+-        grab::held_suffix(
+-            HOST_OS,
+-            self.focused && self.holds_keyboard(),
+-            self.game.is_on(),
+-        )
++        match self.mode {
++            PointerMode::Grab => grab::held_suffix(
++                HOST_OS,
++                self.focused && self.holds_keyboard(),
++                self.game.is_on(),
++            ),
++            PointerMode::Free => FREE_POINTER_SUFFIX,
++            PointerMode::Capture if self.captured => CAPTURED_SUFFIX,
++            PointerMode::Capture => UNCAPTURED_SUFFIX,
++        }
+     }
+ 
+     /// What to send, taken.
+@@ -335,6 +464,7 @@ impl Input {
          }
-         Reaction {
-             capture_changed: self.is_captured() != was_captured,
-+            ..Reaction::default()
+         if let (Some(point), Some(mode)) = (at.point, guest_mode(at)) {
+             if self.focused
++                && self.may_hold_pointer()
+                 && geometry::contains(at.image, point)
+                 && let Some(motion) = self.motion.clone()
+                 && let Some(hold) = self.game.begin(motion.as_ref(), point)
+@@ -347,6 +477,7 @@ impl Input {
+                 _ => None,
+             };
+             if self.buttons != 0
++                && self.may_hold_pointer()
+                 && let Some(beyond) = self.beyond.clone()
+                 && let Some(hold) =
+                     self.away
+@@ -426,14 +557,16 @@ impl Input {
          }
      }
  
-@@ -502,6 +539,20 @@ impl Input {
+-    /// Button `bit` went down: sent over the image, the click that focuses the window too; one
+-    /// outside the image starts nothing.
+-    pub(crate) fn button_down(&mut self, bit: u32, at: &At) {
++    /// Button `bit` went down: sent over the image, the click that focuses the window too where
++    /// no click captures; one outside the image starts nothing. With the free pointer the click
++    /// that focuses the window is not sent; where a click captures, a click in the image captures,
++    /// and is sent unless it focused the window. Whether input was captured.
++    pub(crate) fn button_down(&mut self, bit: u32, at: &At) -> bool {
+         if self.question {
+-            return;
++            return false;
+         }
+         if self.game.press(self.motion.as_deref(), bit) {
+-            return;
++            return false;
+         }
+         if self.away.is_away() {
+             // A drag gone past the edge: the button goes where the pointer is.
+@@ -441,16 +574,40 @@ impl Input {
+                 self.buttons |= bit;
+                 self.away_buttons();
+             }
+-            return;
++            return false;
+         }
+         let (Some(point), Some(mode)) = (at.point, guest_mode(at)) else {
+-            return;
++            return false;
+         };
+         if bit == 0 || !geometry::contains(at.image, point) {
+-            return;
++            return false;
++        }
++        let mut captured = false;
++        match self.mode {
++            PointerMode::Grab => {}
++            // Sent like any other click, but the one that focuses the window; nothing captures.
++            PointerMode::Free if self.focusing() => return false,
++            PointerMode::Free => {}
++            // The click captures; the one that focuses the window is not sent.
++            PointerMode::Capture if !self.captured => {
++                self.captured = true;
++                captured = true;
++                if self.focusing() {
++                    return true;
++                }
++            }
++            PointerMode::Capture => {}
+         }
+         self.buttons |= bit;
+         self.pointer(point, at.image, mode, true);
++        captured
++    }
++
++    /// [`Self::button_down`] for a press at `timestamp`, in SDL's event clock, which tells the
++    /// click that focuses the window. Whether input was captured, so that the holds follow.
++    pub(crate) fn button_down_at(&mut self, bit: u32, timestamp: u64, at: &At) -> bool {
++        self.clicked_at = timestamp;
++        self.button_down(bit, at)
+     }
+ 
+     /// Button `bit` went up: sent where the guest was told it is down, wherever the pointer is,
+@@ -542,18 +699,92 @@ impl Input {
              }
              return Reaction::default();
          }
@@ -351,7 +447,13 @@ index 619ad1fb2..1415034b7 100644
          if let Some(event) = self.keys.key_down(usage, repeat) {
              self.out.push(ToHost::Key(event));
          }
-@@ -511,6 +562,69 @@ impl Input {
+-        if self
+-            .grab
+-            .release_chord(self.keys.held_modifiers(), HOST_OS, self.game.is_on())
+-        {
++        if self.release_chord(self.keys.held_modifiers()) {
+             return self.release();
+         }
          Reaction::default()
      }
  
@@ -415,39 +517,76 @@ index 619ad1fb2..1415034b7 100644
 +    /// the keyboard's grab.
 +    #[cfg_attr(not(windows), allow(dead_code))]
 +    pub(crate) fn takes_super(&self) -> bool {
-+        self.free_pointer && self.focused
++        self.mode == PointerMode::Free && self.focused
 +    }
 +
-     /// The window gained the keyboard at `timestamp`.
-     pub(crate) fn focus_gained(&mut self, timestamp: u64) {
-         self.focused = true;
-@@ -526,6 +640,7 @@ impl Input {
-         self.let_go_away();
+     /// The window gained the keyboard: it holds the keyboard grab again after a release
+     /// ([`Grab::focus_gained`]), and the title names the chord where it does.
+     pub(crate) fn focus_gained(&mut self) -> Reaction {
+@@ -561,9 +792,17 @@ impl Input {
+         let regrab = self.grab.focus_gained();
          Reaction {
-             capture_changed: self.capture.resign_key(),
+             held_changed: regrab || self.holds_keyboard(),
 +            ..Reaction::default()
          }
      }
  
-@@ -536,6 +651,7 @@ impl Input {
++    /// [`Self::focus_gained`] at `timestamp`, in SDL's event clock: a click soon after is the one
++    /// that focused the window ([`FOCUS_CLICK_NS`]).
++    pub(crate) fn focus_gained_at(&mut self, timestamp: u64) -> Reaction {
++        self.focused_at = Some(timestamp);
++        self.focus_gained()
++    }
++
+     /// The window lost the keyboard: every key and button held is lifted, a game's lock and a
+     /// drag gone past the edge let go, and the title names no chord. The OS lets the keyboard
+     /// grab go with the keyboard.
+@@ -573,8 +812,11 @@ impl Input {
+         self.lift_buttons();
+         self.let_go_game();
          self.let_go_away();
++        // Capture ends with the keyboard.
++        let resigned = std::mem::take(&mut self.captured);
          Reaction {
-             capture_changed: self.capture.release(),
+-            held_changed: self.holds_keyboard(),
++            held_changed: resigned || self.holds_keyboard(),
 +            ..Reaction::default()
          }
      }
  
-@@ -698,6 +814,153 @@ mod tests {
-         assert_eq!(input.take(), vec![pointer(20, 20, BUTTON_LEFT)]);
+@@ -625,13 +867,19 @@ impl Input {
+             self.hold = Some(hold);
+         }
+         self.let_go_away();
++        let released = match self.mode {
++            PointerMode::Grab => self.grab.release(),
++            PointerMode::Free | PointerMode::Capture => std::mem::take(&mut self.captured),
++        };
+         Reaction {
+-            held_changed: self.grab.release(),
++            held_changed: released,
++            ..Reaction::default()
+         }
+     }
+ 
+-    /// The window is closing: every key and button held is lifted.
++    /// The window is closing: every key and button held is lifted, and capture ends.
+     pub(crate) fn closing(&mut self) {
++        self.captured = false;
+         self.lift_keys();
+         self.lift_buttons();
+         self.let_go_game();
+@@ -806,6 +1054,255 @@ mod tests {
+         assert_eq!(unfocused.take(), vec![pointer(20, 20, BUTTON_LEFT)]);
      }
  
 +    /// With the free pointer, a click and a drag are sent and nothing is captured or held
 +    #[test]
 +    fn a_free_pointer_s_click_and_drag_do_not_capture() {
 +        let mut input = focused();
-+        input.free_pointer = true;
-+        let r = input.button_down(BUTTON_LEFT, 1_000_000_000, &at((10.0, 10.0)));
-+        assert!(!r.capture_changed && !input.is_captured());
++        input.mode = PointerMode::Free;
++        let captured = input.button_down_at(BUTTON_LEFT, 1_000_000_000, &at((10.0, 10.0)));
++        assert!(!captured && !input.is_captured() && !input.holds_keyboard());
 +        assert_eq!(input.pointer_confinement(at((10.0, 10.0)).image), None);
 +        input.moved(&at((150.0, 10.0)));
 +        input.button_up(BUTTON_LEFT, &at((150.0, 10.0)));
@@ -473,9 +612,15 @@ index 619ad1fb2..1415034b7 100644
 +        input.key(0xE2, true, false);
 +        input.take();
 +        assert!(input.key(0x28, true, false).full_screen);
-+        assert!(!input.key(0x28, true, true).full_screen, "the host's repeat");
++        assert!(
++            !input.key(0x28, true, true).full_screen,
++            "the host's repeat"
++        );
 +        assert!(!input.key(0x28, false, false).full_screen);
-+        assert!(input.key(0x58, true, false).full_screen, "the keypad's Enter");
++        assert!(
++            input.key(0x58, true, false).full_screen,
++            "the keypad's Enter"
++        );
 +        assert_eq!(input.take(), vec![]);
 +        input.key(0xE1, true, false);
 +        assert!(!input.key(0x28, true, false).full_screen, "with Shift");
@@ -487,9 +632,14 @@ index 619ad1fb2..1415034b7 100644
 +    fn a_free_pointer_s_window_takes_the_windows_keys_while_it_has_the_keyboard() {
 +        let mut input = Input::new();
 +        assert!(!input.takes_super());
-+        input.focus_gained(0);
-+        assert!(!input.takes_super(), "a click captures here");
-+        input.free_pointer = true;
++        input.focus_gained();
++        assert!(!input.takes_super(), "the keyboard's grab has them here");
++        input.mode = PointerMode::Capture;
++        assert!(
++            !input.takes_super(),
++            "captured input has them through the grab"
++        );
++        input.mode = PointerMode::Free;
 +        assert!(input.takes_super());
 +        input.focus_lost();
 +        assert!(!input.takes_super());
@@ -579,18 +729,109 @@ index 619ad1fb2..1415034b7 100644
 +    #[test]
 +    fn a_free_pointer_s_focusing_click_is_not_sent() {
 +        let mut input = Input::new();
-+        input.free_pointer = true;
-+        input.focus_gained(1_000_000_000);
-+        input.button_down(BUTTON_LEFT, 1_010_000_000, &at((10.0, 10.0)));
++        input.mode = PointerMode::Free;
++        input.focus_gained_at(1_000_000_000);
++        input.button_down_at(BUTTON_LEFT, 1_010_000_000, &at((10.0, 10.0)));
 +        assert!(!input.is_captured());
 +        assert_eq!(input.take(), vec![]);
-+        input.button_down(BUTTON_LEFT, 2_000_000_000, &at((10.0, 10.0)));
++        input.button_down_at(BUTTON_LEFT, 2_000_000_000, &at((10.0, 10.0)));
 +        assert_eq!(input.take(), vec![pointer(20, 20, BUTTON_LEFT)]);
 +    }
 +
-     /// A click in the image captures and is sent; one outside starts nothing
++    /// The free pointer's setting names the mode: on, the free pointer; off, a click captures;
++    /// unset, the keyboard's grab with no capture
++    #[test]
++    fn the_free_pointer_s_setting_names_the_mode() {
++        assert_eq!(PointerMode::of(Some(true)), PointerMode::Free);
++        assert_eq!(PointerMode::of(Some(false)), PointerMode::Capture);
++        assert_eq!(PointerMode::of(None), PointerMode::Grab);
++        assert_eq!(Input::new().mode(), PointerMode::Grab);
++    }
++
++    /// Where a click captures, the click that focuses the window captures and is not sent; while
++    /// captured the window holds the keyboard grab and the pointer over the image, and every
++    /// click is sent
++    #[test]
++    fn where_a_click_captures_the_focusing_click_captures_unsent() {
++        let mut input = Input::new();
++        input.mode = PointerMode::Capture;
++        assert_eq!(input.title_suffix(), UNCAPTURED_SUFFIX);
++        assert!(!input.holds_keyboard());
++        input.focus_gained_at(1_000_000_000);
++        assert!(input.button_down_at(BUTTON_LEFT, 1_010_000_000, &at((10.0, 10.0))));
++        assert!(input.is_captured() && input.holds_keyboard());
++        assert_eq!(input.take(), vec![]);
++        input.button_up(BUTTON_LEFT, &at((10.0, 10.0)));
++        assert_eq!(input.take(), vec![], "no up for a down never sent");
++        assert_eq!(input.title_suffix(), CAPTURED_SUFFIX);
++        let image = at((10.0, 10.0)).image;
++        assert_eq!(input.pointer_confinement(image), Some(image));
++        assert!(!input.button_down_at(BUTTON_LEFT, 2_000_000_000, &at((10.0, 10.0))));
++        assert_eq!(input.take(), vec![pointer(20, 20, BUTTON_LEFT)]);
++    }
++
++    /// Where a click captures, a click in a window that had the keyboard captures and is sent; one
++    /// outside the image captures nothing
++    #[test]
++    fn where_a_click_captures_a_later_click_captures_and_is_sent() {
++        let mut input = Input::new();
++        input.mode = PointerMode::Capture;
++        input.focus_gained_at(1_000_000_000);
++        assert!(!input.button_down_at(BUTTON_LEFT, 2_000_000_000, &at((120.0, 10.0))));
++        assert!(!input.is_captured());
++        assert!(input.button_down_at(BUTTON_LEFT, 2_000_000_000, &at((10.0, 10.0))));
++        assert_eq!(input.take(), vec![pointer(20, 20, BUTTON_LEFT)]);
++    }
++
++    /// Captured input ends at the release chord and at the keyboard's loss, each telling the
++    /// window to let the holds go
++    #[test]
++    fn capture_ends_at_the_release_chord_and_the_keyboard_s_loss() {
++        let mut input = Input::new();
++        input.mode = PointerMode::Capture;
++        input.focus_gained_at(0);
++        input.button_down_at(BUTTON_LEFT, 1_000_000_000, &at((10.0, 10.0)));
++        input.button_up(BUTTON_LEFT, &at((10.0, 10.0)));
++        assert!(input.is_captured());
++        assert!(!input.key(0xE0, true, false).held_changed);
++        assert!(!input.key(0xE2, true, false).held_changed);
++        assert!(input.key(0xE3, true, false).held_changed, "Ctrl+Alt+Win");
++        assert!(!input.is_captured() && !input.holds_keyboard());
++        assert_eq!(input.title_suffix(), UNCAPTURED_SUFFIX);
++        assert_eq!(input.pointer_confinement(at((10.0, 10.0)).image), None);
++        input.button_down_at(BUTTON_LEFT, 2_000_000_000, &at((10.0, 10.0)));
++        assert!(input.is_captured());
++        assert!(input.focus_lost().held_changed);
++        assert!(!input.is_captured());
++    }
++
++    /// With the free pointer nothing holds the keyboard or the pointer: the release chord's keys
++    /// are the guest's, and change nothing
++    #[test]
++    fn a_free_pointer_s_window_holds_nothing() {
++        let mut input = focused();
++        input.mode = PointerMode::Free;
++        assert!(!input.holds_keyboard() && !input.may_hold_pointer());
++        assert!(!input.key(0xE0, true, false).held_changed);
++        assert!(!input.key(0xE2, true, false).held_changed);
++        assert!(!input.key(0xE3, true, false).held_changed);
++        assert_eq!(
++            input.take(),
++            vec![
++                ToHost::Key(KeyEvent::down(0xE0)),
++                ToHost::Key(KeyEvent::down(0xE2)),
++                ToHost::Key(KeyEvent::down(0xE3)),
++            ]
++        );
++        input.mode = PointerMode::Capture;
++        assert!(!input.may_hold_pointer(), "not captured");
++        input.mode = PointerMode::Grab;
++        assert!(input.may_hold_pointer());
++    }
++
+     /// A click in the image is sent; one outside it starts nothing
      #[test]
-     fn a_click_in_the_image_captures_and_is_sent() {
+     fn a_click_in_the_image_is_sent_and_one_outside_starts_nothing() {
 diff --git a/crates/reims-vgpu-window/src/native/sdl_thread/keymap.rs b/crates/reims-vgpu-window/src/native/sdl_thread/keymap.rs
 index 5fbb02566..a4a1a48d4 100644
 --- a/crates/reims-vgpu-window/src/native/sdl_thread/keymap.rs
@@ -702,13 +943,19 @@ index 5fbb02566..a4a1a48d4 100644
      #[test]
      fn keys_off_the_keyboard_page_are_dropped() {
 diff --git a/crates/reims-vgpu-window/src/native/sdl_thread/sdl.rs b/crates/reims-vgpu-window/src/native/sdl_thread/sdl.rs
-index 41fdfa289..842baf84b 100644
+index 735f8cd6b..a36de21dc 100644
 --- a/crates/reims-vgpu-window/src/native/sdl_thread/sdl.rs
 +++ b/crates/reims-vgpu-window/src/native/sdl_thread/sdl.rs
-@@ -33,6 +33,12 @@
- //! with whether SDL holds the grab ([`grab_keyboard`]). On Windows the grab is a low-level keyboard
- //! hook on this thread, which takes the system's shortcuts while the window has the keyboard
- //! (`super::super::windows`).
+@@ -60,6 +60,18 @@
+ //! without the hook (potluck job m3-max-85443) and with it, until the Overview closed 3.8 s later
+ //! (m3-max-85904). On Wayland the compositor's keyboard leave, and on Windows `WM_KILLFOCUS`, are
+ //! SDL's focus loss, which lifts them too.
++//!
++//! **Where `REIMS_VGPU_WINDOW_FREE_POINTER` is set** the keyboard's grab follows
++//! `super::input::PointerMode` instead: with the free pointer the window never asks for it, and
++//! where a click captures, it asks for it while captured, and holds the pointer over the image
++//! then (`crate::sdl::shell`, `confine_pointer`). SDL acts on Alt+F4 itself in either
++//! ([`keys_follow`]).
 +//!
 +//! **Full screen** at the person's wish ([`set_full_screen`]): Ctrl+Alt+Enter enters it and leaves
 +//! it, through the compositor's own full screen on the window's screen, as a borderless window
@@ -716,37 +963,71 @@ index 41fdfa289..842baf84b 100644
 +//! another program may ask for it (`full_screen_asked`), and with the free pointer the Windows
 +//! keys are the guest's while the pointer is over the image (`after_event`).
  
+ use std::ffi::{CStr, c_int};
  use std::sync::Arc;
- 
-@@ -68,6 +74,9 @@ pub(crate) struct State {
-     /// The screen it opened on: SDL's answer to which screen a window is on is not used (the
-     /// module doc).
-     display: SDL_DisplayID,
+@@ -106,6 +118,9 @@ pub(crate) struct State {
+     /// [`resized`]): what a resize's end tells which edges the person moved by.
+     #[cfg(target_os = "windows")]
+     placed: Option<((i32, i32), (i32, i32))>,
 +    /// Whether the window has its full-screen bar (Windows).
 +    #[cfg(windows)]
 +    bar: bool,
  }
  
  /// A window's input: SDL's events, queued until the shell sends them (`super::input`).
-@@ -180,6 +189,8 @@ pub(crate) fn open(window: &Arc<Window>, borderless: bool, _taken: &[Frame]) ->
-         }
-         SDL_ShowWindow(sdl);
+@@ -123,9 +138,12 @@ impl Input {
+         self.0.closing();
      }
+ 
+-    /// The window gained the keyboard: whether the keyboard's grab or the title follows.
++    /// The window gained the keyboard: whether the keyboard's grab or the title follows. A click
++    /// soon after is the one that focused it (`input::FOCUS_CLICK_NS`), told by SDL's event clock.
+     pub(crate) fn focus_gained(&mut self) -> bool {
+-        self.0.focus_gained().held_changed
++        // SAFETY: SDL's clock, read on its video thread.
++        let now = unsafe { SDL_GetTicksNS() };
++        self.0.focus_gained_at(now).held_changed
+     }
+ 
+     /// The window lost the keyboard: whether the title follows.
+@@ -152,6 +170,21 @@ impl Input {
+         self.0.holds_keyboard()
+     }
+ 
++    /// Where the pointer is held over `image`, in the window's points: the image while captured
++    /// ([`input::Input::pointer_confinement`]).
++    pub(crate) fn pointer_confinement(
++        &self,
++        image: crate::geometry::Rect,
++    ) -> Option<crate::geometry::Rect> {
++        self.0.pointer_confinement(image)
++    }
++
++    /// Whether the window holds the keyboard's grab whenever it has the keyboard
++    /// ([`input::PointerMode::Grab`]): `REIMS_VGPU_WINDOW_FREE_POINTER` unset.
++    pub(crate) fn grabs_while_focused(&self) -> bool {
++        self.0.mode() == input::PointerMode::Grab
++    }
++
+     /// What the title ends with: the release chord while something holds
+     /// ([`input::Input::title_suffix`]).
+     pub(crate) fn title_suffix(&self) -> &'static str {
+@@ -247,6 +280,8 @@ pub(crate) fn open(window: &Arc<Window>, borderless: bool, _taken: &[Frame]) ->
+     // shown (SDL applies the full screen asked of a hidden window as it shows it).
+     #[cfg(target_os = "windows")]
+     let full_screen = unsafe { super::super::windows::FullScreenMark::of(sdl, window.title()) };
 +    #[cfg(windows)]
 +    crate::native::windows::remote::listen();
      window.surface().set_target(Target(sdl));
      window.surface().set_visible(true);
      log::debug!(
-@@ -198,10 +209,120 @@ pub(crate) fn open(window: &Arc<Window>, borderless: bool, _taken: &[Frame]) ->
-                 .and_then(|callbacks| callbacks.beyond.clone()),
-             callbacks.and_then(|callbacks| callbacks.motion),
-         )),
--        state: State { display },
-+        state: State {
-+            display,
+@@ -273,10 +308,118 @@ pub(crate) fn open(window: &Arc<Window>, borderless: bool, _taken: &[Frame]) ->
+             full_screen,
+             #[cfg(target_os = "windows")]
+             placed: place(sdl),
 +            #[cfg(windows)]
 +            bar: false,
-+        },
+         },
      })
  }
  
@@ -859,52 +1140,27 @@ index 41fdfa289..842baf84b 100644
  /// Resizes a window following the guest's mode for `mode`, as it would open on its screen.
  pub(crate) fn follow(shell: &mut Shell, mode: (u16, u16), _taken: &[Frame]) {
      let size = windowed_size(shell.os.display, mode);
-@@ -212,6 +333,34 @@ pub(crate) fn follow(shell: &mut Shell, mode: (u16, u16), _taken: &[Frame]) {
-     }
- }
- 
-+/// After the person's resize to `size`, makes the window the next smaller size whose pixels the
-+/// guest is offered whole (`units::offered_size`): the image then fills the window, where a size
-+/// between two leaves up to 15 columns and a row of black beside it. A maximized, full-screen or
-+/// borderless window keeps the size the system gave it. On Windows alone: the person's drag runs
-+/// in a loop of Windows' own, and its size events reach the UI thread once it is over, so the
-+/// size set here follows the drag and never fights it.
-+#[cfg(windows)]
-+pub(crate) fn fit_offered(shell: &Shell, size: (i32, i32)) {
-+    // SAFETY: the window is SDL's, on this thread.
-+    let (flags, display) = unsafe {
-+        (
-+            SDL_GetWindowFlags(shell.sdl),
-+            SDL_GetDisplayForWindow(shell.sdl),
-+        )
-+    };
-+    if (flags & SDL_WINDOW_MAXIMIZED).0 != 0
-+        || (flags & SDL_WINDOW_FULLSCREEN).0 != 0
-+        || (flags & SDL_WINDOW_BORDERLESS).0 != 0
-+    {
-+        return;
-+    }
-+    let fitted = units::offered_size(size, units_of(display));
-+    if fitted != size {
-+        // SAFETY: as above.
-+        unsafe { SDL_SetWindowSize(shell.sdl, fitted.0, fitted.1) };
-+    }
-+}
-+
- /// The window's size in points and its pixels per point: SDL's sizes of it in points and in
- /// pixels, whose ratio is the scale, fractional ones included. `None` before it has a size.
- pub(crate) fn metrics(shell: &Shell) -> Option<((f64, f64), f64)> {
-@@ -312,13 +461,21 @@ pub(crate) fn input_event(shell: &mut Shell, kind: u32, event: &SDL_Event) -> bo
+@@ -493,11 +636,12 @@ pub(crate) fn input_event(shell: &mut Shell, kind: u32, event: &SDL_Event) -> bo
+             let at = at(shell, (b.x, b.y));
+             let bit = input::button_bit(b.button);
+             if b.down {
+-                shell.input.0.button_down(bit, &at);
++                // Where a click captures, the holds follow it.
++                shell.input.0.button_down_at(bit, b.timestamp, &at)
+             } else {
+                 shell.input.0.button_up(bit, &at);
++                false
+             }
+-            false
+         }
+         k if k == SDL_EVENT_MOUSE_WHEEL.0 => {
+             // SAFETY: a wheel event.
+@@ -514,8 +658,21 @@ pub(crate) fn input_event(shell: &mut Shell, kind: u32, event: &SDL_Event) -> bo
          k if k == SDL_EVENT_KEY_DOWN.0 || k == SDL_EVENT_KEY_UP.0 => {
              // SAFETY: a key event.
              let key = unsafe { event.key };
--            keymap::usb_usage(key.scancode.0).is_some_and(|usage| {
--                shell
--                    .input
--                    .0
--                    .key(usage, key.down, key.repeat)
--                    .capture_changed
--            })
+-            keymap::usb_usage(key.scancode.0)
+-                .is_some_and(|usage| shell.input.0.key(usage, key.down, key.repeat).held_changed)
 +            // A key that comes up is the guest's if its down was: the keys' state lifts only
 +            // what is down, whoever has the media keys by now.
 +            let media = if key.down {
@@ -919,14 +1175,25 @@ index 41fdfa289..842baf84b 100644
 +            if reaction.full_screen {
 +                set_full_screen(shell, None);
 +            }
-+            reaction.capture_changed
++            reaction.held_changed
          }
          _ => false,
      }
-@@ -444,6 +601,13 @@ fn grab_outcome(captured: bool, focused: bool, held: bool, refused: Option<&str>
- /// The display ended: the window hides. SDL's window goes once the render thread has let go
- /// (`crate::sdl::shell::released`), never before.
- pub(crate) fn close(shell: &mut Shell) -> bool {
+@@ -705,7 +862,9 @@ pub(crate) fn keys_follow(shell: &Shell) {
+     if (flags & SDL_WINDOW_INPUT_FOCUS).0 == 0 {
+         return;
+     }
+-    let close = close_on_alt_f4(shell.input.holds_keyboard());
++    // Where REIMS_VGPU_WINDOW_FREE_POINTER is set, SDL closes the window at Alt+F4 as ever.
++    let grab = shell.input.holds_keyboard() && shell.input.grabs_while_focused();
++    let close = close_on_alt_f4(grab);
+     // SAFETY: both are NUL-terminated strings SDL copies.
+     unsafe { SDL_SetHint(c"SDL_WINDOWS_CLOSE_ON_ALT_F4".as_ptr(), close.as_ptr()) };
+ }
+@@ -1000,6 +1159,13 @@ pub(crate) fn close(shell: &mut Shell) -> bool {
+     }
+     #[cfg(target_os = "windows")]
+     drop(shell.os.full_screen.take());
 +    #[cfg(windows)]
 +    {
 +        // SAFETY: the window is SDL's, on this thread.
@@ -937,13 +1204,34 @@ index 41fdfa289..842baf84b 100644
      // SAFETY: the window is SDL's, on this thread.
      unsafe { SDL_HideWindow(shell.sdl) };
      false
+diff --git a/crates/reims-vgpu-window/src/native/sdl_thread/ui.rs b/crates/reims-vgpu-window/src/native/sdl_thread/ui.rs
+index 3989a3d26..6f0a3a9b6 100644
+--- a/crates/reims-vgpu-window/src/native/sdl_thread/ui.rs
++++ b/crates/reims-vgpu-window/src/native/sdl_thread/ui.rs
+@@ -226,9 +226,15 @@ const HINTS: [(&CStr, &CStr); 7] = [
+     (c"SDL_ALLOW_ALT_TAB_WHILE_GRABBED", c"0"),
+ ];
+ 
+-/// Sets SDL's settings (the module doc).
++/// Sets SDL's settings (the module doc). Where `REIMS_VGPU_WINDOW_FREE_POINTER` is set, the
++/// window holds the keyboard's grab only while captured, if ever, and Alt+Tab stays SDL's default:
++/// a full screen window that holds the grab minimizes at it.
+ fn set_hints() {
++    let free_pointer_set = crate::env::settings().free_pointer.is_some();
+     for (name, value) in HINTS {
++        if free_pointer_set && name == c"SDL_ALLOW_ALT_TAB_WHILE_GRABBED" {
++            continue;
++        }
+         // SAFETY: both are NUL-terminated strings SDL copies.
+         unsafe { SDL_SetHint(name.as_ptr(), value.as_ptr()) };
+     }
 diff --git a/crates/reims-vgpu-window/src/native/windows.rs b/crates/reims-vgpu-window/src/native/windows.rs
-index 793eda087..c7ad2eaef 100644
+index 87ad8ac3c..a315d13a1 100644
 --- a/crates/reims-vgpu-window/src/native/windows.rs
 +++ b/crates/reims-vgpu-window/src/native/windows.rs
-@@ -20,11 +20,25 @@
- //!   system's shortcuts (the Windows key, Alt+Tab, Alt+Esc) before Windows does (read from SDL
- //!   3.4.18's code, `WIN_GrabKeyboard`). Windows calls the hook on that thread, so it is answered
+@@ -24,6 +24,13 @@
+ //!   3.4.18's code, `WIN_GrabKeyboard`). No hook sees Win+L or Ctrl+Alt+Del: they stay
+ //!   Windows' own. Windows calls the hook on that thread, so it is answered
  //!   between the thread's events and jobs.
 +//! - **The Windows keys** where a click does not capture ([`superkey`]): the guest's while the
 +//!   pointer is over the image, through a hook of the window's own that takes those keys alone.
@@ -954,14 +1242,26 @@ index 793eda087..c7ad2eaef 100644
 +//!   program on the host ([`remote`]).
  //! - **The compositor's GPU**: Windows names none to a window's client ([`compositor_device`]),
  //!   so the window presents on the runtime's device, as a window does where Linux names none.
- 
- use sdl3_sys::everything::SDL_Window;
+ //! - **The release chord's keys** ([`HOST_OS`]): the Windows keys are SDL's GUI keys, the keys
+@@ -77,7 +84,7 @@ use sdl3_sys::everything::{
+     SDL_Window,
+ };
+ use windows_sys::Win32::Foundation::{
+-    FALSE, HWND, LPARAM, LRESULT, RPC_E_CHANGED_MODE, S_FALSE, S_OK, TRUE, WPARAM,
++    FALSE, LPARAM, LRESULT, RPC_E_CHANGED_MODE, S_FALSE, S_OK, TRUE, WPARAM,
+ };
+ use windows_sys::Win32::System::Com::{
+     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+@@ -100,6 +107,14 @@ use crate::grab::HostOs;
+ /// The OS whose names the title gives the release chord's keys: Ctrl+Alt+Win (the module doc).
+ pub(super) const HOST_OS: HostOs = HostOs::Windows;
  
 +pub(crate) mod bar;
 +pub(crate) mod remote;
 +pub(crate) mod superkey;
 +mod win32;
 +
++// windows-sys's `HWND` and ours are both `*mut c_void`.
 +pub(crate) use win32::HWND;
 +
  /// The GPU the compositor composites SDL's window on: none known on Windows (the module doc).
@@ -969,10 +1269,10 @@ index 793eda087..c7ad2eaef 100644
  /// # Safety
 diff --git a/crates/reims-vgpu-window/src/native/windows/bar.rs b/crates/reims-vgpu-window/src/native/windows/bar.rs
 new file mode 100644
-index 000000000..991eb0064
+index 000000000..34ce375ce
 --- /dev/null
 +++ b/crates/reims-vgpu-window/src/native/windows/bar.rs
-@@ -0,0 +1,602 @@
+@@ -0,0 +1,605 @@
 +//! The full-screen bar: a small window at the top of a full-screen window's screen, hidden until
 +//! the pointer rests at the screen's top edge over where it shows, with the window's title, the
 +//! chord that leaves full screen, and two buttons, minimize and back to a window.
@@ -1509,7 +1809,10 @@ index 000000000..991eb0064
 +        let sizes = sizes(144);
 +        assert_eq!((sizes.width, sizes.height), (507, 45));
 +        let bar = place(SCREEN, sizes);
-+        assert_eq!((bar.left, bar.top, bar.right, bar.bottom), (1026, 0, 1533, 45));
++        assert_eq!(
++            (bar.left, bar.top, bar.right, bar.bottom),
++            (1026, 0, 1533, 45)
++        );
 +        // A second screen left of the main one, and above it.
 +        let other = RECT {
 +            left: -1920,
@@ -2303,24 +2606,21 @@ index 000000000..a7fa8eb5e
 +        .collect()
 +}
 diff --git a/crates/reims-vgpu-window/src/sdl/shell.rs b/crates/reims-vgpu-window/src/sdl/shell.rs
-index 17b13dc31..10e990a64 100644
+index ae13309a3..5175ce108 100644
 --- a/crates/reims-vgpu-window/src/sdl/shell.rs
 +++ b/crates/reims-vgpu-window/src/sdl/shell.rs
-@@ -334,6 +334,11 @@ impl Shell {
-                     );
-                 }
-                 self.relayout();
-+                // A size of the person's becomes the next the guest is offered whole.
-+                #[cfg(windows)]
-+                if !self.follows_guest {
-+                    os::fit_offered(self, size);
-+                }
-                 false
-             }
-             k if k == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED.0
-@@ -378,6 +383,15 @@ impl Shell {
-         if capture_changed {
-             self.capture_changed();
+@@ -55,7 +55,7 @@ use super::cursor::CursorCache;
+ use super::os::{self, Input};
+ use super::{c_string, sdl_error};
+ use crate::close::{self, Answer, Step};
+-use crate::geometry::{self, Layout};
++use crate::geometry::{self, Layout, Rect};
+ use crate::handle::Window;
+ 
+ /// The guest's mode a window is sized for before the guest sets one or the display offers one.
+@@ -432,6 +432,15 @@ impl Shell {
+         if held_changed {
+             self.held_changed();
          }
 +        // What Windows adds follows the window: the Windows keys and the full-screen bar.
 +        #[cfg(windows)]
@@ -2334,43 +2634,96 @@ index 17b13dc31..10e990a64 100644
      }
  
      /// The person closed the window: the input lets go ([`os::Input::close_requested`]), and the
-diff --git a/crates/reims-vgpu-window/src/sdl/units.rs b/crates/reims-vgpu-window/src/sdl/units.rs
-index 2877be39a..4fa38bbca 100644
---- a/crates/reims-vgpu-window/src/sdl/units.rs
-+++ b/crates/reims-vgpu-window/src/sdl/units.rs
-@@ -137,10 +137,35 @@ pub(crate) fn windowed_size(
-     )
- }
- 
-+/// `size`, a content size in `units` the person gave a window, made the largest up to it whose
-+/// pixels are a multiple of [`geometry::MODE_WIDTH_STEP`] wide and of
-+/// [`geometry::MODE_HEIGHT_STEP`] high, and at least [`MIN_CONTENT`] points: the size whose
-+/// pixels the guest is offered whole ([`geometry::offered_mode`]), so the image fills the window
-+/// with no black beside it.
-+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
-+pub(crate) fn offered_size(size: (i32, i32), units: Units) -> (i32, i32) {
-+    let min = units.min_content();
-+    (
-+        units.aligned(size.0, min.0, geometry::MODE_WIDTH_STEP),
-+        units.aligned(size.1, min.1, geometry::MODE_HEIGHT_STEP),
-+    )
-+}
-+
- #[cfg(test)]
- mod tests {
-     use super::*;
- 
-+    /// A size the person gave is made the next smaller the guest is offered whole
-+    #[test]
-+    fn a_person_s_size_is_made_the_next_the_guest_is_offered_whole() {
-+        let pixels = Units::new(1.0, 1.0);
-+        assert_eq!(offered_size((1645, 1090), pixels), (1632, 1090));
-+        assert_eq!(offered_size((2000, 1143), pixels), (2000, 1142));
-+        assert_eq!(offered_size((1920, 1080), pixels), (1920, 1080));
-+        // SDL's sizes are pixels at a content scale too (Windows, X11).
-+        assert_eq!(offered_size((2575, 1401), Units::new(1.0, 1.5)), (2560, 1400));
+@@ -464,8 +473,33 @@ impl Shell {
+             self.grab_asked = wanted;
+             os::grab_keyboard(self, wanted);
+         }
++        self.confine_pointer();
+         os::keys_follow(self);
+         self.refresh_title();
++        self.refresh_cursor();
 +    }
 +
-     /// A screen's scale is its mode's density above 1, else its content scale
-     #[test]
-     fn a_screen_s_scale_is_its_density_else_its_content_scale() {
++    /// Holds the pointer over the image while input is captured (`os::Input::pointer_confinement`,
++    /// where `REIMS_VGPU_WINDOW_FREE_POINTER` is off), and frees it when not: SDL's mouse rect,
++    /// set again whenever the layout changes, else its mouse grab of the whole window where SDL
++    /// refuses the rect. SDL keeps the rect only while the window has the keyboard.
++    fn confine_pointer(&self) {
++        let rect = self
++            .input
++            .pointer_confinement(self.layout.image)
++            .map(mouse_rect);
++        let rect_ptr = rect.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
++        // SAFETY: the window is SDL's, on this thread; SDL copies the rect.
++        let ruled = unsafe { SDL_SetWindowMouseRect(self.sdl, rect_ptr) };
++        let grab = rect.is_some() && !ruled;
++        if grab {
++            refused(
++                "no mouse rect, so the pointer is held in the whole window",
++                self.window.title(),
++            );
++        }
++        // SAFETY: as above.
++        unsafe { SDL_SetWindowMouseGrab(self.sdl, grab) };
+     }
+ 
+     /// Sets the title: the window's, then the release chord while something holds
+@@ -509,6 +543,9 @@ impl Shell {
+             self.layout = layout;
+             self.density = density;
+             self.refresh_cursor();
++            if self.input.pointer_confinement(layout.image).is_some() {
++                self.confine_pointer();
++            }
+         }
+         self.window.surface().set_layout(layout);
+         os::laid_out(self);
+@@ -586,6 +623,23 @@ fn cursor_step(has_pointer: bool, over_image: bool, hidden: bool) -> CursorStep
+     }
+ }
+ 
++/// `image`, in the window's points, as SDL's mouse rect: the whole points it covers.
++#[expect(
++    clippy::as_conversions,
++    reason = "a window's points, whole and well inside i32"
++)]
++fn mouse_rect(image: Rect) -> SDL_Rect {
++    let (left, top) = (image.x.floor(), image.y.floor());
++    let right = (image.x + image.width).ceil();
++    let bottom = (image.y + image.height).ceil();
++    SDL_Rect {
++        x: left as i32,
++        y: top as i32,
++        w: (right - left) as i32,
++        h: (bottom - top) as i32,
++    }
++}
++
+ /// Logs that SDL refused `what` for the window titled `title`.
+ pub(crate) fn refused(what: &str, title: &str) {
+     log::warn!(
+@@ -640,6 +694,16 @@ trait Closing {
+ impl Closing for Shell {
+     fn let_go(&mut self) {
+         self.input.close_requested();
++        // Capture ends before the person is asked (`REIMS_VGPU_WINDOW_FREE_POINTER` off).
++        if self.input.pointer_confinement(self.layout.image).is_none() {
++            self.confine_pointer();
++        }
++        let wanted = self.input.holds_keyboard();
++        if wanted != self.grab_asked {
++            self.grab_asked = wanted;
++            os::grab_keyboard(self, wanted);
++            self.refresh_title();
++        }
+     }
+ 
+     fn let_go_at_the_end(&mut self) {
+@@ -651,6 +715,7 @@ impl Closing for Shell {
+     }
+ 
+     fn ungrab(&mut self) {
++        self.confine_pointer();
+         if self.grab_asked {
+             self.grab_asked = false;
+             os::grab_keyboard(self, false);

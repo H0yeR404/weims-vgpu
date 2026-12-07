@@ -1,5 +1,5 @@
 diff --git a/README.md b/README.md
-index a516b71..8c0f003 100644
+index 4b7e19e..60ff5a9 100644
 --- a/README.md
 +++ b/README.md
 @@ -72,10 +72,11 @@ and ROM, which it prints when it's done. Keep them if you'll want the same ident
@@ -19,7 +19,7 @@ index a516b71..8c0f003 100644
  What's in the image, and why:
  
 diff --git a/src/cli.rs b/src/cli.rs
-index 1b50002..ddc046c 100644
+index 0b57829..a37173b 100644
 --- a/src/cli.rs
 +++ b/src/cli.rs
 @@ -68,7 +68,8 @@ pub struct OpencoreArgs {
@@ -72,10 +72,10 @@ index 5857d7d..a7d4f50 100644
  
      #[test]
 diff --git a/src/tui.rs b/src/tui.rs
-index 38a4aca..ee7fede 100644
+index b6e898b..a841598 100644
 --- a/src/tui.rs
 +++ b/src/tui.rs
-@@ -773,10 +773,10 @@ fn opencore_lines(out: &opencore::Outputs) -> Vec<Line<'static>> {
+@@ -774,10 +774,10 @@ fn opencore_lines(out: &opencore::Outputs) -> Vec<Line<'static>> {
          ),
      ));
      // The newest macOS the model runs.
