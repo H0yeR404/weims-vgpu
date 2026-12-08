@@ -19,6 +19,7 @@ Manager only; the runtime is the 1.3.0 build, unchanged, and nothing about it wa
     - the picker's text following a change of language.
 - **README screenshots.** The four screenshots were taken from the 1.3.1 build with PrintWindow, each appearance on a profile of its own with the test VM's configuration; no VM was started.
 - **By the person at the PC.** A test build before the scroll-bar change, on a profile of its own: the appearances and a custom picture of their own. They reported it working and asked for the scroll bars at the right edge. That change, the reset to Light and the version were checked by the automated tests only.
+- **The release package.** Built with `manager/build.ps1 -SelfContained`, Inno Setup and `Compress-Archive`. The ZIP has 436 files, as 1.3.0's has. The published Manager opened its window on an empty profile. The runtime files are 1.3.0's, their hashes unchanged. The person at the PC then tested the package themselves and reported the test done before publishing; which functions they went through is not recorded here.
 
 Not checked:
 - updating an installed 1.3.0, and the shortcut icons afterwards;
