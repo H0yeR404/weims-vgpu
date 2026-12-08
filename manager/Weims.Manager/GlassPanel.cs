@@ -26,13 +26,17 @@ public static class Backdrop
     public static event EventHandler? Changed;
     static Size picture;
     static readonly Dictionary<string, BitmapSource> frosted = new(StringComparer.Ordinal);
+    const string UserKeyPrefix = "user:";
 
-    public static void Use(BitmapSource? wallpaper, LinearGradientBrush? veil)
+    /// <param name="key">What names the picture in the cache of frosted copies, where it is not a file of the app's
+    /// own (the user's picture); a user's picture replaces the one before it there.</param>
+    public static void Use(BitmapSource? wallpaper, LinearGradientBrush? veil, string? key = null)
     {
         Frosted = null; Veil = null; picture = Size.Empty;
         if (wallpaper != null)
         {
-            string key = wallpaper is BitmapImage { UriSource: { } uri } ? uri.OriginalString : wallpaper.GetHashCode().ToString();
+            if (key != null) foreach (var old in frosted.Keys.Where(k => k.StartsWith(UserKeyPrefix, StringComparison.Ordinal) && k != UserKeyPrefix + key).ToList()) frosted.Remove(old);
+            key = key != null ? UserKeyPrefix + key : wallpaper is BitmapImage { UriSource: { } uri } ? uri.OriginalString : wallpaper.GetHashCode().ToString();
             if (!frosted.TryGetValue(key, out var blurred)) frosted[key] = blurred = Frost(wallpaper);
             Frosted = blurred; picture = new Size(wallpaper.PixelWidth, wallpaper.PixelHeight);
             Veil = veil;

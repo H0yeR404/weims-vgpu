@@ -20,10 +20,14 @@
      <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center" shell:WindowChrome.IsHitTestVisibleInChrome="True">
       <ComboBox ItemsSource="{Binding Machines}" SelectedItem="{Binding Selected}" DisplayMemberPath="Name" MinWidth="190" MaxWidth="320" SelectionChanged="MachineChanged" AutomationProperties.Name="{DynamicResource S18}" ToolTip="{DynamicResource S18}" IsEnabled="{Binding Available}"/>
       <Button Click="ImportVm" IsEnabled="{Binding Available}" Margin="8,0,0,0" AutomationProperties.Name="{DynamicResource S17}"><StackPanel Orientation="Horizontal"><w:Icon Data="{StaticResource IconImport}" Width="16" Height="16"/><TextBlock Text="{DynamicResource S17}" Margin="6,0,0,0" TextWrapping="NoWrap"/></StackPanel></Button>
-      <ListBox x:Name="ThemePicker" Style="{StaticResource Segmented}" SelectedValuePath="Tag" SelectionChanged="ChangeTheme" Margin="12,0,0,0" AutomationProperties.Name="{DynamicResource ThemeLabel}">
-       <ListBoxItem Tag="light" AutomationProperties.Name="{DynamicResource ThemeLight}"><StackPanel Orientation="Horizontal"><w:Icon Data="{StaticResource IconSun}" Width="15" Height="15"/><TextBlock Text="{DynamicResource ThemeLight}" Margin="6,0,0,0" TextWrapping="NoWrap"/></StackPanel></ListBoxItem>
-       <ListBoxItem Tag="dark" AutomationProperties.Name="{DynamicResource ThemeDark}"><StackPanel Orientation="Horizontal"><w:Icon Data="{StaticResource IconMoon}" Width="15" Height="15"/><TextBlock Text="{DynamicResource ThemeDark}" Margin="6,0,0,0" TextWrapping="NoWrap"/></StackPanel></ListBoxItem>
-      </ListBox>
+      <ComboBox x:Name="ThemePicker" SelectedValuePath="Tag" SelectionChanged="ChangeTheme" MinWidth="150" Margin="12,0,0,0" AutomationProperties.Name="{DynamicResource ThemeLabel}" ToolTip="{DynamicResource ThemeLabel}">
+       <ComboBoxItem Tag="light" Content="{DynamicResource ThemeLight}"/>
+       <ComboBoxItem Tag="dark" Content="{DynamicResource ThemeDark}"/>
+       <ComboBoxItem Tag="snow" Content="{DynamicResource ThemeSnow}"/>
+       <ComboBoxItem Tag="shadow" Content="{DynamicResource ThemeShadow}"/>
+       <ComboBoxItem Tag="custom" Content="{DynamicResource ThemeCustom}"/>
+      </ComboBox>
+      <Button x:Name="PictureButton" Click="ChangePicture" Visibility="Collapsed" Margin="8,0,0,0" AutomationProperties.Name="{DynamicResource ThemePicture}" ToolTip="{DynamicResource ThemePicture}"><w:Icon Data="{StaticResource IconPicture}" Width="16" Height="16"/></Button>
      </StackPanel>
     </DockPanel>
    </w:GlassPanel>
@@ -51,8 +55,8 @@
       </StackPanel>
      </Grid>
     </w:GlassPanel>
-    <DockPanel Grid.Column="2" MaxWidth="584" HorizontalAlignment="Left">
-     <Border x:Name="RuntimeBanner" DockPanel.Dock="Top" Visibility="Collapsed" Background="{DynamicResource PrimaryFill}" BorderBrush="{DynamicResource PrimaryEdge}" BorderThickness="1" CornerRadius="20" Padding="20,14" Margin="4,0,16,14"><DockPanel>
+    <DockPanel Grid.Column="2">
+     <Border x:Name="RuntimeBanner" DockPanel.Dock="Top" Width="564" HorizontalAlignment="Left" Visibility="Collapsed" Background="{DynamicResource PrimaryFill}" BorderBrush="{DynamicResource PrimaryEdge}" BorderThickness="1" CornerRadius="20" Padding="20,14" Margin="4,0,16,14"><DockPanel>
       <Button x:Name="RuntimeBannerButton" DockPanel.Dock="Right" Content="{DynamicResource RuntimeBannerAction}" Click="PrepareEnvironment" IsEnabled="{Binding Available}" Margin="16,0,0,0" VerticalAlignment="Center"/>
       <StackPanel VerticalAlignment="Center"><TextBlock x:Name="RuntimeBannerTitle" Foreground="{DynamicResource OnAccent}" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"/><TextBlock x:Name="RuntimeBannerText" Foreground="{DynamicResource OnAccent}" TextWrapping="Wrap" Margin="0,2,0,0" AutomationProperties.LiveSetting="Assertive"/></StackPanel>
      </DockPanel></Border>

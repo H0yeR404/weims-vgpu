@@ -237,6 +237,10 @@
  <sys:String x:Key="ThemeLabel">Appearance</sys:String>
  <sys:String x:Key="ThemeLight">Light</sys:String>
  <sys:String x:Key="ThemeDark">Dark</sys:String>
+ <sys:String x:Key="ThemeSnow">Snow</sys:String>
+ <sys:String x:Key="ThemeShadow">Shadow</sys:String>
+ <sys:String x:Key="ThemeCustom">Custom picture</sys:String>
+ <sys:String x:Key="ThemePicture">Choose another background picture</sys:String>
 <sys:String x:Key="G1">GUEST TOOLS</sys:String>
 <sys:String x:Key="G2">Enable Guest Tools integration for this VM</sys:String>
 <sys:String x:Key="G3">Shares the clipboard with macOS while this VM's window is in front, and the folders chosen below while the VM runs. Weims Guest Tools must be installed and running in macOS. Nothing is added to the QEMU command line, so this can be switched while the VM runs.</sys:String>

@@ -176,16 +176,45 @@ internal static class Program
             Shot(english, Path.Combine(output,"zh-runtime-simple.png"));
             Check(enModel.Selected!.SshPortInput == "unsaved-invalid-port", "language change preserves unsaved invalid field text");
             var theme = (System.Windows.Controls.Primitives.Selector)english.FindName("ThemePicker");
-            Check(Equals(theme.SelectedValue, "light") && theme.Items.Count == 2, "light appearance is the default, of the two the switch offers");
-            Check(Backdrop.Frosted != null && Descendants(english).OfType<GlassPanel>().Count() >= 4 && ((ImageBrush)((Grid)english.FindName("Stage")).Background).ImageSource is System.Windows.Media.Imaging.BitmapImage { UriSource: var snow } && snow.OriginalString.EndsWith("snow.jpg"), "the light appearance lays frosted panels over the snow picture");
-            string IconName(Window w) => w.Icon is System.Windows.Media.Imaging.BitmapFrame { Decoder: System.Windows.Media.Imaging.IconBitmapDecoder { Frames.Count: > 4 } } frame ? Path.GetFileName(frame.ToString()) : "";
-            Check(IconName(english) == "weims.ico", "the light appearance gives the window the light icon, all sizes of it");
-            theme.SelectedValue = "dark"; Pump();
-            Check(IconName(english) == "weims-dark.ico", "the dark appearance gives the open window the dark icon");
+            Check(Equals(theme.SelectedValue, "light") && ((ComboBox)theme).Items.Cast<ComboBoxItem>().Select(i => (string)i.Tag).SequenceEqual(App.Themes), "Light is the default, of the five appearances the picker offers");
+            var stage = (Grid)english.FindName("Stage"); var pictureButton = (Button)english.FindName("PictureButton");
             Color BrushColor(Brush brush) => ((SolidColorBrush)brush).Color;
-            Check(BrushColor(english.Background) == Color.FromRgb(0x21,0x1E,0x2D), "dark palette applied to the existing window immediately");
-            Check(((ImageBrush)((Grid)english.FindName("Stage")).Background).ImageSource is System.Windows.Media.Imaging.BitmapImage { UriSource: var shadow } && shadow.OriginalString.EndsWith("shadow.jpg") && Backdrop.Frosted != null, "the dark appearance is the shadow picture, frosted behind the panels");
-            Check(File.ReadAllText(Path.Combine(enModel.DataDirectory, "theme.txt")) == "dark", "appearance selection saved");
+            Check(Backdrop.Frosted == null && Descendants(english).OfType<GlassPanel>().Count() >= 4 && stage.Background is SolidColorBrush { Color: var lightCanvas } && lightCanvas == Color.FromRgb(0xF8,0xF8,0xF8) && BrushColor((Brush)app.FindResource("Card")) == Colors.White && BrushColor((Brush)app.FindResource("Accent")) == Color.FromRgb(0x00,0x5F,0xB8), "Light keeps the panels, plain, in VS Code's light colours, with no picture");
+            string IconName(Window w) => w.Icon is System.Windows.Media.Imaging.BitmapFrame { Decoder: System.Windows.Media.Imaging.IconBitmapDecoder { Frames.Count: > 4 } } frame ? Path.GetFileName(frame.ToString()) : "";
+            Check(IconName(english) == "weims.ico" && !app.IsDark, "the light appearance gives the window the light icon, all sizes of it");
+            Check(pictureButton.Visibility == Visibility.Collapsed, "the picture button is there only with a custom picture");
+            theme.SelectedValue = "snow"; Pump();
+            Check(stage.Background is ImageBrush { ImageSource: BitmapImage { UriSource: var snow } } && snow.OriginalString.EndsWith("snow.jpg") && Backdrop.Frosted != null && !app.IsDark && IconName(english) == "weims.ico", "Snow lays frosted panels over the snow picture, with the light icon");
+            theme.SelectedValue = "shadow"; Pump();
+            Check(stage.Background is ImageBrush { ImageSource: BitmapImage { UriSource: var shadow } } && shadow.OriginalString.EndsWith("shadow.jpg") && Backdrop.Frosted != null && app.IsDark && IconName(english) == "weims-dark.ico", "Shadow is the shadow picture, frosted, with the dark icon");
+            Check(CustomBackground.Brightness(new BitmapImage(new Uri("pack://application:,,,/Weims.Manager;component/Assets/snow.jpg"))) > 0.5 && CustomBackground.Brightness(new BitmapImage(new Uri("pack://application:,,,/Weims.Manager;component/Assets/shadow.jpg"))) < 0.5, "the brightness test reads the snow picture as light and the shadow picture as dark");
+            // A custom picture: refused where it is not one, kept as a copy, its glass chosen by its brightness.
+            string Picture(string name, Color color, int width = 64, int height = 48)
+            {
+                var pixels = new byte[width * height * 4];
+                for (int i = 0; i < pixels.Length; i += 4) { pixels[i] = color.B; pixels[i + 1] = color.G; pixels[i + 2] = color.R; pixels[i + 3] = 255; }
+                var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, pixels, width * 4)));
+                var file = Path.Combine(output, name); using (var stream = File.Create(file)) encoder.Save(stream); return file;
+            }
+            var notPicture = Path.Combine(output, "not-a-picture.png"); File.WriteAllText(notPicture, "not a picture");
+            bool refused = false; try { CustomBackground.Import(notPicture, enModel.DataDirectory); } catch (InvalidDataException) { refused = true; }
+            Check(refused && !File.Exists(CustomBackground.PathIn(enModel.DataDirectory)), "a file that is not a picture is refused and nothing is kept");
+            var darkPicture = Picture("dark-picture.png", Color.FromRgb(0x20, 0x22, 0x30));
+            CustomBackground.Import(darkPicture, enModel.DataDirectory); File.Delete(darkPicture);
+            theme.SelectedValue = "custom"; Pump();
+            Check(app.Theme == "custom" && app.IsDark && stage.Background is ImageBrush { ImageSource: BitmapSource { PixelWidth: 64 } } && Backdrop.Frosted != null && IconName(english) == "weims-dark.ico" && BrushColor((Brush)app.FindResource("Base")) == Color.FromRgb(0x21,0x1E,0x2D), "a dark custom picture, kept after its file is gone, gets Shadow's glass and the dark icon");
+            Check(File.ReadAllText(Path.Combine(enModel.DataDirectory, App.ThemeFile)) == "custom" && pictureButton.Visibility == Visibility.Visible, "the custom appearance is saved and shows the picture button");
+            Shot(english, Path.Combine(output, "custom-dark-picture.png"));
+            CustomBackground.Import(Picture("light-picture.png", Color.FromRgb(0xE8, 0xEE, 0xF6)), enModel.DataDirectory); app.ApplyTheme("custom"); Pump();
+            Check(!app.IsDark && IconName(english) == "weims.ico" && BrushColor((Brush)app.FindResource("Base")) == Color.FromRgb(0xEF,0xF1,0xF8) && stage.Background is ImageBrush { ImageSource: BitmapSource { PixelWidth: 64 } }, "a light custom picture gets Snow's glass and the light icon");
+            Check(CustomBackground.Decode(File.ReadAllBytes(Picture("wide-picture.png", Colors.Gray, 4000, 10)), "wide").Image.PixelWidth == CustomBackground.MaxSide, "a picture wider than the limit is shown smaller");
+            File.WriteAllText(CustomBackground.PathIn(enModel.DataDirectory), "broken"); app.LoadTheme(enModel.DataDirectory); Pump();
+            Check(app.Theme == "light" && Backdrop.Frosted == null, "a saved picture that cannot be read falls back to Light");
+            File.Delete(CustomBackground.PathIn(enModel.DataDirectory));
+            theme.SelectedValue = "dark"; Pump();
+            Check(IconName(english) == "weims-dark.ico" && app.IsDark && Backdrop.Frosted == null && stage.Background is SolidColorBrush, "the dark appearance gives the open window the dark icon, with no picture");
+            Check(BrushColor(english.Background) == Color.FromRgb(0x18,0x18,0x18) && BrushColor((Brush)app.FindResource("Card")) == Color.FromRgb(0x1F,0x1F,0x1F) && BrushColor((Brush)app.FindResource("Accent")) == Color.FromRgb(0x00,0x78,0xD4), "Dark is VS Code's dark colours, applied to the existing window immediately");
+            Check(File.ReadAllText(Path.Combine(enModel.DataDirectory, App.ThemeFile)) == "dark" && pictureButton.Visibility == Visibility.Collapsed, "appearance selection saved");
             Check(enModel.Page == 4 && enModel.Selected!.SshPortInput == "unsaved-invalid-port", "theme switch preserves current page and unsaved edits");
             Check(ReferenceEquals(english.DataContext, enModel), "theme switch keeps existing view model");
             var themeBottom = theme.TranslatePoint(new Point(0, theme.ActualHeight), english);
@@ -194,7 +223,8 @@ internal static class Program
             var languageTop = language.TranslatePoint(new Point(0, 0), english);
             Check(themeBottom.Y < english.ActualHeight && navigationBottom.Y < languageTop.Y, "appearance and navigation fit minimum window height");
             language.SelectedIndex = 1; Pump();
-            Check(app.Theme == "dark" && BrushColor(english.Background) == Color.FromRgb(0x21,0x1E,0x2D), "language switch does not reset dark appearance");
+            Check(app.Theme == "dark" && BrushColor(english.Background) == Color.FromRgb(0x18,0x18,0x18), "language switch does not reset dark appearance");
+            Check(Equals(((ComboBox)theme).SelectionBoxItem, "Dark"), "the appearance picker shows its choice in the new language");
             for (int i=0;i<7;i++) { enModel.Page=i; Pump(); Shot(english,Path.Combine(output,$"dark-page-{i}.png")); }
             enModel.Page=2; Pump();
             Check(Descendants(english).OfType<TextBlock>().Any(t=>t.Text=="GUEST TOOLS") && Equals(((CheckBox)english.FindName("IntegrationEnabled")).Content,"Enable Guest Tools integration for this VM") && Equals(((Button)english.FindName("PairButton")).Content,"Pair Guest Tools…"), "Guest Tools section is present in English");
@@ -237,20 +267,23 @@ internal static class Program
             Check(Descendants(darkWizard).OfType<CheckBox>().All(c=>BrushColor(c.Foreground)==BrushColor((Brush)app.FindResource("Ink"))), "wizard switches use dark foreground");
             Shot(darkWizard,Path.Combine(output,"dark-recovery-wizard.png"));
             theme.SelectedValue="light"; Pump();
-            Check(BrushColor(english.Background)==Color.FromRgb(0xEF,0xF1,0xF8) && BrushColor(darkWizard.Background)==BrushColor(english.Background), "switching back updates all open windows");
+            Check(BrushColor(english.Background)==Color.FromRgb(0xF8,0xF8,0xF8) && BrushColor(darkWizard.Background)==BrushColor(english.Background), "switching back updates all open windows");
             Check(IconName(english)=="weims.ico" && IconName(darkWizard)=="weims.ico", "switching back gives all open windows the light icon");
             darkWizard.Close();
             theme.SelectedValue="dark"; Pump(); app.ApplyTheme("light"); app.LoadTheme(enModel.DataDirectory); Pump();
             Check(app.Theme=="dark", "persisted dark preference reloads");
             theme.SelectedValue="light"; Pump();
-            File.WriteAllText(Path.Combine(enModel.DataDirectory,"theme.txt"),"unknown"); app.LoadTheme(enModel.DataDirectory);
+            File.WriteAllText(Path.Combine(enModel.DataDirectory,App.ThemeFile),"unknown"); app.LoadTheme(enModel.DataDirectory);
             Check(app.Theme=="light", "unknown saved theme falls back to light");
+            File.Delete(Path.Combine(enModel.DataDirectory,App.ThemeFile)); File.WriteAllText(Path.Combine(enModel.DataDirectory,"theme.txt"),"dark"); app.LoadTheme(enModel.DataDirectory);
+            Check(app.Theme=="light" && !app.IsDark, "an appearance saved by 1.3.0 or before (theme.txt) is not read: everyone starts again on Light");
+            File.Delete(Path.Combine(enModel.DataDirectory,"theme.txt"));
             language.SelectedIndex = 1; Pump();
             Check(english.Title == "Weims · Virtual Machine Manager", "switch back to English without reopening window");
             // Shut down now asks in a card of the Manager's own: its theme, its language, its rounded corners.
             ConfirmDialog Question() { var q = MainWindow.ShutdownNowQuestion; var d = new ConfirmDialog(q.Heading, q.Body, q.Confirm, q.Cancel) { Owner = english }; d.Show(); Pump(); return d; }
             var ask = Question(); var card = (Border)ask.FindName("Card");
-            Check(BrushColor(card.Background) == BrushColor((Brush)app.FindResource("PopupFill")) && BrushColor(card.Background) == Color.FromRgb(0xF7,0xF9,0xFE) && card.CornerRadius.TopLeft >= 12 && ask.WindowStyle == WindowStyle.None && ask.AllowsTransparency, "shut-down-now question is a rounded card in the light theme");
+            Check(BrushColor(card.Background) == BrushColor((Brush)app.FindResource("PopupFill")) && BrushColor(card.Background) == Color.FromRgb(0xF8,0xF8,0xF8) && card.CornerRadius.TopLeft >= 12 && ask.WindowStyle == WindowStyle.None && ask.AllowsTransparency, "shut-down-now question is a rounded card in the light theme");
             Check(Equals(((Button)ask.FindName("CancelButton")).Content, "Cancel") && Equals(((Button)ask.FindName("ConfirmButton")).Content, "Shut down now") && ((TextBlock)ask.FindName("Heading")).Text == "Shut macOS down now?", "shut-down-now question speaks the Manager's English");
             Check(FocusManager.GetFocusedElement(ask) == ask.FindName("CancelButton") && ((Button)ask.FindName("CancelButton")).IsCancel, "Cancel has the focus, and Esc cancels");
             Shot(ask, Path.Combine(output,"en-light-shutdown-now.png"));
@@ -259,7 +292,7 @@ internal static class Program
             Check(((Button)notice.FindName("CancelButton")).Visibility == Visibility.Collapsed && ((Button)notice.FindName("ConfirmButton")) is { IsDefault: true, IsCancel: true } && FocusManager.GetFocusedElement(notice) == notice.FindName("ConfirmButton"), "a notice is the same card with one button, which Enter and Esc press");
             Shot(notice, Path.Combine(output,"en-light-notice.png")); notice.Close();
             theme.SelectedValue="dark"; Pump();
-            Check(BrushColor(card.Background) == BrushColor((Brush)app.FindResource("PopupFill")) && BrushColor(card.Background) == Color.FromRgb(0x26,0x21,0x31), "an open question follows the dark theme");
+            Check(BrushColor(card.Background) == BrushColor((Brush)app.FindResource("PopupFill")) && BrushColor(card.Background) == Color.FromRgb(0x20,0x20,0x20), "an open question follows the dark theme");
             ask.Close(); language.SelectedIndex = 0; Pump();
             ask = Question();
             Check(Equals(((Button)ask.FindName("CancelButton")).Content, "取消") && Equals(((Button)ask.FindName("ConfirmButton")).Content, "立即关机") && ((TextBlock)ask.FindName("Heading")).Text.Contains("立即关机"), "shut-down-now question speaks the Manager's Chinese");
@@ -345,7 +378,7 @@ internal static class Program
             Check(Descendants(englishWizard).OfType<Expander>().All(e => !e.IsExpanded), "advanced boot fields collapsed");
             Check(englishWizard.Title == "Weims · Recovery Setup", "English recovery wizard title");
             Shot(englishWizard, Path.Combine(output,"en-recovery-wizard.png")); englishWizard.Close(); english.Close();
-            File.WriteAllText(Path.Combine(output,"result.txt"),$"{checks} WPF UI contract checks passed. Both languages, both themes, seven pages, minimum window and recovery wizard rendered.");
+            File.WriteAllText(Path.Combine(output,"result.txt"),$"{checks} WPF UI contract checks passed. Three languages, five appearances, seven pages, minimum window and recovery wizard rendered.");
             Console.WriteLine($"{checks} WPF UI checks passed."); app.Shutdown(); return 0;
         }
         catch(Exception e) { File.WriteAllText(Path.Combine(output,"error.txt"),e.ToString()); Console.Error.WriteLine(e); app.Shutdown(); return 1; }

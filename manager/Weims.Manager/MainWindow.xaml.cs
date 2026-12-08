@@ -23,7 +23,7 @@ public partial class MainWindow : Window
         vm = model;
         var app = (App)Application.Current; app.LoadTheme(vm.DataDirectory);
         InitializeComponent(); DataContext = vm; LanguagePicker.SelectedIndex = PickerIndex(Text.Current);
-        ThemePicker.SelectedValue = app.Theme;
+        ShowThemeChoice();
         ChannelPicker.SelectedValue = ReleaseChannel.Read(vm.DataDirectory, VersionNumber);
         AutoUpdateCheck.IsChecked = AutomaticUpdateCheck.Enabled(vm.DataDirectory);
         updateTimer.Tick += async (_, _) => await CheckUpdatesQuietly();

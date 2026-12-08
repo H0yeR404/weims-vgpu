@@ -237,6 +237,10 @@
  <sys:String x:Key="ThemeLabel">外観</sys:String>
  <sys:String x:Key="ThemeLight">ライト</sys:String>
  <sys:String x:Key="ThemeDark">ダーク</sys:String>
+ <sys:String x:Key="ThemeSnow">Snow</sys:String>
+ <sys:String x:Key="ThemeShadow">Shadow</sys:String>
+ <sys:String x:Key="ThemeCustom">カスタム画像</sys:String>
+ <sys:String x:Key="ThemePicture">別の背景画像を選択</sys:String>
 <sys:String x:Key="G1">GUEST TOOLS</sys:String>
 <sys:String x:Key="G2">この VM で Guest Tools との連携を有効にする</sys:String>
 <sys:String x:Key="G3">この VM のウィンドウが前面にある間は macOS とクリップボードを共有し、VM の実行中は下で選んだフォルダーを共有します。macOS に Weims Guest Tools がインストールされ、実行されている必要があります。QEMU のコマンドラインには何も追加しないため、VM の実行中でも切り替えられます。</sys:String>

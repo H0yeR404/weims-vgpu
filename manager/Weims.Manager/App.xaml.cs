@@ -9,7 +9,18 @@ namespace Weims.Manager;
 public partial class App : Application
 {
     public bool CreateStartupWindow { get; set; } = true;
+    /// <summary>The appearances, as ThemeFile names them: Light (the default) and Dark are plain, in VS Code's default
+    /// colours; Snow and Shadow are frosted glass over their pictures; Custom is glass over the user's own picture.</summary>
+    public static readonly string[] Themes = ["light", "dark", "snow", "shadow", "custom"];
     public string Theme { get; private set; } = "light";
+    /// <summary>
+    /// The saved appearance. Not theme.txt, which 1.3.0 and before wrote and which is left unread: there Light and Dark
+    /// were the snow and shadow pictures. After this update everyone starts on the plain Light and chooses again.
+    /// </summary>
+    public const string ThemeFile = "appearance.txt";
+    /// <summary>Whether the appearance in use is dark: the title bar, the icon and the shortcuts follow this.</summary>
+    public bool IsDark { get; private set; }
+    string? themeDirectory;
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
     protected override void OnStartup(StartupEventArgs e)
@@ -45,7 +56,8 @@ public partial class App : Application
     }
     public void LoadTheme(string dataDirectory)
     {
-        var file = Path.Combine(dataDirectory, "theme.txt");
+        themeDirectory = dataDirectory;
+        var file = Path.Combine(dataDirectory, ThemeFile);
         string choice = "light";
         try { if (File.Exists(file)) choice = File.ReadAllText(file).Trim(); }
         catch (IOException) { }
@@ -54,10 +66,22 @@ public partial class App : Application
     }
     public void ApplyTheme(string choice)
     {
-        Theme = choice == "dark" ? "dark" : "light";
-        var palette = new ResourceDictionary { Source = new Uri("pack://application:,,,/Weims.Manager;component/Themes/" + (Theme == "dark" ? "Dark" : "Light") + ".xaml", UriKind.Absolute) };
+        // The custom appearance needs its picture; without one that can be read it is the default.
+        var picture = choice == "custom" ? CustomBackground.Load(themeDirectory) : null;
+        Theme = Array.IndexOf(Themes, choice) >= 0 && (choice != "custom" || picture != null) ? choice : "light";
+        // The user's picture takes the glass of Snow or of Shadow, whichever its brightness reads better under.
+        string paletteName = Theme switch { "dark" => "Dark", "snow" => "Snow", "shadow" => "Shadow", "custom" => picture!.Dark ? "Shadow" : "Snow", _ => "Light" };
+        IsDark = paletteName is "Dark" or "Shadow";
+        var palette = new ResourceDictionary { Source = new Uri("pack://application:,,,/Weims.Manager;component/Themes/" + paletteName + ".xaml", UriKind.Absolute) };
         foreach (var key in palette.Keys) Resources.Remove(key);
         Resources.MergedDictionaries[1] = palette;
+        var wallpaper = palette["WallpaperImage"] as System.Windows.Media.Imaging.BitmapSource;
+        string? wallpaperKey = null;
+        if (picture != null)
+        {
+            wallpaper = picture.Image; wallpaperKey = picture.Key;
+            Resources["Wallpaper"] = new ImageBrush(picture.Image) { Stretch = Stretch.UniformToFill, AlignmentX = AlignmentX.Right, AlignmentY = AlignmentY.Top };
+        }
         if (SystemParameters.HighContrast)
         {
             // No picture and no glass: the system's own colours, plain.
@@ -73,9 +97,9 @@ public partial class App : Application
             Resources["OnDanger"] = SystemColors.HighlightTextBrush;
             Backdrop.Use(null, null);
         }
-        else Backdrop.Use(palette["WallpaperImage"] as System.Windows.Media.Imaging.BitmapSource, palette["Veil"] as LinearGradientBrush);
+        else Backdrop.Use(wallpaper, palette["Veil"] as LinearGradientBrush, wallpaperKey);
         // The windows' icon (title bar, taskbar, Alt+Tab) is the appearance's: windows take it as {DynamicResource AppIcon}.
-        Resources["AppIcon"] = Theme == "dark" ? darkIcon.Value : lightIcon.Value;
+        Resources["AppIcon"] = IsDark ? darkIcon.Value : lightIcon.Value;
         foreach (Window window in Windows) ApplyTitleBar(window);
     }
     // BitmapFrame of the whole .ico, so that Windows picks the right size for each place.
@@ -84,7 +108,7 @@ public partial class App : Application
     /// Gives the app's shortcuts (Start menu, desktop, taskbar pins) the appearance's icon; see ShortcutIcons.
     public void SyncShortcutIcons()
     {
-        if (Environment.ProcessPath is { } exe) ShortcutIcons.Sync(exe, Theme == "dark", ShortcutIcons.Known());
+        if (Environment.ProcessPath is { } exe) ShortcutIcons.Sync(exe, IsDark, ShortcutIcons.Known());
     }
     [DllImport("dwmapi.dll")]
     static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
@@ -92,7 +116,7 @@ public partial class App : Application
     {
         var handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
         if (handle == IntPtr.Zero) return;
-        int dark = Theme == "dark" && !SystemParameters.HighContrast ? 1 : 0;
+        int dark = IsDark && !SystemParameters.HighContrast ? 1 : 0;
         _ = DwmSetWindowAttribute(handle, 20, ref dark, sizeof(int));
     }
     void SystemAppearanceChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
