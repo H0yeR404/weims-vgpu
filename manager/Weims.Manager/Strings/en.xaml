@@ -204,7 +204,7 @@
 <sys:String x:Key="S200">Advanced · bring your own boot files</sys:String>
 <sys:String x:Key="S201">Use my boot files and ports instead of automatic preparation</sys:String>
 <sys:String x:Key="S202">After preparation, start recovery and install macOS in its own window.</sys:String>
-<sys:String x:Key="S203">1.3.0 · Keep backups of important data.</sys:String>
+<sys:String x:Key="S203">1.3.1 · Keep backups of important data.</sys:String>
  <sys:String x:Key="UpdateTitle">Software updates</sys:String>
  <sys:String x:Key="UpdateCheck">Check for updates</sys:String>
  <sys:String x:Key="UpdateAuto">Check for updates automatically</sys:String>
@@ -217,14 +217,12 @@
  <sys:String x:Key="UpdateInstall">Update now</sys:String>
  <sys:String x:Key="UpdateNotes">Release notes</sys:String>
  <sys:String x:Key="UpdateHelp">Downloads from the official GitHub repository and verifies SHA256 before installing. Close all VMs before installation. The manager will restart. Portable copies install into the per-user Weims Manager folder; VM disks and runtime paths are preserved.</sys:String>
- <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.3.0
+ <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.3.1
 
-• A new look: frosted glass over a snow picture (Light) or a shadow one (Dark), switched at the top right. The app&apos;s icon follows it. Manager&apos;s questions and notices are its own cards now.
-• Overview → Live performance: CPU, GPU, memory and frame rate of the running VM, once a second.
-• Japanese, beside English and Simplified Chinese.
-• Shut down now: macOS shuts down at once, without asking about unsaved documents.
-• Manager checks for updates by itself; a red dot beside Software updates points out a new version.
-• Runtime 1.3.0 is built on the current upstream Reims vGPU. Shut down now and the frame rate need it: shut down your VMs and click Update runtime now.</sys:String>
+• Five appearances in the picker at the top right: Light, the default, and Dark, in the colours of VS Code&apos;s default themes and without a picture; Snow and Shadow, the frosted glass over the two pictures of 1.3.0; and Custom picture, the glass over a picture of your own.
+• After this update Manager starts on Light: choose your appearance again at the top right.
+• The pages&apos; scroll bars are at the right edge of the window.
+• The runtime stays at 1.3.0; it needs no update.</sys:String>
  <sys:String x:Key="RuntimeWelcome">Let Weims handle the setup</sys:String>
  <sys:String x:Key="RuntimeAutomatic">Weims downloads the required components, verifies them, and saves every path for you. No manual file selection is needed.</sys:String>
  <sys:String x:Key="RuntimeComponents">Virtual machine components</sys:String>

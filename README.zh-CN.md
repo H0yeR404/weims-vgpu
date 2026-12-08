@@ -20,17 +20,22 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
-[下载](https://github.com/H0yeR404/weims-vgpu/releases/latest) · [快速开始](#windows-快速开始--130) · [Guest Tools](#guest-tools剪贴板文件和共享文件夹) · [从源码构建](#从源码构建) · [测试环境](#本机测试环境)
+[下载](https://github.com/H0yeR404/weims-vgpu/releases/latest) · [快速开始](#windows-快速开始--131) · [Guest Tools](#guest-tools剪贴板文件和共享文件夹) · [从源码构建](#从源码构建) · [测试环境](#本机测试环境)
 
 </div>
 
-> 最新正式版：**1.3.0** — 全新的磨砂玻璃管理器，分浅色和深色，图标随之切换；实时显示运行中虚拟机的 CPU、GPU、内存和帧率；支持日语；立即关机；自动检查更新；运行组件换到上游 Reims vGPU 的当前版本。[下载](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.3.0)
+> 最新正式版：**1.3.1** — 外观有五种：浅色和深色用 VS Code 默认主题的配色，没有背景图；Snow 和 Shadow 是 1.3.0 那两张插画上的磨砂玻璃；还可以用自己的图片做背景。更新后所有人的外观都回到浅色。[下载](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.3.1)
 
 ![macOS Tahoe on Windows](docs/images/macos-tahoe.png)
 
 <p align="center">
 <img src="docs/images/manager-light.webp" width="49%" alt="Weims Manager 浅色外观">
 <img src="docs/images/manager-dark.webp" width="49%" alt="Weims Manager 深色外观">
+</p>
+
+<p align="center">
+<img src="docs/images/manager-snow.webp" width="49%" alt="Weims Manager Snow 外观">
+<img src="docs/images/manager-shadow.webp" width="49%" alt="Weims Manager Shadow 外观">
 </p>
 
 ## 功能一览
@@ -44,9 +49,9 @@
 | **Mac 机型** | 虚拟机可以是 iMac（27 英寸，2020）或 MacBook Pro（16 英寸，2019）。 |
 | **命令行** | Manager 能做的事，`Weims.Cli.exe` 都能做。 |
 | **实时监控** | 每秒显示运行中虚拟机的 CPU、GPU、内存和帧率。 |
-| **浅色与深色** | 雪景或暗色插画上的磨砂玻璃界面，可用英文、简体中文或日语。 |
+| **五种外观** | VS Code 配色的浅色和深色、插画上的 Snow 和 Shadow，或你自己的图片；可用英文、简体中文或日语。 |
 
-## Windows 快速开始 · 1.3.0
+## Windows 快速开始 · 1.3.1
 
 > 交互软件仍在开发中。本机已验证自动准备并进入 Tahoe 恢复界面，尚未验证从全新安装到桌面的完整流程。
 
@@ -56,7 +61,7 @@
 
 ### 安装并创建虚拟机
 
-1. 从[正式发布页面](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.3.0)下载 `Weims-Manager-1.3.0-Setup-x64.exe`，或解压便携 ZIP。安装包与应用均带有 Weims 图标。安装到正式版 Weims Manager 应用目录。默认英文和浅色外观；外观在右上角切换，语言在侧栏底部切换，都立即生效。
+1. 从[正式发布页面](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.3.1)下载 `Weims-Manager-1.3.1-Setup-x64.exe`，或解压便携 ZIP。安装包与应用均带有 Weims 图标。安装到正式版 Weims Manager 应用目录。默认英文和浅色外观；外观在右上角切换，语言在侧栏底部切换，都立即生效。
 2. 打开 **Weims Manager → 创建虚拟机**，选择新目录、名称和容量（默认 **200 GiB**）。保留从 Apple 自动下载 Tahoe 恢复镜像，也可选择已有的兼容 `BaseSystem.dmg` / `.img`。不支持完整 ISO 或 ARM macOS。
 3. 点击**创建**：自动准备 PowerShell、QEMU/Reims，下载并验证 Apple 恢复镜像，生成具有独立机器身份的 OpenCore，准备 OVMF、配套显卡驱动和 ROM，转换恢复镜像并创建空白磁盘。无需手动操作 WSL、编辑 EFI、复制固件或输入 SMC 密钥。已有目标目录会被拒绝；稀疏磁盘容量不代表已预留实际空间。
 4. 启动虚拟机，在 OpenCore 中选择恢复项（隐藏时按**空格**）。进入**磁盘工具 → 显示所有设备**，按容量辨认并仅抹掉**新建的空白系统磁盘**，格式选择 **GUID 分区图 / APFS**。不要抹掉恢复盘或 OpenCore 盘。
@@ -85,13 +90,13 @@ macOS 会把虚拟机当作 iMac（27 英寸，2020），使用本版本的运�
 
 已有的虚拟机直接将其实际 `state/config.json` 传给 `start`，不要重新创建磁盘。用早先版本创建的虚拟机，第一次启动时会重新制作引导镜像，换上当前运行组件的图形驱动，Mac 身份保持不变；原镜像保留在旁边，名为 `OpenCore.img.previous`。当前设置尚无运行环境时先执行 `setup`。GUI 与 CLI 共用设置目录：优先使用更新器保留的自定义目录；否则复用已有的 `%LOCALAPPDATA%\Weims\Manager-Preview`，全新正式版使用 `%LOCALAPPDATA%\Weims\Manager`。可通过 `--data-dir` 指定其他目录。不要重复启动同一磁盘。`shutdown` 请求 macOS 退出所有应用并关机，有未保存的文档时 macOS 会先询问；客户机关机后 QEMU 自动退出。`stop` 只用于 1.1.0 及更早版本启动、关机后仍残留的 QEMU。
 
-[1.3.0 发布说明](https://github.com/H0yeR404/weims-vgpu/blob/v1.3.0/docs/release-1.3.0.zh-CN.md)。本版配套运行组件 1.3.0，基于上游 Reims vGPU 的当前版本构建。升级后请关闭虚拟机，点击管理器顶部的**立即更新运行组件**：立即关机和实时监控里的帧率需要新的运行组件。早于 1.2.0 的运行组件必须更新，更新之前虚拟机无法启动。
+[1.3.1 发布说明](https://github.com/H0yeR404/weims-vgpu/blob/v1.3.1/docs/release-1.3.1.zh-CN.md)。本版配套运行组件 1.3.0，基于上游 Reims vGPU 的当前版本构建，与 1.3.0 相同。从更早的版本升级后请关闭虚拟机，点击管理器顶部的**立即更新运行组件**：立即关机和实时监控里的帧率需要新的运行组件。早于 1.2.0 的运行组件必须更新，更新之前虚拟机无法启动。
 
 ## 外观、语言与软件更新
 
-在管理器右上角选择**浅色**或**深色**：浅色是覆在雪景插画上的磨砂玻璃面板，深色覆在暗色插画上。当前窗口与已打开的安装向导立即生效，选择会保存，无需重启，也不会丢失未保存的配置。应用图标随外观切换：默认浅色，选深色后为深色，窗口、任务栏以及 Weims 的开始菜单、桌面快捷方式和任务栏固定项都一样。Windows 高对比度设置优先，此时显示系统配色，不显示插画。默认语言仍为英文。英文、简体中文和日语可在侧栏底部即时切换，管理器给出的提示也随之切换。
+在管理器右上角选择外观。**浅色**（默认）和**深色**是不带图片的面板，用 VS Code 默认浅色和深色主题的配色。**Snow** 和 **Shadow** 是覆在雪景插画和暗色插画上的磨砂玻璃面板。**自定义图片**让你选一张自己的图片（JPEG、PNG、BMP、GIF、TIFF 或 WebP，不超过 64 MB），按图片的明暗盖上 Snow 或 Shadow 的玻璃；下拉框旁边的按钮可以换图。管理器会保存一份图片副本，原图移走或删掉都没关系。更新到 1.3.1 后外观会回到浅色一次，请重新选择。当前窗口与已打开的安装向导立即生效，选择会保存，无需重启，也不会丢失未保存的配置。应用图标随外观切换：深色、Shadow 和偏暗的自定义图片用深色图标，其余用浅色图标，窗口、任务栏以及 Weims 的开始菜单、桌面快捷方式和任务栏固定项都一样。Windows 高对比度设置优先，此时显示系统配色，不显示图片。默认语言仍为英文。英文、简体中文和日语可在侧栏底部即时切换，管理器给出的提示也随之切换。
 
-打开 **软件更新 → 检查更新**，查看更新说明后点击 **一键更新**。软件下载官方安装包并校验 SHA256。安装前需关闭所有 QEMU 虚拟机和其他 Manager 窗口；只有软件升级需要重启管理器。1.1.0 及之后的版本可通过现有更新器升级到 1.3.0，预览版也会收到它；1.0.1 用户需手动下载安装一次。
+打开 **软件更新 → 检查更新**，查看更新说明后点击 **一键更新**。软件下载官方安装包并校验 SHA256。安装前需关闭所有 QEMU 虚拟机和其他 Manager 窗口；只有软件升级需要重启管理器。1.1.0 及之后的版本可通过现有更新器升级到 1.3.1，预览版也会收到它；1.0.1 用户需手动下载安装一次。
 
 **更新频道**决定检查更新时会收到什么：**正式版**只收到正式版，**预览版和正式版**两种都收到。没有选过时，正式版管理器在正式版频道，预览版管理器在预览版频道。预览版以 Weims Manager Preview 的名字安装，与正式版并存，共用同一份设置。从预览版频道换回正式版频道不会降级：已装的预览版会保留到出现比它新的正式版为止。
 

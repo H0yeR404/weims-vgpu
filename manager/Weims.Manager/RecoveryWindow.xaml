@@ -3,7 +3,7 @@
   <Rectangle Fill="{DynamicResource Veil}" IsHitTestVisible="False"/>
   <Grid Margin="26,22,26,20"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
    <StackPanel Margin="4,0,16,12" Width="580" HorizontalAlignment="Left"><TextBlock Text="{DynamicResource ControlCenter}" Style="{StaticResource Eyebrow}"/><TextBlock Text="{DynamicResource S95}" Style="{StaticResource Heading}"/><TextBlock Text="{DynamicResource S96}" Style="{StaticResource Hint}" Margin="0,2,0,0"/></StackPanel>
-   <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Form" Margin="4,0,16,0" Width="572" HorizontalAlignment="Left">
+   <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Form" Margin="4,0,16,0" Width="554" HorizontalAlignment="Left">
     <w:GlassPanel Style="{StaticResource CardBorder}"><StackPanel><TextBlock Text="{DynamicResource S97}" Style="{StaticResource PanelTitle}"/>
      <Label Content="{DynamicResource S98}" Target="{Binding ElementName=VmName}" Margin="0,12,0,0"/><TextBox x:Name="VmName" Text="macOS-Tahoe"/>
      <CheckBox x:Name="DownloadRecovery" IsChecked="True" Content="{DynamicResource S198}" Margin="0,12,0,0"/>

@@ -204,7 +204,7 @@
 <sys:String x:Key="S200">詳細設定 · 自分の起動ファイルを使用</sys:String>
 <sys:String x:Key="S201">自動準備の代わりに、自分の起動ファイルとポートを使用</sys:String>
 <sys:String x:Key="S202">準備が終わったら macOS 復元を起動し、専用のウィンドウで macOS をインストールします。</sys:String>
-<sys:String x:Key="S203">1.3.0 · 大切なデータはバックアップしてください。</sys:String>
+<sys:String x:Key="S203">1.3.1 · 大切なデータはバックアップしてください。</sys:String>
  <sys:String x:Key="UpdateTitle">ソフトウェア・アップデート</sys:String>
  <sys:String x:Key="UpdateCheck">アップデートを確認</sys:String>
  <sys:String x:Key="UpdateAuto">アップデートを自動的に確認</sys:String>
@@ -217,14 +217,12 @@
  <sys:String x:Key="UpdateInstall">今すぐアップデート</sys:String>
  <sys:String x:Key="UpdateNotes">リリースノート</sys:String>
  <sys:String x:Key="UpdateHelp">公式の GitHub リポジトリからダウンロードし、SHA256 を検証してからインストールします。インストールの前にすべての VM を終了してください。マネージャーは再起動します。ポータブル版は、ユーザーごとの Weims Manager フォルダーにインストールされます。VM のディスクとランタイムのパスは保持されます。</sys:String>
- <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.3.0
+ <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.3.1
 
-• 新しい外観：雪景色のイラスト（ライト）または暗いイラスト（ダーク）の上のすりガラス。右上で切り替えます。アプリのアイコンも連動します。Manager の確認やお知らせは独自のカードになりました。
-• 概要 → リアルタイムモニター：実行中の VM の CPU、GPU、メモリ、フレームレートを 1 秒ごとに表示します。
-• 英語と簡体字中国語に加えて日本語に対応しました。
-• 今すぐシステム終了：未保存の書類を確認せず、macOS をすぐにシステム終了します。
-• Manager が自動でアップデートを確認し、新しいバージョンがあるとソフトウェア・アップデートの横に赤い点が付きます。
-• ランタイム 1.3.0 は上流 Reims vGPU の現行版から作られています。今すぐシステム終了とフレームレートに必要です。VM をシステム終了し、「今すぐランタイムをアップデート」をクリックしてください。</sys:String>
+• 右上で選べる外観は 5 種類です。既定のライトとダークは VS Code の既定のテーマの配色で、画像はありません。Snow と Shadow は 1.3.0 の 2 枚のイラストの上のすりガラスです。カスタム画像では、自分の画像の上にすりガラスを重ねます。
+• このアップデートの後、Manager はライトの外観で起動します。右上で外観をもう一度選んでください。
+• ページのスクロールバーはウィンドウの右端に移りました。
+• ランタイムは 1.3.0 のままで、アップデートは不要です。</sys:String>
  <sys:String x:Key="RuntimeWelcome">セットアップは Weims にお任せください</sys:String>
  <sys:String x:Key="RuntimeAutomatic">Weims が必要なコンポーネントをダウンロードして検証し、すべてのパスを保存します。ファイルを手動で選ぶ必要はありません。</sys:String>
  <sys:String x:Key="RuntimeComponents">仮想マシンのコンポーネント</sys:String>

@@ -204,7 +204,7 @@
 <sys:String x:Key="S200">高级选项 · 自备引导文件</sys:String>
 <sys:String x:Key="S201">使用自备引导文件与端口，替代自动准备</sys:String>
 <sys:String x:Key="S202">准备完成后，在独立恢复窗口中安装 macOS。</sys:String>
-<sys:String x:Key="S203">1.3.0 · 请为重要数据保留备份。</sys:String>
+<sys:String x:Key="S203">1.3.1 · 请为重要数据保留备份。</sys:String>
  <sys:String x:Key="UpdateTitle">软件更新</sys:String>
  <sys:String x:Key="UpdateCheck">检查更新</sys:String>
  <sys:String x:Key="UpdateAuto">自动检查更新</sys:String>
@@ -217,14 +217,12 @@
  <sys:String x:Key="UpdateInstall">一键更新</sys:String>
  <sys:String x:Key="UpdateNotes">更新说明</sys:String>
  <sys:String x:Key="UpdateHelp">从官方 GitHub 仓库下载并校验 SHA256 后安装。安装前请关闭所有虚拟机；管理器将重新启动。免安装版会安装到当前用户的 Weims Manager 文件夹；虚拟机磁盘和运行环境路径保留。</sys:String>
- <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.3.0
+ <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.3.1
 
-• 全新外观：雪景插画（浅色）或暗色插画（深色）上的磨砂玻璃，在右上角切换；应用图标随之切换。管理器的提问和提示都改成了自己的卡片。
-• 概览 → 实时监控：每秒显示运行中虚拟机的 CPU、GPU、内存和帧率。
-• 新增日语，与英文、简体中文并列。
-• 立即关机：macOS 马上关机，不询问未保存的文档。
-• 管理器会自动检查更新；有新版本时，软件更新旁出现小红点。
-• 运行组件 1.3.0 基于上游 Reims vGPU 的当前版本构建。立即关机和帧率需要它：关闭虚拟机后点击“立即更新运行组件”。</sys:String>
+• 右上角的外观有五种：浅色（默认）和深色用 VS Code 默认主题的配色，没有背景图；Snow 和 Shadow 是 1.3.0 那两张插画上的磨砂玻璃；自定义图片用你自己的图片做背景。
+• 更新后外观会回到浅色，请在右上角重新选择。
+• 页面的滚动条移到了窗口右边。
+• 运行组件仍是 1.3.0，不需要更新。</sys:String>
  <sys:String x:Key="RuntimeWelcome">把环境准备交给 Weims</sys:String>
  <sys:String x:Key="RuntimeAutomatic">自动下载所需组件、校验并保存全部路径，无需查找文件或手动填写。</sys:String>
  <sys:String x:Key="RuntimeComponents">虚拟机运行组件</sys:String>
