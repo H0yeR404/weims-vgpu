@@ -1,5 +1,31 @@
 # Validation scope
 
+## Manager 1.3.1: five appearances and a custom picture, 2026-12-09
+
+Manager only; the runtime is the 1.3.0 build, unchanged, and nothing about it was tested again.
+
+- **Automated, on this version's sources.**
+  - 169 core checks, 39 update checks and 142 WPF checks pass.
+  - The new WPF checks cover:
+    - the five appearances in the picker, in order;
+    - Light and Dark plain in VS Code's colours, with no picture frosted;
+    - Snow and Shadow over their pictures, with the light and the dark icon;
+    - the brightness test reading the snow picture as light and the shadow picture as dark;
+    - a file that is not a picture refused, with nothing kept;
+    - a dark and a light custom picture taking Shadow's and Snow's glass and icon, still shown after the chosen file was deleted;
+    - a 4000-pixel picture shown 3840 wide;
+    - an unreadable saved picture falling back to Light;
+    - `theme.txt` from 1.3.0 not being read;
+    - the picker's text following a change of language.
+- **README screenshots.** The four screenshots were taken from the 1.3.1 build with PrintWindow, each appearance on a profile of its own with the test VM's configuration; no VM was started.
+- **By the person at the PC.** A test build before the scroll-bar change, on a profile of its own: the appearances and a custom picture of their own. They reported it working and asked for the scroll bars at the right edge. That change, the reset to Light and the version were checked by the automated tests only.
+
+Not checked:
+- updating an installed 1.3.0, and the shortcut icons afterwards;
+- HEIC and JPEG XR pictures, which depend on Windows codecs;
+- high-DPI screens and high contrast;
+- Windows 10.
+
 ## The release build of 1.3.0, 2026-12-07
 
 Built from this tree: the sources fetched by `scripts/fetch.ps1` at the pinned commits with the patches applied, `scripts/build.ps1` (runtime record: reims-vgpu `abc5591f0`, capabilities through `stop-request` and `frame-count`; QEMU lists `x-stop-request` and `x-frames` on `reims-graphics-pci`), `package-runtime.py --version 1.3.0`, Manager self-contained, and the installer. Release files: `Weims-Manager-1.3.0-Setup-x64.exe`, `Weims-Manager-1.3.0-win-x64.zip`, `weims-runtime-1.3.0-win-x64.zip`, `weims-runtime-1.3.0-sources.zip`, `SHA256SUMS-1.3.0.txt`. Guest Tools stays 0.3.2.
