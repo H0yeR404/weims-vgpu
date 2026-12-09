@@ -307,6 +307,16 @@
         <ProgressBar x:Name="UpdateProgress" Height="5" Minimum="0" Maximum="100"/>
         <TextBlock x:Name="UpdateStatus" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"/>
        </StackPanel></w:GlassPanel>
+       <TextBlock Text="{DynamicResource UpdateOlderTitle}" Style="{StaticResource Section}"/>
+       <w:GlassPanel Style="{StaticResource CardBorder}"><StackPanel>
+        <TextBlock Text="{DynamicResource UpdateOlderHint}" Style="{StaticResource Hint}" TextWrapping="Wrap"/>
+        <WrapPanel Margin="0,12,0,0">
+         <Button Content="{DynamicResource UpdateOlderList}" Click="ListOlder" IsEnabled="{Binding Available}" Margin="0,0,8,8"/>
+         <ComboBox x:Name="OlderPicker" MinWidth="200" IsEnabled="False" Margin="0,0,8,8" AutomationProperties.Name="{DynamicResource UpdateOlderTitle}"/>
+         <Button x:Name="InstallOlderButton" Content="{DynamicResource UpdateOlderInstall}" Click="InstallOlder" IsEnabled="False" Margin="0,0,8,8"/>
+        </WrapPanel>
+        <TextBlock x:Name="OlderStatus" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"/>
+       </StackPanel></w:GlassPanel>
        <TextBlock Text="{DynamicResource UpdateNotes}" Style="{StaticResource Section}"/>
        <w:GlassPanel Style="{StaticResource CardBorder}" Padding="6"><TextBox x:Name="ReleaseNotes" IsReadOnly="True" TextWrapping="Wrap" MinHeight="160" MaxHeight="300" VerticalScrollBarVisibility="Auto" Background="Transparent" BorderThickness="0" VerticalContentAlignment="Top"/></w:GlassPanel>
       </StackPanel></ScrollViewer></TabItem>

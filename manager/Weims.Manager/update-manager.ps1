@@ -32,8 +32,19 @@ try {
     $exe = Join-Path $job.destination 'Weims.Manager.exe'
     if (!(Test-Path -LiteralPath $exe)) { throw 'Installed manager was not found.' }
     [IO.File]::WriteAllText((Join-Path $job.destination 'profile-directory.txt'), $job.data, (New-Object Text.UTF8Encoding($false)))
+    # Going back from a preview to a stable release: keep the stable channel, then uninstall the preview app. Its
+    # uninstaller hands over to a copy of itself and returns at once, so wait for the app's files to go.
+    if ($job.channel -in @('stable', 'preview')) { [IO.File]::WriteAllText((Join-Path $job.data 'update-channel.txt'), $job.channel, (New-Object Text.UTF8Encoding($false))) }
+    $removed = ''
+    if ($job.remove -and ($job.remove.Contains('"') -or !(Test-Path -LiteralPath $job.remove -PathType Leaf))) { $removed = ' The preview app was not uninstalled (no uninstaller): remove it in Windows Settings.' }
+    elseif ($job.remove) {
+        $folder = Split-Path -LiteralPath $job.remove
+        Start-Process -FilePath $job.remove -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait | Out-Null
+        for ($i = 0; $i -lt 1200 -and (Test-Path -LiteralPath (Join-Path $folder 'Weims.Manager.exe')); $i++) { Start-Sleep -Milliseconds 100 }
+        $removed = if (Test-Path -LiteralPath (Join-Path $folder 'Weims.Manager.exe')) { ' The preview app was not uninstalled: remove it in Windows Settings.' } else { ' The preview app was uninstalled.' }
+    }
     Start-Process -FilePath $exe -ArgumentList ('--data-dir "' + $job.data.TrimEnd('\') + '"')
-    Set-Content -LiteralPath $log -Value 'Update installed and manager restarted.'
+    Set-Content -LiteralPath $log -Value ('Update installed and manager restarted.' + $removed)
 } catch {
     $_ | Out-String | Set-Content -LiteralPath $log
     Add-Type -AssemblyName PresentationFramework

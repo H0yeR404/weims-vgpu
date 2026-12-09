@@ -25,6 +25,17 @@ Check(ManagerUpdates.Select(Json(Release("v1.2.0-pre.2", true), Release("v1.2.0"
 Check(ManagerUpdates.Select(Json(Release("v1.3.0-pre.2", true), Release("v1.2.1")), "1.3.0-pre.1", false) == null, "leaving the preview channel never offers an older stable release");
 Check(ManagerUpdates.Select(Json(Release("v1.3.0", true)), "1.2.0", false) == null, "a release GitHub marks as prerelease stays off the stable channel");
 {
+ // Installing an earlier version: the older releases, newest first, by channel.
+ var listing = Json(Release("v1.3.1"), Release("v1.2.3-pre.1", true), Release("v1.4.0-pre.1", true), Release("v1.3.0"), Release("v1.2.0", false, true), Release("v1.4.0-pre.2", true), Release("v1.1.0"));
+ var stableOnly = ManagerUpdates.SelectOlder(listing, "1.4.0-pre.1", false).Select(r => r.Tag).ToArray();
+ Check(stableOnly.SequenceEqual(["v1.3.1", "v1.3.0", "v1.1.0"]), "earlier versions on the stable channel: stable releases older than this, newest first, drafts left out");
+ var withPreviews = ManagerUpdates.SelectOlder(listing, "1.4.0-pre.1", true).Select(r => r.Tag).ToArray();
+ Check(withPreviews.SequenceEqual(["v1.3.1", "v1.3.0", "v1.2.3-pre.1", "v1.1.0"]), "earlier versions on the preview channel include older previews, never this one or newer");
+ var broken = Json(Release("v1.3.0", hash: "not-a-digest"), Release("v1.2.0", url: "https://example.com/Weims-Manager-1.2.0-Setup-x64.exe"), Release("v1.1.0"));
+ Check(ManagerUpdates.SelectOlder(broken, "1.3.1", false).Select(r => r.Tag).SequenceEqual(["v1.1.0"]), "an earlier release without its digest or from another place is left out, not reported");
+ Check(ManagerUpdates.AppId(ReleaseVersion.Parse("1.3.1")) != ManagerUpdates.AppId(ReleaseVersion.Parse("1.4.0-pre.1")), "a preview and a stable release install as two apps");
+}
+{
  string channelFolder = Path.Combine(Path.GetTempPath(), "weims-channel-" + Guid.NewGuid().ToString("N"));
  try
  {

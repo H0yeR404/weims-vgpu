@@ -69,7 +69,38 @@ public static class UsbSessions
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    sealed record HelperJournalHead(int HelperPid);
+    /// <summary>
+    /// The devices an ended session left for repair, by the names Windows gives them (the composite device's own
+    /// name, or that of the function still disabled, such as "Apple iPad"), for the person to know what to plug in.
+    /// </summary>
+    public static IReadOnlyList<string> PendingRepairs()
+    {
+        try
+        {
+            if (!Directory.Exists(HelperFolder)) return [];
+            return [.. Directory.EnumerateFiles(HelperFolder, "session-*.json").Select(ReadJson<HelperJournalHead>)
+                .Where(j => j != null && !HelperAlive(j.HelperPid))
+                .Select(j => DeviceName(j!.Children?.FirstOrDefault()) ?? DeviceName(j.Device) ?? Text.Get("一个 USB 设备", "a USB device", "USB デバイス"))
+                .Distinct()];
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
+    }
+
+    sealed record HelperJournalHead(int HelperPid, string? Device = null, List<string>? Children = null);
+
+    /// <summary>A device's name from its registry entry, which every user may read: the friendly name, else the description.</summary>
+    static string? DeviceName(string? instanceId)
+    {
+        if (string.IsNullOrEmpty(instanceId) || !OperatingSystem.IsWindows()) return null;
+        try
+        {
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\" + instanceId);
+            var text = (key?.GetValue("FriendlyName") ?? key?.GetValue("DeviceDesc")) as string;
+            // An entry such as "@oem12.inf,%apple.device%;Apple iPad" holds the shown text after its last semicolon.
+            return string.IsNullOrWhiteSpace(text) ? null : text[(text.LastIndexOf(';') + 1)..].Trim();
+        }
+        catch (Exception e) when (e is System.Security.SecurityException or UnauthorizedAccessException or IOException) { return null; }
+    }
 
     static bool HelperAlive(int pid)
     {

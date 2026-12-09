@@ -99,50 +99,134 @@ public partial class MainWindow
                 downloadedUpdate = await service.Download(release, Path.Combine(vm.DataDirectory, "updates"), new Progress<double>(p => UpdateProgress.Value = p), token);
             }
             updateState = "ready";
-            // Include unregistered QEMU instances. Never stop a guest to update its manager.
-            foreach (var machine in vm.Machines) if (!(await VmService.State(machine)).CanEdit) return;
-            var processes = Process.GetProcessesByName("qemu-system-x86_64");
-            bool any = processes.Length != 0; foreach (var process in processes) process.Dispose();
-            if (any) return;
-            var managers = Process.GetProcessesByName("Weims.Manager");
-            bool otherManager = managers.Any(p => p.Id != Environment.ProcessId);
-            foreach (var process in managers) process.Dispose();
-            if (otherManager) return;
-            await ManagerUpdates.Verify(downloadedUpdate, release.Sha256, token);
-            string installDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", release.Version.Preview == null ? "Weims Manager" : "Weims Manager Preview");
-            // Honor custom installation locations for this channel only.
-            string appId = release.Version.Preview == null ? "{BB2BC22A-61BD-4C46-9013-0492F18F722D}_is1" : "{E8E74513-80F4-453E-8183-5CD70BC29070}_is1";
-            using var uninstall = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + appId);
-            if (appId.Length != 0 && uninstall?.GetValue("InstallLocation") is string location && !string.IsNullOrWhiteSpace(location)) installDir = location;
-            if (installDir.Contains('"')) throw new InvalidDataException("Invalid installation directory.");
-            string job = Path.Combine(vm.DataDirectory, "updates", "install-" + Guid.NewGuid().ToString("N") + ".json");
-            JsonFiles.Write(job, new { pid = Environment.ProcessId, started = Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks.ToString(), installer = downloadedUpdate, sha256 = release.Sha256, destination = installDir, data = vm.DataDirectory });
-            // Copy the helper outside the installation directory before it is replaced.
-            string helper = Path.ChangeExtension(job, ".ps1"); File.Copy(Path.Combine(AppContext.BaseDirectory, "update-manager.ps1"), helper);
-            var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe")) { UseShellExecute = false, CreateNoWindow = true };
-            foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", helper, "-JobFile", job }) start.ArgumentList.Add(arg);
-            using var child = Process.Start(start) ?? throw new IOException("Could not start the update helper.");
-            // A cancelled/failed handoff cannot leave an installer waiting for a later exit.
-            try
-            {
-                for (int i = 0; i < 300 && !File.Exists(job + ".ready"); i++)
-                {
-                    if (child.HasExited) throw new IOException(Text.Get("更新助手启动失败，请查看 updates 文件夹中的日志。", "Update helper failed. See the log in the updates folder.", "アップデートヘルパーの起動に失敗しました。updates フォルダー内のログを確認してください。"));
-                    await Task.Delay(100, token);
-                }
-                if (!File.Exists(job + ".ready")) throw new IOException("Update helper did not become ready. Manager remains open.");
-                token.ThrowIfCancellationRequested();
-                File.WriteAllText(job + ".commit", "install");
-            }
-            catch
-            {
-                if (!child.HasExited) { child.Kill(); await child.WaitForExitAsync(); }
-                throw;
-            }
-            Application.Current.Shutdown();
+            if (!await ReadyToInstall()) return;
+            await HandOver(release, downloadedUpdate, null, null, token);
         });
     }
+    /// <summary>
+    /// Whether Manager can be replaced now: no VM runs, registered or not (a guest is never stopped to update its
+    /// manager), and no other Manager window is open.
+    /// </summary>
+    async Task<bool> ReadyToInstall()
+    {
+        foreach (var machine in vm.Machines) if (!(await VmService.State(machine)).CanEdit) return false;
+        var processes = Process.GetProcessesByName("qemu-system-x86_64");
+        bool any = processes.Length != 0; foreach (var process in processes) process.Dispose();
+        if (any) return false;
+        var managers = Process.GetProcessesByName("Weims.Manager");
+        bool otherManager = managers.Any(p => p.Id != Environment.ProcessId);
+        foreach (var process in managers) process.Dispose();
+        return !otherManager;
+    }
+    /// <summary>
+    /// Hands the verified installer to update-manager.ps1, which installs it once this Manager has exited and starts
+    /// the installed one. <paramref name="remove"/> is an uninstaller the helper runs after a successful installation
+    /// (the preview app, when going back from a preview to a stable release); <paramref name="channel"/> the update
+    /// channel it then saves.
+    /// </summary>
+    async Task HandOver(ManagerRelease release, string installer, string? remove, string? channel, CancellationToken token)
+    {
+        await ManagerUpdates.Verify(installer, release.Sha256, token);
+        string installDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", release.Version.Preview == null ? "Weims Manager" : "Weims Manager Preview");
+        // Honor custom installation locations for this channel only.
+        string appId = ManagerUpdates.AppId(release.Version);
+        using var uninstall = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + appId);
+        if (appId.Length != 0 && uninstall?.GetValue("InstallLocation") is string location && !string.IsNullOrWhiteSpace(location)) installDir = location;
+        if (installDir.Contains('"')) throw new InvalidDataException("Invalid installation directory.");
+        string job = Path.Combine(vm.DataDirectory, "updates", "install-" + Guid.NewGuid().ToString("N") + ".json");
+        JsonFiles.Write(job, new { pid = Environment.ProcessId, started = Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks.ToString(), installer, sha256 = release.Sha256, destination = installDir, data = vm.DataDirectory, remove = remove ?? "", channel = channel ?? "" });
+        // Copy the helper outside the installation directory before it is replaced.
+        string helper = Path.ChangeExtension(job, ".ps1"); File.Copy(Path.Combine(AppContext.BaseDirectory, "update-manager.ps1"), helper);
+        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe")) { UseShellExecute = false, CreateNoWindow = true };
+        foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", helper, "-JobFile", job }) start.ArgumentList.Add(arg);
+        using var child = Process.Start(start) ?? throw new IOException("Could not start the update helper.");
+        // A cancelled/failed handoff cannot leave an installer waiting for a later exit.
+        try
+        {
+            for (int i = 0; i < 300 && !File.Exists(job + ".ready"); i++)
+            {
+                if (child.HasExited) throw new IOException(Text.Get("更新助手启动失败，请查看 updates 文件夹中的日志。", "Update helper failed. See the log in the updates folder.", "アップデートヘルパーの起動に失敗しました。updates フォルダー内のログを確認してください。"));
+                await Task.Delay(100, token);
+            }
+            if (!File.Exists(job + ".ready")) throw new IOException("Update helper did not become ready. Manager remains open.");
+            token.ThrowIfCancellationRequested();
+            File.WriteAllText(job + ".commit", "install");
+        }
+        catch
+        {
+            if (!child.HasExited) { child.Kill(); await child.WaitForExitAsync(); }
+            throw;
+        }
+        Application.Current.Shutdown();
+    }
     void CancelUpdate(object sender, RoutedEventArgs e) => updateCancellation?.Cancel();
+
+    // Installing an earlier version in place of this one.
+    List<ManagerRelease> olderReleases = [];
+    async void ListOlder(object sender, RoutedEventArgs e)
+    {
+        await UpdateWork(async token =>
+        {
+            OlderStatus.Text = Text.Get("正在读取 GitHub 发布…", "Reading GitHub releases…", "GitHub のリリースを読み込んでいます…");
+            UpdateProgress.IsIndeterminate = true;
+            using var service = new ManagerUpdates();
+            ShowOlder(await service.Older(VersionNumber, Channel == ReleaseChannel.Preview, token));
+        });
+    }
+    /// <summary>Puts the releases older than this one in the picker, newest first.</summary>
+    public void ShowOlder(List<ManagerRelease> releases)
+    {
+        olderReleases = releases;
+        OlderPicker.ItemsSource = releases.Select(r => r.Tag.TrimStart('v') + (r.Version.Preview != null ? Text.Get("（预览版）", " (preview)", "（プレビュー）") : "")).ToList();
+        OlderPicker.SelectedIndex = releases.Count > 0 ? 0 : -1;
+        OlderPicker.IsEnabled = InstallOlderButton.IsEnabled = releases.Count > 0;
+        OlderStatus.Text = releases.Count > 0 ? "" : Text.Get("没有可以安装的更早版本。", "There is no earlier version to install.", "インストールできる以前のバージョンはありません。");
+    }
+    /// <summary>
+    /// Installs the chosen earlier release after asking. Refused while a VM runs, another Manager is open or a USB
+    /// session is unfinished: an earlier version may know nothing of USB and could not put a device's drivers back.
+    /// Going from a preview to a stable release, the preview app is uninstalled afterwards and the stable channel kept.
+    /// </summary>
+    async void InstallOlder(object sender, RoutedEventArgs e)
+    {
+        if (OlderPicker.SelectedIndex < 0 || OlderPicker.SelectedIndex >= olderReleases.Count || vm.Busy) return;
+        var release = olderReleases[OlderPicker.SelectedIndex];
+        // An earlier version may know nothing of USB, so nothing of a device's drivers may be left to it.
+        if (Process.GetProcessesByName("Weims.Usb").Length != 0)
+        {
+            ConfirmDialog.Tell(this, Text.Get("先交回 USB 设备", "Give back the USB devices first", "先に USB デバイスを戻してください"), Text.Get("有 USB 设备还交给着虚拟机。先在 USB 页把它交回 Windows，再安装更早的版本。", "A USB device is still given to a VM. Give it back to Windows on the USB page first, then install the earlier version.", "USB デバイスがまだ VM に渡されています。先に USB ページで Windows に戻してから、以前のバージョンをインストールしてください。"));
+            return;
+        }
+        if (UsbSessions.RepairPending())
+        {
+            ConfirmDialog.Tell(this, Text.Get("先在 USB 页修复", "Repair on the USB page first", "先に USB ページで修復してください"), StillToRepair() + Text.Get("\n\n修复完成后，再安装更早的版本。", "\n\nOnce it is repaired, install the earlier version.", "\n\n修復が終わってから、以前のバージョンをインストールしてください。"));
+            return;
+        }
+        string? remove = null;
+        bool leavePreview = ReleaseVersion.Parse(VersionNumber).Preview != null && release.Version.Preview == null;
+        if (leavePreview) remove = PreviewUninstaller() ?? throw new InvalidOperationException(Text.Get("找不到 Weims Manager Preview 的卸载程序。", "The uninstaller of Weims Manager Preview was not found.", "Weims Manager Preview のアンインストーラーが見つかりません。"));
+        string version = release.Tag.TrimStart('v');
+        string body = Text.Get($"安装 {version}，替换现在的 {VersionNumber}？\n\n· 虚拟机、磁盘和设置不变。\n· 较早的版本可能不认识较新版本加的设置，也没有之后加的功能。\n· 管理器会关闭，装好后重新打开。", $"Install {version} in place of {VersionNumber}?\n\n· VMs, disks and settings stay as they are.\n· An earlier version may not know settings added by later ones, and lacks what came after it.\n· Manager closes and opens again once it is installed.", $"{VersionNumber} の代わりに {version} をインストールしますか？\n\n· VM、ディスク、設定はそのままです。\n· 以前のバージョンは、後のバージョンで加わった設定を認識せず、その後の機能もありません。\n· マネージャーは閉じ、インストール後にもう一度開きます。")
+            + (leavePreview ? Text.Get("\n· 装好后会卸载 Weims Manager Preview，更新频道改为正式版。", "\n· Weims Manager Preview is uninstalled afterwards, and the update channel becomes Stable.", "\n· インストール後に Weims Manager Preview をアンインストールし、アップデートチャネルを正式リリースにします。") : "");
+        if (!ConfirmDialog.Ask(this, Text.Get("安装更早的版本", "Install an earlier version", "以前のバージョンをインストール"), body, Text.Get("安装", "Install", "インストール"), Text.Get("取消", "Cancel", "キャンセル"), ConfirmDialog.Kind.Question)) return;
+        await UpdateWork(async token =>
+        {
+            if (!await ReadyToInstall()) throw new InvalidOperationException(Text.Get("请先关闭所有虚拟机和其他管理器窗口。", "Shut down all VMs and close other Manager windows first.", "先にすべての VM をシステム終了し、ほかのマネージャーのウィンドウを閉じてください。"));
+            OlderStatus.Text = Text.Get("正在下载并校验…", "Downloading and verifying…", "ダウンロードして検証しています…"); UpdateProgress.Value = 0;
+            using var service = new ManagerUpdates();
+            string installer = await service.Download(release, Path.Combine(vm.DataDirectory, "updates"), new Progress<double>(p => UpdateProgress.Value = p), token);
+            await HandOver(release, installer, remove, leavePreview ? ReleaseChannel.Stable : null, token);
+        });
+    }
+    /// <summary>The uninstaller Inno Setup registered for the preview app, if it is in that app's folder.</summary>
+    static string? PreviewUninstaller()
+    {
+        using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + ManagerUpdates.AppId(ReleaseVersion.Parse("0.0.0-preview")));
+        if (key?.GetValue("UninstallString") is not string command || key.GetValue("InstallLocation") is not string location) return null;
+        string path = command.Trim().Trim('"');
+        if (path.Contains('"') || !File.Exists(path) || !Path.GetFileName(path).StartsWith("unins", StringComparison.OrdinalIgnoreCase) || !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return null;
+        return string.Equals(Path.GetFullPath(Path.GetDirectoryName(path)!).TrimEnd('\\'), Path.GetFullPath(location).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) ? path : null;
+    }
 
     // The automatic check (AutomaticUpdateCheck): as the window opens and once a day while it stays open.
     readonly DispatcherTimer updateTimer = new() { Interval = AutomaticUpdateCheck.Interval };

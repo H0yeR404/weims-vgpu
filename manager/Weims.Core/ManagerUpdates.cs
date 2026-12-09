@@ -141,6 +141,54 @@ public sealed class ManagerUpdates : IDisposable
         }
         return best;
     }
+    /// <summary>
+    /// The releases older than the installed one that can be installed in its place, newest first: stable ones, and
+    /// previews too when <paramref name="previews"/> says so. A release without its installer, its GitHub SHA-256
+    /// digest or a valid size is left out, not reported: an old release is a choice among others, not an update.
+    /// </summary>
+    public static List<ManagerRelease> SelectOlder(string json, string current, bool previews)
+    {
+        var installed = ReleaseVersion.Parse(current);
+        var found = new List<ManagerRelease>();
+        using var doc = JsonDocument.Parse(json);
+        foreach (var release in doc.RootElement.EnumerateArray())
+        {
+            if (release.GetProperty("draft").GetBoolean()) continue;
+            string tag = release.GetProperty("tag_name").GetString()!;
+            ReleaseVersion version;
+            try { version = ReleaseVersion.Parse(tag); } catch (Exception ex) when (ex is FormatException or OverflowException) { continue; }
+            if (!previews && (version.Preview != null || release.GetProperty("prerelease").GetBoolean())) continue;
+            if (version.CompareTo(installed) >= 0) continue;
+            string name = $"Weims-Manager-{tag.TrimStart('v')}-Setup-x64.exe";
+            foreach (var asset in release.GetProperty("assets").EnumerateArray())
+            {
+                if (asset.GetProperty("name").GetString() != name) continue;
+                string url = asset.GetProperty("browser_download_url").GetString()!;
+                string digest = asset.TryGetProperty("digest", out var d) ? d.GetString() ?? "" : "";
+                long size = asset.GetProperty("size").GetInt64();
+                if (!TrustedAsset(url, tag, name) || !Regex.IsMatch(digest, "^sha256:[a-fA-F0-9]{64}$") || size <= 0 || size > 2L * 1024 * 1024 * 1024) break;
+                found.Add(new(tag, version, release.TryGetProperty("body", out var body) ? body.GetString() ?? "" : "", name, url, size, digest[7..]));
+                break;
+            }
+        }
+        return found.OrderByDescending(r => r.Version).ToList();
+    }
+    /// <summary>All of GitHub's releases older than the installed one, as <see cref="SelectOlder"/> picks them.</summary>
+    public async Task<List<ManagerRelease>> Older(string current, bool previews, CancellationToken token)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token); timeout.CancelAfter(TimeSpan.FromSeconds(45));
+        var all = new List<ManagerRelease>();
+        for (int page = 1; page <= 10; page++)
+        {
+            var json = await http.GetStringAsync($"https://api.github.com/repos/{Repository}/releases?per_page=100&page={page}", timeout.Token);
+            all.AddRange(SelectOlder(json, current, previews));
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.GetArrayLength() < 100) return all.OrderByDescending(r => r.Version).ToList();
+        }
+        throw new InvalidDataException("Release listing is too large; check GitHub directly.");
+    }
+    /// <summary>The Inno Setup identity a release installs under: previews beside the stable app.</summary>
+    public static string AppId(ReleaseVersion version) => version.Preview == null ? "{BB2BC22A-61BD-4C46-9013-0492F18F722D}_is1" : "{E8E74513-80F4-453E-8183-5CD70BC29070}_is1";
     static bool TrustedAsset(string url, string tag, string name) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == "https" && uri.Host == "github.com" && uri.IsDefaultPort && uri.UserInfo == "" && uri.Query == "" && uri.Fragment == "" &&
         Uri.UnescapeDataString(uri.AbsolutePath) == $"/{Repository}/releases/download/{tag}/{name}";

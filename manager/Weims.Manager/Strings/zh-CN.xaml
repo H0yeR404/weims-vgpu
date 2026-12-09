@@ -204,7 +204,7 @@
 <sys:String x:Key="S200">高级选项 · 自备引导文件</sys:String>
 <sys:String x:Key="S201">使用自备引导文件与端口，替代自动准备</sys:String>
 <sys:String x:Key="S202">准备完成后，在独立恢复窗口中安装 macOS。</sys:String>
-<sys:String x:Key="S203">1.3.1 · 请为重要数据保留备份。</sys:String>
+<sys:String x:Key="S203">1.4.0-pre.1 · 请为重要数据保留备份。</sys:String>
  <sys:String x:Key="UpdateTitle">软件更新</sys:String>
  <sys:String x:Key="UpdateCheck">检查更新</sys:String>
  <sys:String x:Key="UpdateAuto">自动检查更新</sys:String>
@@ -217,11 +217,11 @@
  <sys:String x:Key="UpdateInstall">一键更新</sys:String>
  <sys:String x:Key="UpdateNotes">更新说明</sys:String>
  <sys:String x:Key="UpdateHelp">从官方 GitHub 仓库下载并校验 SHA256 后安装。安装前请关闭所有虚拟机；管理器将重新启动。免安装版会安装到当前用户的 Weims Manager 文件夹；虚拟机磁盘和运行环境路径保留。</sys:String>
- <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.3.1
+ <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.4.0-pre.1
 
-• 右上角的外观有五种：浅色（默认）和深色用 VS Code 默认主题的配色，没有背景图；Snow 和 Shadow 是 1.3.0 那两张插画上的磨砂玻璃；自定义图片用你自己的图片做背景。
-• 更新后外观会回到浅色，请在右上角重新选择。
-• 页面的滚动条移到了窗口右边。
+• USB 页：把这台电脑的 USB 设备交给正在运行的虚拟机，iPhone、iPad 可用于访达和 Xcode，也可以是 U 盘，用完交回。每次交出设备，Windows 会要求一次管理员确认。
+• 软件更新 → 安装其他版本：换回更早的版本。换回正式版时会卸载这个预览版。
+• 有多台虚拟机时，管理器打开时选中最近运行的那台。
 • 运行组件仍是 1.3.0，不需要更新。</sys:String>
  <sys:String x:Key="RuntimeWelcome">把环境准备交给 Weims</sys:String>
  <sys:String x:Key="RuntimeAutomatic">自动下载所需组件、校验并保存全部路径，无需查找文件或手动填写。</sys:String>
@@ -292,5 +292,9 @@
 <sys:String x:Key="U4">每次交出设备，Windows 会要求一次管理员确认。交给虚拟机期间，Windows 不能使用这个设备；虚拟机停止或交回后，Windows 的驱动会自动还原。集线器、键盘、鼠标、蓝牙适配器和 USB 3 UAS 硬盘不能交出。一台虚拟机最多同时接 4 个设备。</sys:String>
 <sys:String x:Key="U5">iPhone 和 iPad：如果提示拔插，把它拔下再插回即可；macOS 会自己切换手机的模式，Xcode 真机调试和访达都能使用。U 盘：先在 Windows 里关闭用到它的程序；在 macOS 里推出后，再拔插一次 Windows 才能重新看到它。</sys:String>
 <sys:String x:Key="U6">修复</sys:String>
-<sys:String x:Key="U7">上次的 USB 连接没有正常结束，有设备的 Windows 驱动还没还原。把设备按平常的方式插好，然后点“修复”（需要管理员确认）。</sys:String>
+<sys:String x:Key="U7">上次的 USB 连接没有正常结束，有设备的 Windows 驱动还没还原。点“修复”即可（需要管理员确认）。</sys:String>
+<sys:String x:Key="UpdateOlderTitle">安装其他版本</sys:String>
+<sys:String x:Key="UpdateOlderHint">需要时可以换回更早的版本：虚拟机、磁盘和设置不变。列表按上面的频道列出 GitHub 上比现在旧的版本，安装包同样校验 SHA256。先关闭虚拟机并交回 USB 设备。从预览版换回正式版时，会卸载 Weims Manager Preview，更新频道改为正式版。</sys:String>
+<sys:String x:Key="UpdateOlderList">列出更早的版本</sys:String>
+<sys:String x:Key="UpdateOlderInstall">安装此版本</sys:String>
 </ResourceDictionary>

@@ -312,6 +312,15 @@ internal static class Program
             enModel.Page = 7; Pump();
             Check(Descendants(english).OfType<Button>().Any(b => Equals(b.Content, "Check for updates")), "update page available in English");
             Check(!((Button)english.FindName("InstallUpdateButton")).IsEnabled, "install is disabled without a newer verified release");
+            {
+                var olderPicker = (ComboBox)english.FindName("OlderPicker"); var installOlder = (Button)english.FindName("InstallOlderButton");
+                Check(!olderPicker.IsEnabled && !installOlder.IsEnabled && Descendants(english).OfType<Button>().Any(b => Equals(b.Content, "List earlier versions")), "earlier versions are listed only when asked");
+                ManagerRelease Older(string tag) => new(tag, ReleaseVersion.Parse(tag), "", $"Weims-Manager-{tag.TrimStart('v')}-Setup-x64.exe", "https://github.com/", 1, new string('0', 64));
+                english.ShowOlder([Older("v1.3.1"), Older("v1.2.3-pre.1")]); Pump();
+                Check(olderPicker.IsEnabled && installOlder.IsEnabled && olderPicker.SelectedIndex == 0 && Equals(olderPicker.Items[0], "1.3.1") && Equals(olderPicker.Items[1], "1.2.3-pre.1 (preview)"), "earlier versions are offered newest first, previews marked");
+                english.ShowOlder([]); Pump();
+                Check(!olderPicker.IsEnabled && !installOlder.IsEnabled && ((TextBlock)english.FindName("OlderStatus")).Text.Contains("no earlier version"), "without an earlier version nothing can be installed, and it says so");
+            }
             var channel = (ComboBox)english.FindName("ChannelPicker"); string own = ReleaseVersion.Parse(MainWindow.VersionNumber).Preview == null ? "stable" : "preview", other = own == "stable" ? "preview" : "stable";
             Check((string)channel.SelectedValue == own, "update channel starts as the installed build's own");
             string before = ((TextBlock)english.FindName("UpdateChannel")).Text;

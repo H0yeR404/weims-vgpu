@@ -173,11 +173,16 @@ public sealed class DriverSession(string device, int parentPid, Action<string> l
         foreach (var child in j.Children)
         {
             if (DeviceTree.Present(child)) { PnpUtil("/enable-device", child, log); if (DeviceTree.Disabled(child)) left.Add(child); }
-            // A child that is not present (the device is in another mode, or unplugged) is enabled the next time a helper finds it present.
-            else if (DeviceTree.MarkedDisabled(child)) left.Add(child);
+            // A child that is not present (the device is unplugged, or in the mode macOS switched it to) loses its
+            // disabled mark, so that it starts enabled when it appears again: nothing waits for a replug or a repair.
+            else if (DeviceTree.MarkedDisabled(child))
+            {
+                if (DeviceTree.ClearDisabledMark(child)) log($"absent, disabled mark taken off: {DeviceTree.Description(child) ?? "a function"}");
+                else left.Add(child);
+            }
         }
         j.Children = left; HelperStore.Write(path, j);
-        if (left.Count > 0) { log($"{left.Count} function(s) of the device stay disabled until it is plugged in again in its usual mode"); ok = false; }
+        if (left.Count > 0) { log($"{left.Count} function(s) of the device are still disabled"); ok = false; }
         if (ok) { File.Delete(path); status?.Invoke(Weims.Core.UsbHelperStatus.Done); }
         RemoveServiceIfUnused(log);
         return ok;

@@ -121,9 +121,20 @@ public partial class MainWindow
             bool ok = await Task.Run(UsbSessions.Repair);
             vm.Message = ok
                 ? Text.Get("所有设备的 Windows 驱动都已还原。", "Windows' drivers are back for every device.", "すべてのデバイスで Windows のドライバーを戻しました。")
-                : Text.Get("还有设备没能还原：把它按平常的方式插好，再点一次“修复”。", "A device could not be put back yet: plug it in the usual way and choose Repair again.", "まだ戻せないデバイスがあります。いつもどおりに接続して、もう一度「修復」を選んでください。");
+                : StillToRepair();
         }
         catch (System.ComponentModel.Win32Exception x) when (x.NativeErrorCode == 1223) { vm.Message = Text.Get("没有获得管理员许可，未修复。", "No administrator approval: nothing was repaired.", "管理者の許可がないため、修復しませんでした。"); }
         await ReadUsb();
+    }
+    /// <summary>
+    /// What is still to be repaired and what to do for it. Windows enables a function only while the device is
+    /// there, as Windows sees it: plugged in, and after macOS had it, plugged in again.
+    /// </summary>
+    public static string StillToRepair()
+    {
+        string names = string.Join(Text.Get("、", ", ", "、"), UsbSessions.PendingRepairs());
+        return Text.Get($"还没还原：{names}。把它插在这台电脑上（iPhone、iPad 要解锁）；如果刚从虚拟机交回，先拔下再插回。然后再点“修复”。",
+            $"Not put back yet: {names}. Plug it into this PC (unlock an iPhone or iPad); if it just came back from the VM, unplug it and plug it in again first. Then choose Repair again.",
+            $"まだ戻っていません：{names}。この PC に接続してください（iPhone や iPad はロックを解除）。VM から戻したばかりなら、一度抜いて挿し直してください。そのあと、もう一度「修復」を選んでください。");
     }
 }

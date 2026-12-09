@@ -35,4 +35,29 @@ $cancelJob = Join-Path $OutputDirectory ('cancel-' + [guid]::NewGuid().ToString(
 Copy-Item -LiteralPath $jobFile -Destination $cancelJob
 & "$PSScriptRoot/Weims.Manager/update-manager.ps1" -JobFile $cancelJob
 if ($global:weimsTestLaunches.Count -ne 0) {throw 'Uncommitted handoff must not install after manager exits'}
-Write-Output '6 handoff checks passed. Installer and process-launch boundaries were mocked; no software installed.'
+# Going back from a preview to a stable release: the stable channel is kept and the preview app uninstalled.
+$preview = Join-Path $OutputDirectory 'mock preview'
+New-Item -ItemType Directory -Force $preview | Out-Null
+Set-Content -LiteralPath (Join-Path $preview 'Weims.Manager.exe') -Value 'mock preview manager'
+$global:weimsTestUninstaller = Join-Path $preview 'unins000.exe'
+Set-Content -LiteralPath $global:weimsTestUninstaller -Value 'mock uninstaller'
+function Start-Process {
+ param($FilePath,$ArgumentList,[switch]$PassThru,[switch]$Wait)
+ $global:weimsTestLaunches.Add(@{file=$FilePath;arguments=$ArgumentList})
+ if ($FilePath -eq $global:weimsTestUninstaller) { Remove-Item -LiteralPath (Join-Path (Split-Path $FilePath) 'Weims.Manager.exe'); return }
+ if ($PassThru) {
+  New-Item -ItemType Directory -Force $global:weimsTestDestination | Out-Null
+  Set-Content -LiteralPath (Join-Path $global:weimsTestDestination 'Weims.Manager.exe') -Value 'mock manager'
+  return [pscustomobject]@{ExitCode=0}
+ }
+}
+$global:weimsTestManager.HasExited = $false
+Set-Content -LiteralPath (Join-Path $OutputDirectory 'update-channel.txt') -Value 'preview' -NoNewline
+$backJob = Join-Path $OutputDirectory ('back-' + [guid]::NewGuid().ToString('N') + '.json')
+@{pid=$PID; started=$now.ToUniversalTime().Ticks.ToString(); installer=$installer; sha256=(Get-FileHash $installer).Hash; destination=$global:weimsTestDestination; data=$OutputDirectory; remove=$global:weimsTestUninstaller; channel='stable'} | ConvertTo-Json | Set-Content $backJob
+Set-Content ($backJob+'.commit') 'install'
+& "$PSScriptRoot/Weims.Manager/update-manager.ps1" -JobFile $backJob
+if ($global:weimsTestLaunches.Count -ne 3 -or $global:weimsTestLaunches[1].file -ne $global:weimsTestUninstaller -or $global:weimsTestLaunches[1].arguments -notlike '*/VERYSILENT*') {throw 'Installer, then the preview uninstaller, then relaunch expected'}
+if ([IO.File]::ReadAllText((Join-Path $OutputDirectory 'update-channel.txt')) -ne 'stable') {throw 'Stable channel not kept after going back from a preview'}
+if ((Get-Content -LiteralPath ($backJob + '.log') -Raw) -notlike '*preview app was uninstalled*') {throw 'Uninstallation of the preview not reported'}
+Write-Output '9 handoff checks passed. Installer and process-launch boundaries were mocked; no software installed.'

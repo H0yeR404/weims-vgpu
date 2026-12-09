@@ -204,7 +204,7 @@
 <sys:String x:Key="S200">Advanced · bring your own boot files</sys:String>
 <sys:String x:Key="S201">Use my boot files and ports instead of automatic preparation</sys:String>
 <sys:String x:Key="S202">After preparation, start recovery and install macOS in its own window.</sys:String>
-<sys:String x:Key="S203">1.3.1 · Keep backups of important data.</sys:String>
+<sys:String x:Key="S203">1.4.0-pre.1 · Keep backups of important data.</sys:String>
  <sys:String x:Key="UpdateTitle">Software updates</sys:String>
  <sys:String x:Key="UpdateCheck">Check for updates</sys:String>
  <sys:String x:Key="UpdateAuto">Check for updates automatically</sys:String>
@@ -217,11 +217,11 @@
  <sys:String x:Key="UpdateInstall">Update now</sys:String>
  <sys:String x:Key="UpdateNotes">Release notes</sys:String>
  <sys:String x:Key="UpdateHelp">Downloads from the official GitHub repository and verifies SHA256 before installing. Close all VMs before installation. The manager will restart. Portable copies install into the per-user Weims Manager folder; VM disks and runtime paths are preserved.</sys:String>
- <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.3.1
+ <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.4.0-pre.1
 
-• Five appearances in the picker at the top right: Light, the default, and Dark, in the colours of VS Code&apos;s default themes and without a picture; Snow and Shadow, the frosted glass over the two pictures of 1.3.0; and Custom picture, the glass over a picture of your own.
-• After this update Manager starts on Light: choose your appearance again at the top right.
-• The pages&apos; scroll bars are at the right edge of the window.
+• USB page: give this PC's USB devices to the running VM, an iPhone or iPad for Finder and Xcode, or a USB stick, and give them back. Windows asks once for an administrator each time a device is given.
+• Software updates → Install another version: go back to an earlier release. Going back to a stable release uninstalls this preview.
+• With several VMs, Manager opens with the one last run.
 • The runtime stays at 1.3.0; it needs no update.</sys:String>
  <sys:String x:Key="RuntimeWelcome">Let Weims handle the setup</sys:String>
  <sys:String x:Key="RuntimeAutomatic">Weims downloads the required components, verifies them, and saves every path for you. No manual file selection is needed.</sys:String>
@@ -292,5 +292,9 @@
 <sys:String x:Key="U4">Windows asks once for an administrator each time a device is given. While the VM has it, Windows cannot use the device; when the VM stops or you give it back, Windows' drivers are put back by themselves. Hubs, keyboards, mice, Bluetooth adapters and USB 3 UAS disks cannot be given. A VM takes at most 4 devices at a time.</sys:String>
 <sys:String x:Key="U5">iPhone and iPad: if asked to, unplug and plug it in again; macOS switches the phone's mode itself, and Xcode's device debugging and Finder work. USB sticks: close what uses the stick in Windows first; after ejecting it in macOS, unplug and plug it in again for Windows to see it.</sys:String>
 <sys:String x:Key="U6">Repair</sys:String>
-<sys:String x:Key="U7">An earlier USB connection did not end cleanly and a device's Windows drivers are not back yet. Plug the device in the usual way, then choose Repair (Windows asks for an administrator).</sys:String>
+<sys:String x:Key="U7">An earlier USB connection did not end cleanly and a device's Windows drivers are not back yet. Choose Repair (Windows asks for an administrator).</sys:String>
+<sys:String x:Key="UpdateOlderTitle">Install another version</sys:String>
+<sys:String x:Key="UpdateOlderHint">You can go back to an earlier version when you need to: VMs, disks and settings stay as they are. The list shows the releases on GitHub older than this one, in the channel above, and the installer is checked against its SHA256 as well. Shut down your VMs and give back USB devices first. Going back from a preview to a stable release uninstalls Weims Manager Preview and sets the update channel to Stable.</sys:String>
+<sys:String x:Key="UpdateOlderList">List earlier versions</sys:String>
+<sys:String x:Key="UpdateOlderInstall">Install this version</sys:String>
 </ResourceDictionary>
