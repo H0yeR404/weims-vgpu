@@ -21,6 +21,27 @@ public static class VmService
             return rt["started_utc"] is null || Math.Abs((p.StartTime.ToUniversalTime() - DateTime.Parse(rt["started_utc"]!.GetValue<string>()).ToUniversalTime()).TotalSeconds) < 2;
         } catch (ArgumentException) { return false; }
     }
+    /// <summary>
+    /// When the VM was last started, from the runtime record its launch leaves beside the configuration (kept after
+    /// the VM stops); the record's own time when it names none. Null for a VM never started or an unreadable record.
+    /// </summary>
+    public static DateTime? LastStarted(VmConfig c)
+    {
+        try
+        {
+            if (!File.Exists(c.RuntimePath)) return null;
+            if (Runtime(c)?["started_utc"] is JsonValue v && v.TryGetValue<string>(out var text)
+                && DateTime.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var started))
+                return started;
+            return File.GetLastWriteTimeUtc(c.RuntimePath);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { return null; }
+    }
+
+    /// <summary>The VM started most recently; the first one when none has been started.</summary>
+    public static VmConfig? MostRecentlyRun(IReadOnlyList<VmConfig> machines) =>
+        machines.Select((c, i) => (c, i, started: LastStarted(c))).OrderByDescending(x => x.started ?? DateTime.MinValue).ThenBy(x => x.i).Select(x => x.c).FirstOrDefault();
+
     public static string RuntimeName(VmConfig c, JsonObject rt) => rt["qmp_name"]?.GetValue<string>() ?? "reims-" + Path.GetFileName(c.DirectoryPath);
     static string? RuntimeSocket(JsonObject? rt) => rt?["qmp_socket"] is JsonValue v && v.TryGetValue<string>(out var path) && path.Length > 0 ? path : null;
     // A VM started by this version records its Unix socket. A record without one comes from an older

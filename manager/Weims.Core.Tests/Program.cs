@@ -36,6 +36,19 @@ try
     c.Cpus = 8; c.MemoryMiB = 8192; c.Resolution = "1920x1080"; c.Mac = "52:54:00:12:34:56";
     c.QmpPort = 4550; c.SshPort = 2330; c.Disk = FileAt("disk , 测试.qcow2"); c.OpenCore = FileAt("OpenCore.img"); c.FirmwareCode = FileAt("CODE.fd"); c.FirmwareVars = FileAt("VARS.fd"); c.Rom = FileAt("Graphics.rom");
     c.Save(); Check(VmConfig.Load(c.ConfigPath).Data["future_field"]!.GetValue<string>() == "preserve me", "unknown config fields survive save");
+    {
+        // Manager selects the VM last started: the runtime record stays after a VM stops.
+        VmConfig Vm(string name) { var v = new VmConfig(Path.Combine(temp, "recent-" + name, "state", "config.json"), new JsonObject()); Directory.CreateDirectory(Path.GetDirectoryName(v.ConfigPath)!); return v; }
+        var never = Vm("never"); var older = Vm("older"); var newer = Vm("newer"); var unnamed = Vm("unnamed");
+        Check(VmService.MostRecentlyRun([never, Vm("never2")]) == never && VmService.MostRecentlyRun([]) == null, "with no VM ever started the first one is selected, none for an empty library");
+        JsonFiles.Write(older.RuntimePath, new { pid = 1, started_utc = "2026-12-09T11:28:56.1111074Z" });
+        JsonFiles.Write(newer.RuntimePath, new { pid = 2, started_utc = "2026-12-09T15:45:28.0000000Z" });
+        Check(VmService.MostRecentlyRun([never, older, newer]) == newer && VmService.MostRecentlyRun([newer, older]) == newer, "the VM started last is selected, wherever it is in the library");
+        JsonFiles.Write(unnamed.RuntimePath, new { pid = 3 }); File.SetLastWriteTimeUtc(unnamed.RuntimePath, new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc));
+        Check(VmService.MostRecentlyRun([older, unnamed, newer]) == unnamed, "a runtime record without a start time counts by its own time");
+        File.WriteAllText(newer.RuntimePath, "{ broken");
+        Check(VmService.LastStarted(newer) == null && VmService.MostRecentlyRun([newer, older]) == older, "an unreadable runtime record counts as never started");
+    }
     var freePorts = GuidedSetup.FreePorts();
     Check(freePorts.Qmp != freePorts.Ssh && freePorts.Qmp >= 1024 && freePorts.Ssh >= 1024, "guided setup selects distinct nonprivileged ports");
     Reject(() => GuidedSetup.Create("../escape", Path.Combine(temp,"guided"),null,200,engine,temp,new Progress<string>(),default).GetAwaiter().GetResult(), "guided setup rejects path traversal before downloading");

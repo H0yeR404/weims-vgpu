@@ -93,7 +93,8 @@ public sealed class MainViewModel : Observable
         var library = Path.Combine(data, "library.json");
         if (File.Exists(library)) foreach (var path in JsonSerializer.Deserialize<string[]>(File.ReadAllText(library)) ?? [])
         { try { Add(path, false); } catch { Message = Text.Get("部分已登记配置无法读取，请重新导入。", "Some registered configurations could not be read. Please import them again.", "登録済みの構成の一部を読み込めませんでした。もう一度インポートしてください。"); } }
-        Selected = Machines.FirstOrDefault();
+        // With several VMs, the one last run: most likely the one in use, or still running.
+        Selected = VmService.MostRecentlyRun(Machines);
         if (Machines.Count == 0 && !File.Exists(Engine.Qemu)) Page = 5;
     }
     public void Add(string path, bool save = true)
