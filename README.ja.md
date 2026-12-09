@@ -25,6 +25,8 @@
 </div>
 
 > 最新正式版：**1.3.1** — 外観は 5 種類。ライトとダークは VS Code の既定のテーマの配色で、画像はありません。Snow と Shadow は 1.3.0 のイラストの上のすりガラス。自分の画像も背景にできます。アップデート後は全員の外観がライトに戻ります。[ダウンロード](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.3.1)
+>
+> プレビュー：**1.4.0-pre.1** — この PC の USB デバイスを VM に渡せます。Finder や Xcode で使う iPhone や iPad、USB メモリーなどです。以前のバージョンのマネージャーをもう一度インストールすることもできます。[ダウンロード](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.4.0-pre.1)
 
 ![macOS Tahoe on Windows](docs/images/macos-tahoe.png)
 
@@ -136,6 +138,19 @@ VM のウィンドウが前面にある間、Guest Tools が Windows と macOS �
 Windows 側は何も変更しません。Windows の共有は作成せず、管理者権限も不要で、ファイアウォールにも触れません。Manager 付属のコンポーネントがこの PC のループバックアドレスでフォルダを提供し、ユーザー名とパスワードは毎回作り直されます。
 
 **Upload limit** は、macOS が共有フォルダへ 1 秒あたりに書き込める上限です。既定は 0（無制限）です。macOS が大きなファイルを書き込む間に VM の画面がカクつく場合に設定してください。コマンドライン：`tools-share --folder D:\Work [--name Work] [--access read]`、`tools-unshare --name Work`、`tools-upload-limit --mib 12`。
+
+## USB デバイス — プレビュー 1.4.0-pre.1
+
+プレビューの **USB** ページでは、この PC の USB デバイスを実行中の VM に渡せます。macOS からは Mac に挿したときと同じように見えます。iPhone や iPad は Finder に表示され、同期やバックアップができ、Xcode で実機デバッグにも使えます。USB メモリーは通常どおりマウントされます。
+
+![VM に渡した iPhone（Finder）](docs/images/usb-iphone-finder.webp)
+
+1. VM を起動し、**USB** ページを開きます。
+2. デバイスの横の **VM に渡す** をクリックし、Windows の管理者の確認を承認します。
+3. マネージャーに求められたら、デバイスを抜いて挿し直します。iPhone や iPad のモードは macOS が自分で切り替えます。
+4. 使い終わったら **Windows に戻す** をクリックします。VM を停止してもデバイスは戻ります。
+
+VM がデバイスを使っている間、Windows はそのデバイスを使えません。戻すと Windows のドライバーが元に戻ります。USB メモリーを渡す前に、Windows でそれを使っているプログラムを閉じてください。macOS で取り出したあと、Windows で再び認識させるには一度抜いて挿し直してください。ハブ、キーボード、マウス、Bluetooth アダプター、UAS を使う USB 3 ディスクは渡せません。1 台の VM に同時に渡せるのは 4 台までです。コマンドライン：`usb-list`、`usb-attach --config … --device 名前`、`usb-detach`、`usb-repair`。詳しくは [1.4.0-pre.1 リリースノート](docs/prerelease-1.4.0-pre.1.ja.md) を参照してください。
 
 ## ソースからビルド
 

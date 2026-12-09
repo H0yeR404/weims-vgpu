@@ -25,6 +25,8 @@
 </div>
 
 > Latest release: **1.3.1** — five appearances: Light and Dark in the colours of VS Code's default themes, without a picture; Snow and Shadow, the frosted glass over the pictures of 1.3.0; and a picture of your own. Everyone starts on Light again after updating. [Download](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.3.1)
+>
+> Preview: **1.4.0-pre.1** — USB devices of this PC can be given to the VM: an iPhone or iPad for Finder and Xcode, or a USB stick. An earlier version of Manager can be installed again. [Download](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.4.0-pre.1)
 
 ![macOS Tahoe on Windows](docs/images/macos-tahoe.png)
 
@@ -136,6 +138,19 @@ The folders are for exchanging documents, installers and source files. They are 
 Nothing in Windows is changed for this: no Windows share is created, no administrator rights are needed and the firewall is not touched. Manager's own component serves the folders on this PC's loopback address, under a name and password it makes up anew each time.
 
 **Upload limit** is the most that macOS may send to this PC per second, into shared folders and when copied files are fetched. It is 0, no limit, unless you set one; set one if the VM's picture stutters while macOS writes large files. From the command line: `tools-share --folder D:\Work [--name Work] [--access read]`, `tools-unshare --name Work`, `tools-upload-limit --mib 12`.
+
+## USB devices — preview 1.4.0-pre.1
+
+In the preview, the **USB** page gives this PC's USB devices to the running VM, and macOS sees them as if they were plugged into a Mac. An iPhone or iPad shows up in Finder, for syncing and backups, and in Xcode for device debugging; a USB stick mounts as usual.
+
+![An iPhone given to the VM, in Finder](docs/images/usb-iphone-finder.webp)
+
+1. Start the VM and open the **USB** page.
+2. Click **Give to the VM** beside the device and approve Windows' administrator prompt.
+3. If Manager asks, unplug the device and plug it in again. macOS switches an iPhone's or iPad's mode itself.
+4. Click **Give back to Windows** when you are done. Stopping the VM gives the devices back too.
+
+While the VM has a device, Windows cannot use it; Windows' own drivers come back when the device is given back. Close what uses a USB stick in Windows before giving it, and after ejecting it in macOS, unplug and plug it in again for Windows to see it. Hubs, keyboards, mice, Bluetooth adapters and USB 3 disks that use UAS cannot be given. A VM takes up to 4 devices at a time. From the command line: `usb-list`, `usb-attach --config … --device NAME`, `usb-detach`, `usb-repair`. Details are in the [1.4.0-pre.1 release notes](docs/prerelease-1.4.0-pre.1.md).
 
 ## Build from source
 
