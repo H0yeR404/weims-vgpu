@@ -10,7 +10,7 @@ namespace Weims.Usb.Driver;
 /// </summary>
 public static class DeviceTree
 {
-    const uint Phantom = 1, UpperFiltersProperty = 0x12, LowerFiltersProperty = 0x13, ConfigFlagsProperty = 0x0A, DescriptionProperty = 0x01, ServiceProperty = 0x05, ClassProperty = 0x08;
+    const uint Phantom = 1, UpperFiltersProperty = 0x12, LowerFiltersProperty = 0x13, DescriptionProperty = 0x01, ServiceProperty = 0x05, ClassProperty = 0x08;
     const uint NoSuchValue = 0x25, BufferSmall = 0x1a, ProblemDisabled = 22;
 
     static uint Locate(string id, bool phantom) => CM_Locate_DevNodeW(out uint node, id, phantom ? Phantom : 0) == 0 ? node : 0;
@@ -91,11 +91,15 @@ public static class DeviceTree
         return CM_Get_DevNode_PropertyW(node, ref key, out uint type, value, ref size, 0) == 0 && type == 0x10 && size == 8 ? BitConverter.ToInt64(value) : 0;
     }
 
-    /// <summary>Whether ConfigFlags marks the device disabled; such a device starts disabled the next time it appears.</summary>
+    /// <summary>
+    /// Whether ConfigFlags marks the device disabled; such a device starts disabled the next time it appears. Read
+    /// from its registry entry: the configuration manager answers nothing for a device that is not present
+    /// (seen 2026-12-09 for an iPhone's photo interface while the phone was in another mode).
+    /// </summary>
     public static bool MarkedDisabled(string id)
     {
-        uint n = Locate(id, true);
-        return n != 0 && Raw(n, ConfigFlagsProperty) is { Length: >= 4 } d && (BitConverter.ToUInt32(d) & 1) != 0;
+        using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\" + id);
+        return key?.GetValue("ConfigFlags") is int flags && (flags & 1) != 0;
     }
 
     [StructLayout(LayoutKind.Sequential)] struct DevPropKey { public Guid Format; public uint Id; }

@@ -59,7 +59,24 @@ public static class UsbSessions
     public static UsbHelperStatus? HelperStatus(string instanceId) => ReadJson<UsbHelperStatus>(HelperStatusPath(instanceId));
 
     /// <summary>Whether a session ended without putting everything back (the helper was stopped, Windows shut down): an administrator's repair finishes it.</summary>
-    public static bool RepairPending() { try { return Directory.Exists(HelperFolder) && Directory.EnumerateFiles(HelperFolder, "session-*.json").Any(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; } }
+    /// <remarks>A journal whose helper still runs belongs to a session in progress, not to one that ended.</remarks>
+    public static bool RepairPending()
+    {
+        try
+        {
+            return Directory.Exists(HelperFolder) && Directory.EnumerateFiles(HelperFolder, "session-*.json").Any(path => !HelperAlive(ReadJson<HelperJournalHead>(path)?.HelperPid ?? 0));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    sealed record HelperJournalHead(int HelperPid);
+
+    static bool HelperAlive(int pid)
+    {
+        if (pid == 0) return false;
+        try { using var p = Process.GetProcessById(pid); return !p.HasExited && p.ProcessName.Equals("Weims.Usb", StringComparison.OrdinalIgnoreCase); }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return false; }
+    }
 
     static T? ReadJson<T>(string path) where T : class
     {

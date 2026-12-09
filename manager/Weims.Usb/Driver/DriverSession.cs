@@ -32,6 +32,9 @@ public sealed class DriverSession(string device, int parentPid, Action<string> l
     bool replug;
     /// <summary>When the device last arrived as the preparation ended: a later arrival is the replug the user was asked for.</summary>
     long preparedArrival;
+    /// <summary>Children that would be disabled only at the device's next start, and the arrival they were tried in.</summary>
+    readonly HashSet<string> waiting = new(StringComparer.OrdinalIgnoreCase);
+    long waitingArrival;
 
     public static bool Elevated() { using var me = WindowsIdentity.GetCurrent(); return new WindowsPrincipal(me).IsInRole(WindowsBuiltInRole.Administrator); }
 
@@ -99,9 +102,13 @@ public sealed class DriverSession(string device, int parentPid, Action<string> l
     /// </summary>
     int DisableChildren()
     {
+        // A child Windows would disable only at its next start is not asked again until the device arrives again
+        // (pnputil answers "pending restart" meanwhile, every time).
+        long arrival = DeviceTree.Arrival(device);
+        if (arrival != waitingArrival) { waiting.Clear(); waitingArrival = arrival; }
         foreach (var child in DeviceTree.Children(device))
         {
-            if (DeviceTree.Disabled(child)) continue;
+            if (DeviceTree.Disabled(child) || waiting.Contains(child)) continue;
             if (!journal.Children.Contains(child, StringComparer.OrdinalIgnoreCase)) { journal.Children.Add(child); Save(); }
             int rc = PnpUtil("/disable-device", child);
             if (DeviceTree.Disabled(child)) { log($"disabled: {DeviceTree.Description(child)}"); continue; }
@@ -111,6 +118,7 @@ public sealed class DriverSession(string device, int parentPid, Action<string> l
                 return DiskInUse;
             }
             log($"still running ({rc}): {DeviceTree.Description(child)}");
+            waiting.Add(child);
             replug = true;
         }
         return Ok;
