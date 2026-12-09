@@ -10,6 +10,15 @@ if ($LASTEXITCODE -ne 0) { throw 'CLI publish failed' }
 # The Guest Tools broker lives next to Manager and the CLI; both start it from their own folder.
 & $DotNet publish "$PSScriptRoot/Weims.Broker/Weims.Broker.csproj" -c Release -r win-x64 --self-contained $mode -o $out --nologo
 if ($LASTEXITCODE -ne 0) { throw 'Broker publish failed' }
+# USB passthrough: Weims.Usb.exe beside Manager and the CLI, which start it, and libusb-win32's driver, which its
+# elevated helper copies into System32\drivers for the time a VM has a device. The helper checks the same hash.
+& $DotNet publish "$PSScriptRoot/Weims.Usb/Weims.Usb.csproj" -c Release -r win-x64 --self-contained $mode -o $out --nologo
+if ($LASTEXITCODE -ne 0) { throw 'USB component publish failed' }
+$libusb=Join-Path $PSScriptRoot 'third_party/libusb-win32'
+if ((Get-FileHash -LiteralPath "$libusb/libusb0.sys" -Algorithm SHA256).Hash -ne 'CDA0070FE4F7C5DE5D3BB06FA6D7E29E6F6740C0F2FA319FB5C1AF235D78D616') { throw 'third_party/libusb-win32/libusb0.sys does not match its pinned hash' }
+New-Item -ItemType Directory -Force "$out/drivers/libusb-win32", "$out/licenses/libusb-win32" | Out-Null
+Copy-Item -LiteralPath "$libusb/libusb0.sys" -Destination "$out/drivers/libusb-win32/libusb0.sys"
+Copy-Item -LiteralPath "$libusb/COPYING_GPL.txt", "$libusb/README.md" -Destination "$out/licenses/libusb-win32"
 $root=Split-Path $PSScriptRoot
 # The Guest Tools install disk and the helper archive for self-update are built on macOS
 # (guest-tools/make-image.sh) and kept in the repository with their hashes.

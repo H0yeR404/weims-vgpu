@@ -201,5 +201,5 @@ public partial class MainWindow
         if (dotRelease != null && vm.Page == UpdatesPage) { AutomaticUpdateCheck.NoticeShown(vm.DataDirectory, dotRelease); dotRelease = null; }
         UpdateDot.Visibility = dotRelease != null ? Visibility.Visible : Visibility.Collapsed;
     }
-    public const int UpdatesPage = 6;
+    public const int UpdatesPage = 7;
 }

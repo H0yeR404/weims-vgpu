@@ -94,7 +94,7 @@ public sealed class MainViewModel : Observable
         if (File.Exists(library)) foreach (var path in JsonSerializer.Deserialize<string[]>(File.ReadAllText(library)) ?? [])
         { try { Add(path, false); } catch { Message = Text.Get("部分已登记配置无法读取，请重新导入。", "Some registered configurations could not be read. Please import them again.", "登録済みの構成の一部を読み込めませんでした。もう一度インポートしてください。"); } }
         Selected = Machines.FirstOrDefault();
-        if (Machines.Count == 0 && !File.Exists(Engine.Qemu)) Page = 4;
+        if (Machines.Count == 0 && !File.Exists(Engine.Qemu)) Page = 5;
     }
     public void Add(string path, bool save = true)
     {

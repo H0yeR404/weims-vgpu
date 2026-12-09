@@ -40,6 +40,7 @@
         <ListBoxItem AutomationProperties.Name="{DynamicResource S8}"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions><w:Icon Data="{StaticResource IconOverview}"/><TextBlock Grid.Column="1" Text="{DynamicResource S8}" Margin="11,0,0,0" VerticalAlignment="Center"/></Grid></ListBoxItem>
         <ListBoxItem AutomationProperties.Name="{DynamicResource S9}"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions><w:Icon Data="{StaticResource IconCpu}"/><TextBlock Grid.Column="1" Text="{DynamicResource S9}" Margin="11,0,0,0" VerticalAlignment="Center"/></Grid></ListBoxItem>
         <ListBoxItem AutomationProperties.Name="{DynamicResource S10}"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions><w:Icon Data="{StaticResource IconMonitor}"/><TextBlock Grid.Column="1" Text="{DynamicResource S10}" Margin="11,0,0,0" VerticalAlignment="Center"/></Grid></ListBoxItem>
+        <ListBoxItem AutomationProperties.Name="{DynamicResource U1}"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions><w:Icon Data="{StaticResource IconUsb}"/><TextBlock Grid.Column="1" Text="{DynamicResource U1}" Margin="11,0,0,0" VerticalAlignment="Center"/></Grid></ListBoxItem>
         <ListBoxItem AutomationProperties.Name="{DynamicResource S11}"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions><w:Icon Data="{StaticResource IconRecovery}"/><TextBlock Grid.Column="1" Text="{DynamicResource S11}" Margin="11,0,0,0" VerticalAlignment="Center"/></Grid></ListBoxItem>
         <ListBoxItem AutomationProperties.Name="{DynamicResource S12}"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions><w:Icon Data="{StaticResource IconBox}"/><TextBlock Grid.Column="1" Text="{DynamicResource S12}" Margin="11,0,0,0" VerticalAlignment="Center"/></Grid></ListBoxItem>
         <ListBoxItem AutomationProperties.Name="{DynamicResource S13}"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions><w:Icon Data="{StaticResource IconTerminal}"/><TextBlock Grid.Column="1" Text="{DynamicResource S13}" Margin="11,0,0,0" VerticalAlignment="Center"/></Grid></ListBoxItem>
@@ -209,6 +210,35 @@
          </StackPanel>
         </StackPanel></Border>
        </StackPanel></w:GlassPanel>
+      </StackPanel></ScrollViewer></TabItem>
+      <!-- USB: this PC's devices, each given to the running VM or back to Windows (UsbActions). -->
+      <TabItem><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Style="{StaticResource Page}">
+       <TextBlock Text="{DynamicResource ControlCenter}" Style="{StaticResource Eyebrow}"/>
+       <TextBlock Text="{DynamicResource U1}" Style="{StaticResource Heading}"/><TextBlock Text="{DynamicResource U2}" Style="{StaticResource Hint}" Margin="0,2,0,4"/>
+       <Border x:Name="UsbRepair" Visibility="Collapsed" Background="{DynamicResource PrimaryFill}" BorderBrush="{DynamicResource PrimaryEdge}" BorderThickness="1" CornerRadius="20" Padding="20,14" Margin="0,8,0,4"><DockPanel>
+        <Button DockPanel.Dock="Right" Content="{DynamicResource U6}" Click="RepairUsb" Margin="16,0,0,0" VerticalAlignment="Center"/>
+        <TextBlock Text="{DynamicResource U7}" Foreground="{DynamicResource OnAccent}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+       </DockPanel></Border>
+       <TextBlock Text="{DynamicResource U3}" Style="{StaticResource Section}"/>
+       <w:GlassPanel Style="{StaticResource CardBorder}"><StackPanel>
+        <ItemsControl x:Name="UsbList" ItemsSource="{Binding UsbRows, RelativeSource={RelativeSource AncestorType=Window}}" Focusable="False">
+         <ItemsControl.ItemTemplate><DataTemplate>
+          <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="0,8">
+           <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <StackPanel>
+             <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+             <TextBlock Text="{Binding Detail}" Style="{StaticResource Hint}"/>
+             <TextBlock Text="{Binding State}" Style="{StaticResource Hint}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            </StackPanel>
+            <Button Grid.Column="1" Content="{Binding Action}" Click="UsbAct" IsEnabled="{Binding CanAct}" VerticalAlignment="Center" Margin="16,0,0,0" AutomationProperties.Name="{Binding Action}"/>
+           </Grid>
+          </Border>
+         </DataTemplate></ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock x:Name="UsbNote" Style="{StaticResource Hint}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+       </StackPanel></w:GlassPanel>
+       <TextBlock Text="{DynamicResource U4}" Style="{StaticResource Hint}" TextWrapping="Wrap"/>
+       <TextBlock Text="{DynamicResource U5}" Style="{StaticResource Hint}" TextWrapping="Wrap"/>
       </StackPanel></ScrollViewer></TabItem>
       <TabItem><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Style="{StaticResource Page}">
        <TextBlock Text="{DynamicResource ControlCenter}" Style="{StaticResource Eyebrow}"/>

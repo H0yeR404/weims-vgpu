@@ -34,7 +34,7 @@ internal static class Program
             int checks=0;
             void Check(bool ok,string name) { if(!ok)throw new Exception(name); checks++; Console.WriteLine("PASS "+name); }
             Check(w.ActualWidth >= 960, "window loaded at supported size");
-            for(int i=0;i<7;i++) { model.Page=i; Pump(); Shot(w,Path.Combine(output,$"page-{i}.png")); }
+            for(int i=0;i<8;i++) { model.Page=i; Pump(); Shot(w,Path.Combine(output,$"page-{i}.png")); }
             model.Page=1; Pump();
             Check(w.FindName("Qmp")==null,"QMP port is no longer a user setting");
             Check(w.FindName("MacModelPicker") is ComboBox models && models.Items.Count==2 && w.FindName("MacModelButton") is Button, "the hardware page offers the Mac models");
@@ -45,6 +45,17 @@ internal static class Program
             model.Page=1; Pump(); ssh.SetCurrentValue(TextBox.TextProperty,"2233"); ssh.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();
             model.Page=2; Pump(); var resolution=(ComboBox)w.FindName("Resolution"); resolution.SetCurrentValue(ComboBox.TextProperty,"2560x1440"); resolution.GetBindingExpression(ComboBox.TextProperty)!.UpdateSource();
             Check(w.FindName("DisplayMode")==null,"display mode is no longer a user setting");
+            model.Page=MainWindow.UsbPage; Pump();
+            HostUsbDevice Usb(string id, ushort product, string name, string service, string cls, byte code) => new(id, 0x1234, product, name, "", service, "", [cls], [code], true, true);
+            var stick=Usb(@"USB\VID_1234&PID_0001\STICK", 1, "Test stick", "USBSTOR", "DiskDrive", 0x08);
+            w.ShowUsb([stick, Usb(@"USB\VID_1234&PID_0002\HUB", 2, "Test hub", "USBHUB3", "USB", 0x09), Usb(@"USB\VID_1234&PID_0003\KEYS", 3, "Test keyboard", "HidUsb", "Keyboard", 0x03)],
+                [new UsbSessionState(0, stick.InstanceId, "1234:0001", "Test stick", Environment.ProcessId, UsbSessionState.Connected, "", "", DateTime.UtcNow)], true); Pump();
+            var usbRows=w.UsbRows.ToList();
+            Check(usbRows.Count==2 && usbRows[0].Name=="Test stick" && usbRows[0].Given && usbRows[0].CanAct && usbRows[0].Port==0, "the USB page lists the PC's devices, hubs left out, and offers to give back the one the VM has");
+            Check(!usbRows[1].CanAct && usbRows[1].State.Length>0 && ((FrameworkElement)w.FindName("UsbRepair")).Visibility==Visibility.Visible, "a keyboard is not offered and says why; an unfinished session offers the repair");
+            w.ShowUsb([stick], [], false); Pump();
+            Check(w.UsbRows.Count==1 && !w.UsbRows[0].Given && !w.UsbRows[0].CanAct && ((FrameworkElement)w.FindName("UsbRepair")).Visibility==Visibility.Collapsed, "a device the stopped VM does not have cannot be given until the VM runs");
+            model.Page=2; Pump();
             var save=Descendants(w).OfType<Button>().Single(b=>Equals(b.Content,"保存显示设置")); save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
             Check(VmConfig.Load(config.ConfigPath).Resolution=="2560x1440","display save accepts tested 1440p through actual button handler");
             Check(!((CheckBox)w.FindName("FreePointer")).IsEnabled,"unsupported free pointer disabled");
@@ -116,14 +127,14 @@ internal static class Program
             integration.SetCurrentValue(CheckBox.IsCheckedProperty,false); integration.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(Until(()=>integrationStatus.Text=="集成：关闭" && !VmConfig.Load(config.ConfigPath).IntegrationEnabled && !model.Busy), "switching Guest Tools off is stored and shown");
             w.Width=960; w.Height=660; Pump(); Shot(w,Path.Combine(output,"display-minimum.png"));
-            model.Page=5; Pump(); var preview=Descendants(w).OfType<Button>().Single(b=>Equals(b.Content,"预览启动参数")); preview.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
+            model.Page=6; Pump(); var preview=Descendants(w).OfType<Button>().Single(b=>Equals(b.Content,"预览启动参数")); preview.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
             Check(model.Details.Contains("resolution=2560x1440")&&model.Details.Contains("memory-backend-ram,id=ram,size=32768M,share=on")&&model.Details.Contains("<redacted>"),"UI preview shows the edited resolution and the shared RAM backend, and redacts the key");
             var wizard = new RecoveryWindow(model.Engine,null) { Owner=w }; wizard.Show(); Pump(); Shot(wizard,Path.Combine(output,"recovery-wizard.png")); wizard.Close();
             w.Close();
             Text.Chinese = false;
             app.Resources.MergedDictionaries[0] = new ResourceDictionary { Source = new Uri("/Weims.Manager;component/Strings/en.xaml", UriKind.Relative) };
             var enModel = new MainViewModel(Path.Combine(fixture,"english-preferences"), null);
-            Check(enModel.Page == 4, "first launch opens one-click runtime setup");
+            Check(enModel.Page == 5, "first launch opens one-click runtime setup");
             enModel.Add(config.ConfigPath); enModel.CanEdit = true;
             var english = new MainWindow(enModel, detectOnLoad: false); english.Show(); Pump();
             Check(english.Title == "Weims · Virtual Machine Manager", "English window title");
@@ -140,7 +151,7 @@ internal static class Program
             enModel.Monitor.Show(sample, true); Pump();
             Check(((ComboBox)english.FindName("LanguagePicker")).SelectedIndex == 1, "English is selected by default");
             for (int i = 0; i < 7; i++) { enModel.Page = i; Pump(); Shot(english, Path.Combine(output, $"en-page-{i}.png")); }
-            enModel.Page = 4; english.Width = 960; english.Height = 660; Pump(); Shot(english, Path.Combine(output,"en-runtime-minimum.png"));
+            enModel.Page = 5; english.Width = 960; english.Height = 660; Pump(); Shot(english, Path.Combine(output,"en-runtime-minimum.png"));
             Check(Descendants(english).OfType<Button>().Any(b => Equals(b.Content,"One-click setup")), "English automatic setup action is present");
             Check(!((Button)english.FindName("CancelSetup")).IsEnabled, "cancel setup disabled while idle");
             english.ShowEnvironment(new EnvironmentReport(true, true, true, true, true, "fixture", true)); Pump();
@@ -153,7 +164,7 @@ internal static class Program
             english.ShowEnvironment(new EnvironmentReport(true, true, true, true, true, "fixture", true, true)); Pump();
             Check(((TextBlock)english.FindName("RuntimeBannerTitle")).Text == "The runtime must be updated" && ((TextBlock)english.FindName("RuntimeBannerText")).Text.Contains("cannot start") && enModel.Message.Contains("cannot start"), "a required runtime update says that VMs cannot start");
             Shot(english, Path.Combine(output, "en-runtime-required-banner.png"));
-            enModel.Page = 4; Pump();
+            enModel.Page = 5; Pump();
             Check(((TextBlock)english.FindName("RuntimeHeadline")).Text == "The runtime must be updated", "the runtime page says the update is required");
             english.ShowEnvironment(new EnvironmentReport(true, true, true, false, true, "fixture", true, true)); Pump();
             Check(banner.IsVisible && ((TextBlock)english.FindName("RuntimeHeadline")).Text == "The runtime must be updated" && ((TextBlock)english.FindName("RuntimeState")).Text == "Update available", "a required update shows also when the old runtime no longer passes its check");
@@ -171,7 +182,7 @@ internal static class Program
             var language = (ComboBox)english.FindName("LanguagePicker"); language.SelectedIndex = 0; Pump();
             Check(File.ReadAllText(Path.Combine(enModel.DataDirectory,"language.txt")) == "zh-CN", "language choice persisted");
             Check(english.Title != "Weims · Virtual Machine Manager", "language switches current window title immediately");
-            Check(enModel.Page == 4 && enModel.Selected!.Resolution == "2560x1440", "language switch preserves current page and VM configuration");
+            Check(enModel.Page == 5 && enModel.Selected!.Resolution == "2560x1440", "language switch preserves current page and VM configuration");
 
             Shot(english, Path.Combine(output,"zh-runtime-simple.png"));
             Check(enModel.Selected!.SshPortInput == "unsaved-invalid-port", "language change preserves unsaved invalid field text");
@@ -215,7 +226,7 @@ internal static class Program
             Check(IconName(english) == "weims-dark.ico" && app.IsDark && Backdrop.Frosted == null && stage.Background is SolidColorBrush, "the dark appearance gives the open window the dark icon, with no picture");
             Check(BrushColor(english.Background) == Color.FromRgb(0x18,0x18,0x18) && BrushColor((Brush)app.FindResource("Card")) == Color.FromRgb(0x1F,0x1F,0x1F) && BrushColor((Brush)app.FindResource("Accent")) == Color.FromRgb(0x00,0x78,0xD4), "Dark is VS Code's dark colours, applied to the existing window immediately");
             Check(File.ReadAllText(Path.Combine(enModel.DataDirectory, App.ThemeFile)) == "dark" && pictureButton.Visibility == Visibility.Collapsed, "appearance selection saved");
-            Check(enModel.Page == 4 && enModel.Selected!.SshPortInput == "unsaved-invalid-port", "theme switch preserves current page and unsaved edits");
+            Check(enModel.Page == 5 && enModel.Selected!.SshPortInput == "unsaved-invalid-port", "theme switch preserves current page and unsaved edits");
             Check(ReferenceEquals(english.DataContext, enModel), "theme switch keeps existing view model");
             var themeBottom = theme.TranslatePoint(new Point(0, theme.ActualHeight), english);
             var navigation = (ListBox)english.FindName("Navigation");
@@ -298,7 +309,7 @@ internal static class Program
             Check(Equals(((Button)ask.FindName("CancelButton")).Content, "取消") && Equals(((Button)ask.FindName("ConfirmButton")).Content, "立即关机") && ((TextBlock)ask.FindName("Heading")).Text.Contains("立即关机"), "shut-down-now question speaks the Manager's Chinese");
             Shot(ask, Path.Combine(output,"zh-dark-shutdown-now.png")); ask.Close();
             theme.SelectedValue="light"; language.SelectedIndex = 1; Pump();
-            enModel.Page = 6; Pump();
+            enModel.Page = 7; Pump();
             Check(Descendants(english).OfType<Button>().Any(b => Equals(b.Content, "Check for updates")), "update page available in English");
             Check(!((Button)english.FindName("InstallUpdateButton")).IsEnabled, "install is disabled without a newer verified release");
             var channel = (ComboBox)english.FindName("ChannelPicker"); string own = ReleaseVersion.Parse(MainWindow.VersionNumber).Preview == null ? "stable" : "preview", other = own == "stable" ? "preview" : "stable";
@@ -326,7 +337,7 @@ internal static class Program
             Check(dot.Visibility == Visibility.Visible, "the red dot stays through a change of theme and language");
             Shot(english, Path.Combine(output, "zh-dark-update-dot.png"));
             theme.SelectedValue = "light"; language.SelectedIndex = 1; Pump();
-            enModel.Page = 6; Pump();
+            enModel.Page = 7; Pump();
             Check(dot.Visibility != Visibility.Visible && File.ReadAllText(Path.Combine(enModel.DataDirectory, "update-notice.txt")) == "v99.0.0", "opening Software updates takes the dot away and remembers the version");
             enModel.Page = 0; english.UpdateFound(Found("v99.0.0")); Pump();
             Check(dot.Visibility != Visibility.Visible, "a version already shown brings no dot back");
@@ -335,7 +346,7 @@ internal static class Program
             // A change of channel drops what was found, and the dot with it.
             channel.SelectedValue = other; Pump(); channel.SelectedValue = own; Pump();
             Check(dot.Visibility != Visibility.Visible && !((Button)english.FindName("InstallUpdateButton")).IsEnabled, "what was found goes with a change of channel, the dot too");
-            enModel.Page = 6; Pump();
+            enModel.Page = 7; Pump();
             language.SelectedIndex = 0; Pump();
             Check(((TextBlock)english.FindName("UpdateChannel")).Text.Contains("正式版"), "update channel text switches language");
             Shot(english, Path.Combine(output,"zh-updates.png"));
@@ -369,7 +380,7 @@ internal static class Program
             var jaWizard = new RecoveryWindow(enModel.Engine, null) { Owner = english }; jaWizard.Show(); Pump();
             Check(jaWizard.Title is not ("Weims · Recovery Setup" or "") && !jaWizard.Title.Contains("恢复"), "the recovery wizard is Japanese");
             Shot(jaWizard, Path.Combine(output, "ja-recovery-wizard.png")); jaWizard.Close();
-            enModel.Page = 6; Pump();
+            enModel.Page = 7; Pump();
             theme.SelectedValue = "light"; language.SelectedIndex = 1; Pump();
             Check(Text.Current == Language.English && english.Title == "Weims · Virtual Machine Manager", "back to English from Japanese");
             var englishWizard = new RecoveryWindow(enModel.Engine, null) { Owner = english }; englishWizard.Show(); Pump();

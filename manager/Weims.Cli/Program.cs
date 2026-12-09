@@ -6,15 +6,15 @@ try
 {
     if (args.Length == 0 || args[0] is "--help" or "help")
     {
-        Console.WriteLine("Weims 1.3.1 — Windows x64\n\nWeims.Cli setup [--data-dir PATH]\nWeims.Cli create --destination PATH [--name macOS-Tahoe] [--disk-gib 200] [--recovery BaseSystem.dmg] [--model iMac20,1|MacBookPro16,1]\n  Without --recovery, download Tahoe recovery from Apple. Without --model, the VM is an iMac.\nWeims.Cli model --config PATH [--model iMac20,1|MacBookPro16,1] (shows which Mac the VM presents to macOS, or changes it while the VM is stopped; another model has another serial number, so Apple's services see another computer, and each model keeps its own)\nWeims.Cli start --config PATH\nWeims.Cli status --config PATH\nWeims.Cli shutdown --config PATH\nWeims.Cli shutdown-now --config PATH (macOS shuts down at once, without asking about unsaved documents; for a macOS that does not answer shutdown, as in Setup Assistant; after a runtime update it works from the VM's second start)\nWeims.Cli stop --config PATH (only for a VM started by 1.1.0 or older, after guest shutdown)\nWeims.Cli tools-enable|tools-disable --config PATH (Guest Tools: clipboard sharing with macOS; off by default)\nWeims.Cli tools-status --config PATH\nWeims.Cli tools-install --config PATH (puts the Guest Tools install disk into the running VM; installing from it pairs without input)\nWeims.Cli tools-pair --config PATH (pairs with Weims Guest Tools in macOS: both show a four-digit number to compare)\nWeims.Cli tools-reset-pairing --config PATH\nWeims.Cli tools-share --config PATH --folder PATH [--name NAME] [--access write|read] (shares a Windows folder with macOS, where Guest Tools mounts it; an existing name is replaced)\nWeims.Cli tools-unshare --config PATH --name NAME\nWeims.Cli tools-upload-limit --config PATH --mib N (most the guest may send to this PC, in MiB per second; 0, the default, for no limit)\nAll commands accept --data-dir PATH (same preferences as Manager).\nShutdown asks macOS to quit all apps and shut down; it asks about unsaved documents first. QEMU exits when the guest has powered off.");
+        Console.WriteLine("Weims 1.3.1 — Windows x64\n\nWeims.Cli setup [--data-dir PATH]\nWeims.Cli create --destination PATH [--name macOS-Tahoe] [--disk-gib 200] [--recovery BaseSystem.dmg] [--model iMac20,1|MacBookPro16,1]\n  Without --recovery, download Tahoe recovery from Apple. Without --model, the VM is an iMac.\nWeims.Cli model --config PATH [--model iMac20,1|MacBookPro16,1] (shows which Mac the VM presents to macOS, or changes it while the VM is stopped; another model has another serial number, so Apple's services see another computer, and each model keeps its own)\nWeims.Cli start --config PATH\nWeims.Cli status --config PATH\nWeims.Cli shutdown --config PATH\nWeims.Cli shutdown-now --config PATH (macOS shuts down at once, without asking about unsaved documents; for a macOS that does not answer shutdown, as in Setup Assistant; after a runtime update it works from the VM's second start)\nWeims.Cli stop --config PATH (only for a VM started by 1.1.0 or older, after guest shutdown)\nWeims.Cli tools-enable|tools-disable --config PATH (Guest Tools: clipboard sharing with macOS; off by default)\nWeims.Cli tools-status --config PATH\nWeims.Cli tools-install --config PATH (puts the Guest Tools install disk into the running VM; installing from it pairs without input)\nWeims.Cli tools-pair --config PATH (pairs with Weims Guest Tools in macOS: both show a four-digit number to compare)\nWeims.Cli tools-reset-pairing --config PATH\nWeims.Cli tools-share --config PATH --folder PATH [--name NAME] [--access write|read] (shares a Windows folder with macOS, where Guest Tools mounts it; an existing name is replaced)\nWeims.Cli tools-unshare --config PATH --name NAME\nWeims.Cli tools-upload-limit --config PATH --mib N (most the guest may send to this PC, in MiB per second; 0, the default, for no limit)\nWeims.Cli usb-list [--config PATH] (this PC's USB devices with their short names, and which a running VM has)\nWeims.Cli usb-attach --config PATH --device NAME (gives a USB device to the running VM until usb-detach or the VM's end; NAME is the short name usb-list shows, or vendor:product; Windows asks once for an administrator; at most 4 devices a VM)\nWeims.Cli usb-detach --config PATH --device NAME (gives the device back to Windows)\nWeims.Cli usb-repair (puts Windows' drivers back where a USB session did not end, as after a crash; Windows asks for an administrator)\nAll commands accept --data-dir PATH (same preferences as Manager).\nShutdown asks macOS to quit all apps and shut down; it asks about unsaved documents first. QEMU exits when the guest has powered off.");
         return 0;
     }
     string command = args[0];
-    if (command is not ("setup" or "create" or "model" or "start" or "status" or "shutdown" or "shutdown-now" or "stop" or "tools-enable" or "tools-disable" or "tools-status" or "tools-install" or "tools-pair" or "tools-reset-pairing" or "tools-share" or "tools-unshare" or "tools-upload-limit")) throw new ArgumentException("Unknown command. Use --help.");
+    if (command is not ("setup" or "create" or "model" or "start" or "status" or "shutdown" or "shutdown-now" or "stop" or "tools-enable" or "tools-disable" or "tools-status" or "tools-install" or "tools-pair" or "tools-reset-pairing" or "tools-share" or "tools-unshare" or "tools-upload-limit" or "usb-list" or "usb-attach" or "usb-detach" or "usb-repair")) throw new ArgumentException("Unknown command. Use --help.");
     var options = new Dictionary<string,string>();
     for (int i = 1; i < args.Length; i += 2)
     {
-        if (i + 1 == args.Length || !new[] { "--data-dir", "--destination", "--name", "--disk-gib", "--recovery", "--config", "--display-mode", "--folder", "--access", "--mib", "--model" }.Contains(args[i]) || !options.TryAdd(args[i], args[i + 1]))
+        if (i + 1 == args.Length || !new[] { "--data-dir", "--destination", "--name", "--disk-gib", "--recovery", "--config", "--display-mode", "--folder", "--access", "--mib", "--model", "--device" }.Contains(args[i]) || !options.TryAdd(args[i], args[i + 1]))
             throw new ArgumentException("Invalid or duplicate option. Use --help.");
     }
     string Required(string key) => options.TryGetValue(key, out var value) ? value : throw new ArgumentException("Required: " + key);
@@ -36,6 +36,16 @@ try
         var library = Path.Combine(data, "library.json"); var paths = File.Exists(library) ? JsonSerializer.Deserialize<List<string>>(File.ReadAllText(library))! : [];
         if (!paths.Contains(c.ConfigPath)) paths.Add(c.ConfigPath); JsonFiles.Write(library, paths);
         Console.WriteLine("Ready: " + c.ConfigPath);
+    }
+    else if (command == "usb-repair")
+    {
+        if (!UsbSessions.RepairPending()) Console.WriteLine("Nothing to repair: every USB session ended cleanly.");
+        else Console.WriteLine(UsbSessions.Repair() ? "Windows' drivers are back for every device." : "Not everything could be put back. Plug the device in again in its usual mode, then run usb-repair again.");
+    }
+    else if (command == "usb-list" && !options.ContainsKey("--config"))
+    {
+        foreach (var d in UsbHost.List()) Console.WriteLine(UsbLine(d, null));
+        if (UsbSessions.RepairPending()) Console.WriteLine("A USB session did not end cleanly; run usb-repair.");
     }
     else
     {
@@ -164,6 +174,38 @@ try
                 break;
             }
         }
+        else if (command == "usb-list")
+        {
+            var sessions = UsbSessions.Active(c);
+            foreach (var d in UsbHost.List()) Console.WriteLine(UsbLine(d, sessions.FirstOrDefault(s => s.Device.Equals(d.InstanceId, StringComparison.OrdinalIgnoreCase))));
+            if (UsbSessions.RepairPending()) Console.WriteLine("A USB session did not end cleanly; run usb-repair.");
+        }
+        else if (command == "usb-attach")
+        {
+            if (!(await VmService.State(c)).Running) throw new InvalidOperationException("The VM is not running.");
+            var device = UsbSessions.Find(UsbHost.List(), Required("--device"));
+            int port = UsbSessions.Attach(c, device);
+            Console.WriteLine($"Giving {device.Name} ({device.Ids}) to the VM on its USB port {port}. Confirm Windows' administrator prompt. Ctrl+C stops waiting; the device stays with the VM until usb-detach.");
+            string last = "";
+            while (true)
+            {
+                await Task.Delay(500, cancel.Token);
+                var s = UsbSessions.Last(c).FirstOrDefault(x => x.Port == port && x.Device.Equals(device.InstanceId, StringComparison.OrdinalIgnoreCase));
+                if (s == null) continue;
+                var text = UsbSessions.Describe(s);
+                if (text != last) { Console.WriteLine(text); last = text; }
+                if (s.State == UsbSessionState.Connected) break;
+                if (s.State is UsbSessionState.Failed or UsbSessionState.Ended) return 1;
+            }
+        }
+        else if (command == "usb-detach")
+        {
+            var device = UsbSessions.Find(UsbHost.List(), Required("--device"));
+            var s = UsbSessions.Active(c).FirstOrDefault(x => x.Device.Equals(device.InstanceId, StringComparison.OrdinalIgnoreCase)) ?? throw new InvalidOperationException("The VM does not have this device.");
+            UsbSessions.Detach(c, s.Port);
+            for (int i = 0; i < 60 && UsbSessions.Active(c).Any(x => x.Port == s.Port); i++) await Task.Delay(500, cancel.Token);
+            Console.WriteLine(UsbSessions.Active(c).Any(x => x.Port == s.Port) ? "Asked the VM to give the device back; it has not yet." : "The device is back with Windows.");
+        }
         else if (command == "tools-reset-pairing") { await Integration.Command(c, "pair-reset", cancel.Token); Console.WriteLine("Pairing reset. Every guest helper has to pair again."); }
         else if (command == "stop") { await VmService.StopAfterShutdown(c); Console.WriteLine("Stopped."); }
         else if (command == "shutdown-now") { await VmService.ShutdownNow(c); Console.WriteLine("Asked macOS to shut down now: apps quit without asking about unsaved documents. QEMU exits when the guest has powered off. In the first start after a runtime update macOS does not act on it yet; use shutdown then."); }
@@ -173,5 +215,8 @@ try
 }
 catch (OperationCanceledException) { Console.Error.WriteLine("Cancelled. Source files are unchanged; incomplete preparation files may remain."); return 2; }
 catch (Exception e) { Console.Error.WriteLine(e.Message); return 1; }
+
+static string UsbLine(HostUsbDevice d, UsbSessionState? session)
+    => $"{UsbSessions.ShortId(d)}  {d.Ids}  {d.Kind,-24} {d.Name}" + (session != null ? "  — " + UsbSessions.Describe(session) : d.Refusal is { } why ? "  — " + why : "");
 
 sealed class ConsoleProgress : IProgress<string> { public void Report(string message) => Console.WriteLine(message); }

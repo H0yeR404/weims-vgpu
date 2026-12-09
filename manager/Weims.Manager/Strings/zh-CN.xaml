@@ -286,4 +286,11 @@
 <sys:String x:Key="MonitorGpu">GPU 占用</sys:String>
 <sys:String x:Key="MonitorMemory">内存</sys:String>
 <sys:String x:Key="MonitorFrames">帧率</sys:String>
+<sys:String x:Key="U1">USB</sys:String>
+<sys:String x:Key="U2">把这台电脑上的 USB 设备交给正在运行的虚拟机，像插在 Mac 上一样使用，包括 iPhone、iPad 和 U 盘。</sys:String>
+<sys:String x:Key="U3">这台电脑的 USB 设备</sys:String>
+<sys:String x:Key="U4">每次交出设备，Windows 会要求一次管理员确认。交给虚拟机期间，Windows 不能使用这个设备；虚拟机停止或交回后，Windows 的驱动会自动还原。集线器、键盘、鼠标、蓝牙适配器和 USB 3 UAS 硬盘不能交出。一台虚拟机最多同时接 4 个设备。</sys:String>
+<sys:String x:Key="U5">iPhone 和 iPad：如果提示拔插，把它拔下再插回即可；macOS 会自己切换手机的模式，Xcode 真机调试和访达都能使用。U 盘：先在 Windows 里关闭用到它的程序；在 macOS 里推出后，再拔插一次 Windows 才能重新看到它。</sys:String>
+<sys:String x:Key="U6">修复</sys:String>
+<sys:String x:Key="U7">上次的 USB 连接没有正常结束，有设备的 Windows 驱动还没还原。把设备按平常的方式插好，然后点“修复”（需要管理员确认）。</sys:String>
 </ResourceDictionary>

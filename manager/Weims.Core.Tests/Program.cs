@@ -353,6 +353,46 @@ try
     Check(!EnvironmentSetup.RuntimeUpdateRequired(RuntimeAt(Path.Combine(managed, "weims-runtime-1.1.2-" + installId)), profile, must), "the catalog's own runtime needs no replacement");
     Check(!EnvironmentSetup.RuntimeUpdateRequired(RuntimeAt(Path.Combine(temp, "custom", "weims-runtime-1.0-" + installId)), profile, must), "a runtime the user chose is never required to change");
     Check(System.Text.Json.JsonSerializer.Deserialize<SetupPackage>("{\"Version\":\"v\",\"Url\":\"u\",\"Sha256\":\"s\",\"MaxBytes\":1}")!.Required == false, "a catalog entry without the flag is not required");
+    // ---- USB passthrough: what is offered, how a device is named, what a session says ----
+    HostUsbDevice Usb(string id, ushort vendor, ushort product, string service, string cls, byte code) => new(id, vendor, product, "Test", "", service, "", [cls], [code], true, true);
+    var uas = Usb(@"USB\VID_0BDA&PID_9210\A1", 0x0bda, 0x9210, "UASPStor", "DiskDrive", 0x08);
+    var bot = Usb(@"USB\VID_346D&PID_5678\B1", 0x346d, 0x5678, "USBSTOR", "DiskDrive", 0x08);
+    var phone = Usb(@"USB\VID_05AC&PID_12A8\C1", 0x05ac, 0x12a8, "usbccgp", "WPD", 0x06);
+    Check(uas.Refusal != null && bot.Refusal == null && phone.Refusal == null, "a USB 3 UAS disk is not offered; a bulk-only stick and an iPhone are");
+    var twin = Usb(@"USB\VID_346D&PID_5678\B2", 0x346d, 0x5678, "USBSTOR", "DiskDrive", 0x08);
+    Check(UsbSessions.ShortId(bot).Length == 8 && UsbSessions.ShortId(bot) != UsbSessions.ShortId(twin) && !UsbSessions.ShortId(bot).Contains("B1"),
+        "a device's short name is eight hex digits from its instance ID, different for two of the same model, and not its serial number");
+    Check(UsbSessions.Find([bot, phone], "05ac:12a8") == phone && UsbSessions.Find([bot, twin], UsbSessions.ShortId(twin).ToUpperInvariant()) == twin,
+        "a device is found by vendor:product where it is the only one, or by its short name in any case");
+    bool ambiguous = false; try { UsbSessions.Find([bot, twin], "346d:5678"); } catch (ArgumentException) { ambiguous = true; }
+    Check(ambiguous, "two devices of one model are not taken for one another: vendor:product is refused for them");
+    var reasons = new[] { UsbSessionState.Detached, UsbSessionState.VmEnded, UsbSessionState.Unplugged, UsbSessionState.Declined, UsbSessionState.Refused, UsbSessionState.ForeignDriver,
+        UsbSessionState.BadDriver, UsbSessionState.DiskInUse, UsbSessionState.NotRestored, UsbSessionState.NoRedirection };
+    var shown = new List<string>();
+    foreach (var language in new[] { Language.Chinese, Language.English, Language.Japanese })
+    {
+        Text.Current = language;
+        foreach (var reason in reasons) shown.Add(UsbSessions.Describe(new UsbSessionState(0, bot.InstanceId, bot.Ids, "Test", 0, UsbSessionState.Ended, reason, "detail in English", DateTime.UtcNow)));
+    }
+    Text.Current = Language.English;
+    Check(shown.Distinct().Count() == shown.Count && shown.All(t => t != "detail in English"), "every reason a session ends for has its own text in each of the three languages");
+    Check(UsbSessions.Describe(new UsbSessionState(0, bot.InstanceId, bot.Ids, "Test", 0, UsbSessionState.Failed, UsbSessionState.Error, "what happened", DateTime.UtcNow)) == "what happened",
+        "an error without a reason of its own shows its detail");
+    var now = DateTime.UtcNow;
+    Check(new UsbSessionState(0, "", "", "", Environment.ProcessId, UsbSessionState.Connected, "", "", now).Alive(now)
+        && !new UsbSessionState(0, "", "", "", Environment.ProcessId, UsbSessionState.Connected, "", "", now - TimeSpan.FromSeconds(30)).Alive(now)
+        && !new UsbSessionState(0, "", "", "", Environment.ProcessId, UsbSessionState.Ended, "", "", now).Alive(now),
+        "a session is live while its state is fresh and not over");
+    var usbVm = new VmConfig(Path.Combine(temp, "usb-vm", "state", "config.json"), new System.Text.Json.Nodes.JsonObject());
+    Directory.CreateDirectory(Path.GetDirectoryName(usbVm.ConfigPath)!);
+    File.WriteAllText(UsbSessions.StatePath(usbVm, 1), System.Text.Json.JsonSerializer.Serialize(new UsbSessionState(1, phone.InstanceId, phone.Ids, "Test", Environment.ProcessId, UsbSessionState.Connected, "", "", DateTime.UtcNow)));
+    File.WriteAllText(UsbSessions.StatePath(usbVm, 2), System.Text.Json.JsonSerializer.Serialize(new UsbSessionState(2, bot.InstanceId, bot.Ids, "Test", Environment.ProcessId, UsbSessionState.Ended, UsbSessionState.Detached, "", DateTime.UtcNow)));
+    Check(UsbSessions.Active(usbVm).Single().Port == 1 && UsbSessions.Last(usbVm).Count == 2, "a VM's live sessions are told apart from the ones that ended");
+    bool twice = false; try { UsbSessions.Attach(usbVm, phone); } catch (InvalidOperationException) { twice = true; }
+    bool uasRefused = false; try { UsbSessions.Attach(usbVm, uas); } catch (InvalidOperationException) { uasRefused = true; }
+    Check(twice && uasRefused, "a device the VM has already, and one that is not offered, are not given again");
+    UsbSessions.Detach(usbVm, 1);
+    Check(File.Exists(UsbSessions.StopPath(usbVm, 1)), "taking a device back asks its forwarder through a file beside the VM's state");
     Console.WriteLine($"{passed} contract checks passed.");
 }
 finally { Directory.Delete(temp,true); }

@@ -36,6 +36,7 @@ public partial class MainWindow : Window
         RefreshUpdateText(); RefreshRuntimeSummary();
         vm.Engine.PropertyChanged += (_, _) => { environmentReport = null; RefreshRuntimeSummary(); };
         StartMonitor(detectOnLoad);
+        StartUsb(detectOnLoad);
         // The picture fills the window to its rounded corners, square when maximised.
         Stage.SizeChanged += (_, _) => RoundStage();
         StateChanged += (_, _) => RoundStage();

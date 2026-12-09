@@ -286,4 +286,11 @@
 <sys:String x:Key="MonitorGpu">GPU usage</sys:String>
 <sys:String x:Key="MonitorMemory">Memory</sys:String>
 <sys:String x:Key="MonitorFrames">Frame rate</sys:String>
+<sys:String x:Key="U1">USB</sys:String>
+<sys:String x:Key="U2">Give this PC's USB devices to the running VM and use them as if plugged into a Mac: an iPhone, an iPad, a USB stick.</sys:String>
+<sys:String x:Key="U3">This PC's USB devices</sys:String>
+<sys:String x:Key="U4">Windows asks once for an administrator each time a device is given. While the VM has it, Windows cannot use the device; when the VM stops or you give it back, Windows' drivers are put back by themselves. Hubs, keyboards, mice, Bluetooth adapters and USB 3 UAS disks cannot be given. A VM takes at most 4 devices at a time.</sys:String>
+<sys:String x:Key="U5">iPhone and iPad: if asked to, unplug and plug it in again; macOS switches the phone's mode itself, and Xcode's device debugging and Finder work. USB sticks: close what uses the stick in Windows first; after ejecting it in macOS, unplug and plug it in again for Windows to see it.</sys:String>
+<sys:String x:Key="U6">Repair</sys:String>
+<sys:String x:Key="U7">An earlier USB connection did not end cleanly and a device's Windows drivers are not back yet. Plug the device in the usual way, then choose Repair (Windows asks for an administrator).</sys:String>
 </ResourceDictionary>

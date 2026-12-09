@@ -51,12 +51,18 @@ Filename: "{app}\Weims.Manager.exe"; Description: "{cm:LaunchProgram,Weims Manag
 [UninstallRun]
 ; A Guest Tools broker has no window to close and would keep its file locked. Ending it does not affect a VM.
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM Weims.Broker.exe"; Flags: runhidden; RunOnceId: "StopBroker"
+; A USB forwarder gives its device back as it ends: its elevated helper, which this unelevated setup cannot end
+; itself, then puts Windows' drivers back and exits.
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM Weims.Usb.exe"; Flags: runhidden; RunOnceId: "StopUsb"
 
 [Code]
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var Code: Integer;
 begin
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM Weims.Broker.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM Weims.Usb.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  { taskkill answers 0 when it ended a forwarder: its helper restores the device and exits within seconds. }
+  if Code = 0 then Sleep(5000);
   Result := '';
 end;
 

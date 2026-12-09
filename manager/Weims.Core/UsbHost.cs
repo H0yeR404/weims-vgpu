@@ -51,6 +51,8 @@ public sealed record HostUsbDevice(string InstanceId, ushort Vendor, ushort Prod
         IsHub ? Text.Get("集线器不能交给虚拟机：它下面还接着别的设备。", "A hub cannot be given to a VM: other devices hang off it.", "ハブは VM に渡せません。ほかのデバイスがつながっています。")
         : Has("Keyboard") || Has("Mouse") ? Text.Get("键盘和鼠标不能交给虚拟机，否则可能无法操作这台电脑。", "A keyboard or mouse cannot be given to a VM: this computer might be left without one.", "キーボードやマウスは VM に渡せません。このコンピューターを操作できなくなるおそれがあります。")
         : !AppleMobile && (Has("Bluetooth") || InterfaceClasses.Contains((byte)0xe0)) ? Text.Get("蓝牙适配器不能交给虚拟机：这台电脑的蓝牙键盘、鼠标会断开。", "A Bluetooth adapter cannot be given to a VM: this computer's Bluetooth keyboard and mouse would drop.", "Bluetooth アダプターは VM に渡せません。このコンピューターの Bluetooth キーボードやマウスが切断されます。")
+        // macOS asks a UAS disk for bulk streams, which QEMU's usb-redir does not carry: it would turn the device away.
+        : Service.Equals("UASPStor", StringComparison.OrdinalIgnoreCase) ? Text.Get("USB 3 高速硬盘（UAS）暂不支持交给虚拟机。", "USB 3 disks that use UAS cannot be given to a VM yet.", "UAS を使う USB 3 ディスクはまだ VM に渡せません。")
         : null;
 }
 

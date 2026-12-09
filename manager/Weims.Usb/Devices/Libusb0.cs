@@ -46,6 +46,34 @@ public sealed class Libusb0 : IDisposable
         return new Libusb0(h, path);
     }
 
+    /// <summary>
+    /// The Windows instance ID of the device behind this handle. libusb0 names the device's registry key
+    /// (\REGISTRY\MACHINE\SYSTEM\ControlSet001\Enum\USB\VID_…\…\Device Parameters); the instance ID is the part
+    /// between Enum and Device Parameters. Two devices of the same model are told apart by it.
+    /// </summary>
+    public string? InstanceId()
+    {
+        var name = new byte[512];
+        int n;
+        try { n = Call(Code(0x8FF, Buffered), Request(1000, 0), name, name.Length); } catch (Win32Exception) { return null; }
+        var text = System.Text.Encoding.ASCII.GetString(name, 0, Math.Max(0, n)).TrimEnd('\0');
+        int at = text.IndexOf(@"\Enum\", StringComparison.OrdinalIgnoreCase), end = text.LastIndexOf(@"\Device Parameters", StringComparison.OrdinalIgnoreCase);
+        return at < 0 || end <= at ? null : text[(at + 6)..end];
+    }
+
+    /// <summary>The path of the libusb0 device for this Windows instance ID, or null while libusb0 has none.</summary>
+    public static string? PathOf(string instanceId)
+    {
+        for (int i = 1; i < 256; i++)
+        {
+            string path = $@"\\.\libusb0-{i:D4}";
+            Libusb0? device;
+            try { device = Open(path); } catch (Win32Exception) { continue; }
+            using (device) if (string.Equals(device.InstanceId(), instanceId, StringComparison.OrdinalIgnoreCase)) return path;
+        }
+        return null;
+    }
+
     /// <summary>The first device with these IDs, or null.</summary>
     public static Libusb0? Find(ushort vendor, ushort product)
     {

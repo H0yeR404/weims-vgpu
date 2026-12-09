@@ -1,12 +1,43 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+using Weims.Usb.Driver;
+
 namespace Weims.Usb;
 
 /// <summary>
-/// The USB passthrough helper of Weims Manager. Its commands come with the parts that need them: so far this
-/// program holds the usbredir host (<see cref="Redir.RedirHost"/>) and the libusb0 backend
-/// (<see cref="Devices.Libusb0Device"/>); Weims.Usb.Tests drives them (its forward command) until Manager does.
+/// The USB passthrough component of Weims Manager, started by Manager and the CLI (UsbSessions), never by hand:
+///   forward --config PATH --device INSTANCE-ID --port N    gives the device to the running VM (no rights needed);
+///   driver --device INSTANCE-ID --parent PID               the elevated helper the forwarder starts through UAC;
+///   recover                                                elevated: puts back what sessions that did not end left.
 /// </summary>
 static class Program
 {
-    static int Main() => 2;
+    static async Task<int> Main(string[] args)
+    {
+        string? Option(string name) { int i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
+        try
+        {
+            switch (args.FirstOrDefault())
+            {
+                case "forward" when Option("--config") is { } config && Option("--device") is { } device && int.TryParse(Option("--port"), out int port) && port >= 0 && port < Weims.Core.UsbPorts.Count:
+                    return await new Forwarder(Weims.Core.VmConfig.Load(config), device, port).Run();
+                case "driver" when Option("--device") is { } device && int.TryParse(Option("--parent"), out int parent):
+                    if (!DriverSession.Elevated()) return DriverSession.NotAdministrator;
+                    HelperStore.Ensure();
+                    using (var log = new StreamWriter(HelperStore.LogPath(device), append: true) { AutoFlush = true })
+                        return new DriverSession(device, parent, m => log.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {DriverSession.Mask(m)}")).Run();
+                case "recover":
+                    if (!DriverSession.Elevated()) return DriverSession.NotAdministrator;
+                    HelperStore.Ensure();
+                    using (var log = new StreamWriter(Path.Combine(HelperStore.Folder, "recover.log"), append: true) { AutoFlush = true })
+                        return DriverSession.RecoverAll(m => log.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {DriverSession.Mask(m)}"));
+                default:
+                    return DriverSession.Usage;
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            try { File.AppendAllText(Path.Combine(Path.GetTempPath(), "weims-usb-error.log"), $"{DateTime.Now:o} {args.FirstOrDefault()}: {DriverSession.Mask(e.ToString())}{Environment.NewLine}"); } catch (IOException) { }
+            return 1;
+        }
+    }
 }

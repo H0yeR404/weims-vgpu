@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+using Weims.Core;
+
+namespace Weims.Manager;
+
+/// <summary>One of this PC's USB devices on the USB page: what it is, what it is doing, and the one action it offers.</summary>
+public sealed class UsbRow : Observable
+{
+    string state = "", action = "";
+    bool canAct, given;
+    public UsbRow(HostUsbDevice device) { Device = device; }
+    public HostUsbDevice Device { get; private set; }
+    public string Name => Device.Name;
+    public string Detail => $"{Device.Kind} · {Device.Ids} · {UsbSessions.ShortId(Device)}";
+    /// <summary>The session's state, or why the device is not offered.</summary>
+    public string State { get => state; set => Set(ref state, value); }
+    public string Action { get => action; set => Set(ref action, value); }
+    public bool CanAct { get => canAct; set => Set(ref canAct, value); }
+    /// <summary>The selected VM has the device (or is getting it): the action takes it back.</summary>
+    public bool Given { get => given; set => Set(ref given, value); }
+    public int? Port { get; set; }
+    public void Update(HostUsbDevice device) { Device = device; Changed(nameof(Name)); Changed(nameof(Detail)); }
+}
+
+public partial class MainWindow
+{
+    /// <summary>The navigation index of the USB page.</summary>
+    public const int UsbPage = 3;
+    public ObservableCollection<UsbRow> UsbRows { get; } = [];
+    readonly DispatcherTimer usbTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    bool usbReading;
+
+    /// <summary>
+    /// Looks at the devices and the selected VM's sessions every two seconds while the USB page shows, and at once
+    /// when it opens or the VM changes. Like the other things that run by themselves, left out where the caller says
+    /// so (the interface's tests show devices of their own).
+    /// </summary>
+    void StartUsb(bool run)
+    {
+        if (!run) return;
+        usbTimer.Tick += async (_, _) => await ReadUsb();
+        // The model's changes may be told from another thread; the list is the window's, read and changed on its thread.
+        vm.PropertyChanged += (_, e) => { if (e.PropertyName is nameof(MainViewModel.Page) or nameof(MainViewModel.Selected) or nameof(MainViewModel.Running)) Dispatcher.InvokeAsync(ReadUsb); };
+        usbTimer.Start();
+        Closed += (_, _) => usbTimer.Stop();
+    }
+
+    async Task ReadUsb()
+    {
+        if (usbReading || vm.Page != UsbPage || WindowState == WindowState.Minimized || !IsVisible) return;
+        usbReading = true;
+        try
+        {
+            var c = vm.Selected;
+            var (devices, sessions, repair) = await Task.Run(() => (UsbHost.List(), c == null ? [] : UsbSessions.Last(c), UsbSessions.RepairPending()));
+            ShowUsb(devices, sessions, repair);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { UsbNote.Text = e.Message; }
+        finally { usbReading = false; }
+    }
+
+    /// <summary>Shows the devices: each with the selected VM's session for it, or why it is not offered. Rows are kept where the device stays, so focus stays on them.</summary>
+    public void ShowUsb(IReadOnlyList<HostUsbDevice> devices, IReadOnlyList<UsbSessionState> sessions, bool repair)
+    {
+        var now = DateTime.UtcNow;
+        var offered = devices.Where(d => !d.IsHub).ToList();
+        foreach (var gone in UsbRows.Where(r => offered.All(d => !d.InstanceId.Equals(r.Device.InstanceId, StringComparison.OrdinalIgnoreCase))).ToList()) UsbRows.Remove(gone);
+        for (int i = 0; i < offered.Count; i++)
+        {
+            var d = offered[i];
+            var row = UsbRows.FirstOrDefault(r => r.Device.InstanceId.Equals(d.InstanceId, StringComparison.OrdinalIgnoreCase));
+            if (row == null) { row = new UsbRow(d); UsbRows.Insert(Math.Min(i, UsbRows.Count), row); } else row.Update(d);
+            var session = sessions.FirstOrDefault(s => s.Device.Equals(d.InstanceId, StringComparison.OrdinalIgnoreCase));
+            bool live = session?.Alive(now) == true;
+            row.Port = live ? session!.Port : null;
+            row.Given = live;
+            row.State = session != null && (live || now - session.Updated < TimeSpan.FromMinutes(5)) ? UsbSessions.Describe(session) : d.Refusal ?? "";
+            row.Action = live ? Text.Get("交回 Windows", "Give back to Windows", "Windows に戻す") : Text.Get("交给虚拟机", "Give to the VM", "VM に渡す");
+            row.CanAct = live || (d.Refusal == null && vm.Running && vm.Selected != null && !vm.Busy);
+        }
+        UsbRepair.Visibility = repair ? Visibility.Visible : Visibility.Collapsed;
+        UsbNote.Text = vm.Running ? "" : Text.Get("虚拟机运行时才能把设备交给它。", "Devices can be given to the VM while it runs.", "デバイスは VM の実行中に渡せます。");
+    }
+
+    async void UsbAct(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not UsbRow row) return;
+        var c = vm.Selected;
+        if (c == null) return;
+        try
+        {
+            if (row.Port is int port)
+            {
+                UsbSessions.Detach(c, port);
+                vm.Message = Text.Get("正在把设备交回 Windows…", "Giving the device back to Windows…", "デバイスを Windows に戻しています…");
+            }
+            else
+            {
+                if (!(await VmService.State(c)).Running) throw new InvalidOperationException(Text.Get("虚拟机没有在运行。", "The VM is not running.", "VM は実行されていません。"));
+                UsbSessions.Attach(c, row.Device);
+                vm.Message = Text.Get("请在 Windows 的管理员提示里确认，设备随后交给虚拟机。", "Confirm Windows' administrator prompt; the device then goes to the VM.", "Windows の管理者確認で許可すると、デバイスが VM に渡されます。");
+            }
+        }
+        catch (Exception x) when (x is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+        {
+            vm.Message = x.Message;
+            ConfirmDialog.Tell(this, Text.Get("请检查", "Please check", "確認してください"), x.Message);
+        }
+        await ReadUsb();
+    }
+
+    async void RepairUsb(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            bool ok = await Task.Run(UsbSessions.Repair);
+            vm.Message = ok
+                ? Text.Get("所有设备的 Windows 驱动都已还原。", "Windows' drivers are back for every device.", "すべてのデバイスで Windows のドライバーを戻しました。")
+                : Text.Get("还有设备没能还原：把它按平常的方式插好，再点一次“修复”。", "A device could not be put back yet: plug it in the usual way and choose Repair again.", "まだ戻せないデバイスがあります。いつもどおりに接続して、もう一度「修復」を選んでください。");
+        }
+        catch (System.ComponentModel.Win32Exception x) when (x.NativeErrorCode == 1223) { vm.Message = Text.Get("没有获得管理员许可，未修复。", "No administrator approval: nothing was repaired.", "管理者の許可がないため、修復しませんでした。"); }
+        await ReadUsb();
+    }
+}
