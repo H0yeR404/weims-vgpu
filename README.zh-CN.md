@@ -25,6 +25,8 @@
 </div>
 
 > 最新正式版：**1.3.1** — 外观有五种：浅色和深色用 VS Code 默认主题的配色，没有背景图；Snow 和 Shadow 是 1.3.0 那两张插画上的磨砂玻璃；还可以用自己的图片做背景。更新后所有人的外观都回到浅色。[下载](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.3.1)
+>
+> 预览版：**1.4.0-pre.1** — 可以把这台电脑的 USB 设备交给虚拟机：iPhone、iPad 可用于访达和 Xcode，也可以是 U 盘。还可以重新安装更早的管理器版本。[下载](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.4.0-pre.1)
 
 ![macOS Tahoe on Windows](docs/images/macos-tahoe.png)
 
@@ -136,6 +138,19 @@ macOS 会把虚拟机当作 iMac（27 英寸，2020），使用本版本的运�
 这项功能不改动 Windows：不创建 Windows 共享，不需要管理员权限，不动防火墙。文件夹由管理器自带的组件在本机回环地址上提供，用户名和密码每次重新生成。
 
 **上传限速**是 macOS 每秒最多发往这台电脑的数据量，包括写入共享文件夹和取回复制的文件。默认是 0，即不限；如果 macOS 写大文件时虚拟机画面卡顿，可以设一个上限。命令行：`tools-share --folder D:\Work [--name Work] [--access read]`、`tools-unshare --name Work`、`tools-upload-limit --mib 12`。
+
+## USB 设备 — 预览版 1.4.0-pre.1
+
+预览版的 **USB** 页可以把这台电脑的 USB 设备交给正在运行的虚拟机，macOS 看到的就像插在 Mac 上一样。iPhone、iPad 会出现在访达里，可以同步和备份，也能在 Xcode 里真机调试；U 盘照常装载。
+
+![交给虚拟机的 iPhone，在访达中](docs/images/usb-iphone-finder.webp)
+
+1. 启动虚拟机，打开 **USB** 页。
+2. 点设备旁边的**交给虚拟机**，在 Windows 的管理员确认中点“是”。
+3. 如果管理器提示，把设备拔下再插回。iPhone、iPad 的模式由 macOS 自己切换。
+4. 用完点**交回 Windows**。关闭虚拟机也会交回设备。
+
+虚拟机拿着设备期间，Windows 不能使用它；交回后 Windows 自己的驱动会还原。交出 U 盘前，先在 Windows 里关闭用到它的程序；在 macOS 里推出后，拔插一次 Windows 才能重新看到它。集线器、键盘、鼠标、蓝牙适配器和使用 UAS 的 USB 3 硬盘不能交出。一台虚拟机最多同时接 4 个设备。命令行：`usb-list`、`usb-attach --config … --device 名称`、`usb-detach`、`usb-repair`。详见 [1.4.0-pre.1 发布说明](docs/prerelease-1.4.0-pre.1.zh-CN.md)。
 
 ## 从源码构建
 

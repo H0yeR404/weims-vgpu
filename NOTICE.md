@@ -20,4 +20,6 @@ reims-util is distributed under GPL-2.0-or-later (its dual-license alternative r
 
 Manager's Guest Tools broker (`Weims.Broker.exe`) serves shared folders with [SMBLibrary](https://github.com/TalAloni/SMBLibrary) 1.5.8.1 by Tal Aloni, licensed under LGPL-3.0-or-later. Its source is in `manager/third_party/SMBLibrary` with one file changed; the README there names the upstream commit, the change and how to replace the library, and a release ships it as two separate assemblies with that README and both license texts under `licenses/SMBLibrary`. The broker combined with the library is distributed under the terms of the GPL, version 3 or later, as this project's GPL-2.0-or-later code allows.
 
+USB passthrough (`Weims.Usb.exe`) uses the driver `libusb0.sys` of [libusb-win32](https://github.com/mcuee/libusb-win32) 1.4.0.2, unchanged and signed by its publisher, licensed under GPL-2.0-or-later. `manager/third_party/libusb-win32` holds it with its license text and names the release it comes from and the tag of its source; a release ships it under `drivers/libusb-win32` and the license under `licenses/libusb-win32`.
+
 Modifications were prepared with AI assistance. This repository is a downstream distribution, not a submission to QEMU upstream. The screenshot was supplied and approved for publication by the repository owner.
