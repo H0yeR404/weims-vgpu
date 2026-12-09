@@ -172,6 +172,8 @@ public sealed class EngineSettings : Observable
     public bool SupportsStopRequest => Has("stop-request");
     /// <summary>QEMU's display device counts the frames its windows presented, in its x-frames (VmMonitor).</summary>
     public bool SupportsFrameCount => Has("frame-count");
+    /// <summary>QEMU has its usb-redir device, through which a host USB device is given to the guest (UsbPorts).</summary>
+    public bool SupportsUsbRedir => Has("usb-redir");
     /// <summary>
     /// Whether weims-runtime.json beside QEMU, the record of a runtime this project built (scripts/build.ps1),
     /// names the capability: something the build adds to upstream's. The library is linked into QEMU, so the

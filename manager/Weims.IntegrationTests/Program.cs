@@ -5,9 +5,9 @@ using System.Net.Sockets;
 using System.Text.Json.Nodes;
 using Weims.Core;
 
-if(args.Length!=1) throw new ArgumentException("Argument: repository-root (with build/weims-runtime from scripts/build.ps1)");
+if(args.Length is not (1 or 2)) throw new ArgumentException("Arguments: repository-root [runtime-folder] (the runtime is build/weims-runtime from scripts/build.ps1, or the named folder under build)");
 string repo=Path.GetFullPath(args[0]);
-string runtime=Path.Combine(repo,"build","weims-runtime");
+string runtime=Path.Combine(repo,"build",args.Length==2?args[1]:"weims-runtime");
 var engine=new EngineSettings { Qemu=Path.Combine(runtime,"qemu-system-x86_64.exe"), RuntimeBin=runtime, Bios=Path.Combine(runtime,"pc-bios") };
 engine.Validate();
 var root=Path.Combine(repo,"logs","manager-integration-"+Guid.NewGuid().ToString("N")); Directory.CreateDirectory(root);
@@ -91,6 +91,32 @@ try
     bool nowRefused=false; try { await VmService.ShutdownNow(c); } catch(IOException) { nowRefused=true; }
     Check(nowRefused&&(await VmService.State(c)).Running,"a request to shut down now that nothing can take is reported, and the VM runs on");
     var afterChord=await VmService.State(c); Check(!afterChord.CanEdit&&afterChord.Running,"shutdown key chord accepted by real QMP while running");
+    if(engine.SupportsUsbRedir)
+    {
+        // A guest USB port for a host device: usb-redir on the controller, behind a socket of its own. QEMU's
+        // device says nothing while the VM is paused, which is why this comes after the VM was resumed.
+        await UsbPorts.Close(c,0); Check(true,"closing a USB port that is not there is not an error");
+        string usbSocket=await UsbPorts.Open(c,0);
+        Check(usbSocket==UsbPorts.Socket(name,0)&&File.Exists(usbSocket)&&(await UsbPorts.Opened(c)).SequenceEqual(new[]{0}),"a USB port is made in the running QEMU: usb-redir behind a socket beside QMP's");
+        Check(await UsbPorts.Open(c,0)==usbSocket&&(await UsbPorts.Opened(c)).Count==1,"opening the port again finds it");
+        using(var usb=new Socket(AddressFamily.Unix,SocketType.Stream,ProtocolType.Unspecified))
+        {
+            await usb.ConnectAsync(new UnixDomainSocketEndPoint(usbSocket),timeout.Token);
+            var hello=new byte[12]; int got=0;
+            while(got<12){int n=await usb.ReceiveAsync(hello.AsMemory(got),timeout.Token); if(n==0)break; got+=n;}
+            Check(got==12&&BitConverter.ToUInt32(hello,0)==0&&BitConverter.ToUInt32(hello,4)==68,"QEMU's usb-redir device greets whoever connects to the port's socket");
+        }
+        bool outOfRange=false; try{await UsbPorts.Open(c,UsbPorts.Count);}catch(ArgumentOutOfRangeException){outOfRange=true;}
+        Check(outOfRange,"a port number beyond the limit is refused");
+        await UsbPorts.Open(c,UsbPorts.Count-1);
+        Check((await UsbPorts.Opened(c)).SequenceEqual(new[]{0,UsbPorts.Count-1}),"a second port beside the first");
+        await UsbPorts.Close(c,0); await UsbPorts.Close(c,UsbPorts.Count-1);
+        Check((await UsbPorts.Opened(c)).Count==0,"closing removes the ports");
+        using(var look=await QmpClient.Connect(socket,timeout.Token))
+            Check(!(await look.Execute("query-chardev",timeout.Token))!.AsArray().Any(x=>x!["label"]!.GetValue<string>().StartsWith("weims-usbr")),"and their sockets");
+        await UsbPorts.Open(c,0); await UsbPorts.Close(c,0); Check(true,"a port can be made again after it was removed");
+    }
+    else Console.WriteLine("SKIP USB ports: this runtime's QEMU has no usb-redir");
     await VmService.Power(c,"quit");
     for(int i=0;i<20;i++){if((await VmService.State(c)).CanEdit)break;await Task.Delay(100);}
     Check((await VmService.State(c)).CanEdit,"real QMP quit releases process");

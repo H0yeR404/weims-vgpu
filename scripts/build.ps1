@@ -55,11 +55,13 @@ Copy-Item -LiteralPath "$Source\firmware\prebuilt\ReimsGraphics.rom" "$stage\boo
 # first four are manager/patches/window.patch's, media-keys is qemu.patch's, mac-models is util.patch's, and
 # stop-request is the pinned upstream's request to the guest's drivers to shut down now (VmService.ShutdownNow).
 # frame-count is window.patch's and qemu.patch's count of the frames the windows presented (the device's x-frames).
+# usb-redir is QEMU's device of that name, which the pinned upstream's installer builds in and checks for
+# (install-ctl.sh, from e993fd6); an older runtime may lack it, and Manager then offers no USB device (UsbPorts).
 $exe = Get-Item "$stage\qemu-system-x86_64.exe"
 [ordered]@{
     format = 1
     source = "reims-vgpu " + (git -C $Source rev-parse HEAD)
-    capabilities = @('free-pointer', 'full-screen', 'super-key', 'system-keys', 'media-keys', 'mac-models', 'stop-request', 'frame-count')
+    capabilities = @('free-pointer', 'full-screen', 'super-key', 'system-keys', 'media-keys', 'mac-models', 'stop-request', 'frame-count', 'usb-redir')
     qemu_bytes = $exe.Length
     qemu_sha256 = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
 } | ConvertTo-Json | Set-Content "$stage\weims-runtime.json" -Encoding utf8NoBOM
