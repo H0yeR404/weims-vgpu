@@ -20,7 +20,7 @@
 <sys:String x:Key="S18">現在の仮想マシン</sys:String>
 <sys:String x:Key="S19">Mac のワークスペース</sys:String>
 <sys:String x:Key="S20">設定済みで、すぐに使えます。</sys:String>
-<sys:String x:Key="S21">仮想マシンが追加されていません</sys:String>
+<sys:String x:Key="S21">VM がインポートされていません</sys:String>
 <sys:String x:Key="S22">構成をインポートするか、復元イメージから始めてください。</sys:String>
 <sys:String x:Key="S23">独立した表示ウィンドウ · ネイティブ Vulkan グラフィックス</sys:String>
 <sys:String x:Key="S24">VM を起動</sys:String>

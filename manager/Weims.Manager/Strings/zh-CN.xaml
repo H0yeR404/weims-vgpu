@@ -20,7 +20,7 @@
 <sys:String x:Key="S18">当前虚拟机</sys:String>
 <sys:String x:Key="S19">你的 Mac 工作空间</sys:String>
 <sys:String x:Key="S20">配置就绪，随时启程。</sys:String>
-<sys:String x:Key="S21">尚未添加虚拟机</sys:String>
+<sys:String x:Key="S21">未导入虚拟机</sys:String>
 <sys:String x:Key="S22">从已有配置导入，或使用恢复镜像创建。</sys:String>
 <sys:String x:Key="S23">独立显示窗口 · 原生 Vulkan 图形</sys:String>
 <sys:String x:Key="S24">启动虚拟机</sys:String>

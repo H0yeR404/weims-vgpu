@@ -70,13 +70,15 @@
         <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
          <Border Width="58" Height="58" CornerRadius="16" Background="{DynamicResource Tile}" BorderBrush="#55FFFFFF" BorderThickness="1" VerticalAlignment="Top"><w:Icon Data="{StaticResource IconMonitor}" Width="31" Height="31" Foreground="White"/></Border>
          <StackPanel Grid.Column="1" Margin="14,4,12,0" VerticalAlignment="Center">
-          <TextBlock x:Name="VmNameText" Text="{Binding Selected.Name, TargetNullValue={StaticResource S21}}" FontSize="20" FontWeight="Bold"/>
-          <TextBlock x:Name="VmSummaryText" Text="{Binding Selected.Summary, TargetNullValue={StaticResource S22}}" Margin="0,3,0,0">
-           <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource Hint}"><Style.Triggers><DataTrigger Binding="{Binding HasVm}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
-          </TextBlock>
+          <!-- With no VM imported, Selected is null and the path cannot resolve: the fallback is what shows then. -->
+          <TextBlock x:Name="VmNameText" Text="{Binding Selected.Name, TargetNullValue={StaticResource S21}, FallbackValue={StaticResource S21}}" FontSize="20" FontWeight="Bold"/>
+          <!-- Not shown: with or without a VM the card is its name and the line below. -->
+          <TextBlock x:Name="VmSummaryText" Text="{Binding Selected.Summary, TargetNullValue={StaticResource S22}}" Margin="0,3,0,0" Style="{StaticResource Hint}" Visibility="Collapsed"/>
           <TextBlock Text="{DynamicResource S23}" Style="{StaticResource Small}" Margin="0,4,0,0"/>
          </StackPanel>
+         <!-- The VM's state; with no VM imported there is none to show. -->
          <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top" Margin="0,6,0,0" MaxWidth="190">
+          <StackPanel.Style><Style TargetType="StackPanel"><Style.Triggers><DataTrigger Binding="{Binding HasVm}" Value="False"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></StackPanel.Style>
           <Ellipse x:Name="StatusDot" Width="7" Height="7" VerticalAlignment="Top" Margin="0,6,7,0"><Ellipse.Style><Style TargetType="Ellipse"><Setter Property="Fill" Value="{DynamicResource Muted}"/><Style.Triggers><DataTrigger Binding="{Binding Running}" Value="True"><Setter Property="Fill" Value="{DynamicResource Good}"/></DataTrigger></Style.Triggers></Style></Ellipse.Style></Ellipse>
           <TextBlock x:Name="StatusText" Text="{Binding Status}" FontSize="12" FontWeight="SemiBold" MaxWidth="176" AutomationProperties.LiveSetting="Polite"><TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}"><Setter Property="Foreground" Value="{DynamicResource Muted}"/><Style.Triggers><DataTrigger Binding="{Binding Running}" Value="True"><Setter Property="Foreground" Value="{DynamicResource Good}"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
          </StackPanel>

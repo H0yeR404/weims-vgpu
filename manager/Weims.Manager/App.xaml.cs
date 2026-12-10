@@ -20,6 +20,9 @@ public partial class App : Application
     public const string ThemeFile = "appearance.txt";
     /// <summary>Whether the appearance in use is dark: the title bar, the icon and the shortcuts follow this.</summary>
     public bool IsDark { get; private set; }
+    /// <summary>The appearance's app icon, one of Assets' .ico files: VS Code's colours for Light and Dark, the snow
+    /// and shadow icons for Snow and Shadow (and for a custom picture, by its glass). weims.ico is the exe's own.</summary>
+    public string IconFile { get; private set; } = ShortcutIcons.VsCodeLightIconFile;
     string? themeDirectory;
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
@@ -72,6 +75,7 @@ public partial class App : Application
         // The user's picture takes the glass of Snow or of Shadow, whichever its brightness reads better under.
         string paletteName = Theme switch { "dark" => "Dark", "snow" => "Snow", "shadow" => "Shadow", "custom" => picture!.Dark ? "Shadow" : "Snow", _ => "Light" };
         IsDark = paletteName is "Dark" or "Shadow";
+        IconFile = paletteName switch { "Dark" => ShortcutIcons.VsCodeDarkIconFile, "Snow" => ShortcutIcons.ExeIconFile, "Shadow" => ShortcutIcons.DarkIconFile, _ => ShortcutIcons.VsCodeLightIconFile };
         var palette = new ResourceDictionary { Source = new Uri("pack://application:,,,/Weims.Manager;component/Themes/" + paletteName + ".xaml", UriKind.Absolute) };
         foreach (var key in palette.Keys) Resources.Remove(key);
         Resources.MergedDictionaries[1] = palette;
@@ -99,16 +103,21 @@ public partial class App : Application
         }
         else Backdrop.Use(wallpaper, palette["Veil"] as LinearGradientBrush, wallpaperKey);
         // The windows' icon (title bar, taskbar, Alt+Tab) is the appearance's: windows take it as {DynamicResource AppIcon}.
-        Resources["AppIcon"] = IsDark ? darkIcon.Value : lightIcon.Value;
+        Resources["AppIcon"] = AppIcon(IconFile);
         foreach (Window window in Windows) ApplyTitleBar(window);
     }
     // BitmapFrame of the whole .ico, so that Windows picks the right size for each place.
-    static readonly Lazy<System.Windows.Media.Imaging.BitmapFrame> lightIcon = new(() => System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/Weims.Manager;component/Assets/weims.ico", UriKind.Absolute)));
-    static readonly Lazy<System.Windows.Media.Imaging.BitmapFrame> darkIcon = new(() => System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/Weims.Manager;component/Assets/weims-dark.ico", UriKind.Absolute)));
+    static readonly Dictionary<string, System.Windows.Media.Imaging.BitmapFrame> appIcons = new(StringComparer.Ordinal);
+    static System.Windows.Media.Imaging.BitmapFrame AppIcon(string file)
+    {
+        if (!appIcons.TryGetValue(file, out var icon))
+            appIcons[file] = icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/Weims.Manager;component/Assets/" + file, UriKind.Absolute));
+        return icon;
+    }
     /// Gives the app's shortcuts (Start menu, desktop, taskbar pins) the appearance's icon; see ShortcutIcons.
     public void SyncShortcutIcons()
     {
-        if (Environment.ProcessPath is { } exe) ShortcutIcons.Sync(exe, IsDark, ShortcutIcons.Known());
+        if (Environment.ProcessPath is { } exe) ShortcutIcons.Sync(exe, IconFile, ShortcutIcons.Known());
     }
     [DllImport("dwmapi.dll")]
     static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);

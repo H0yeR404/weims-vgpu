@@ -6,12 +6,19 @@ using System.Text;
 
 namespace Weims.Manager;
 
-/// The app's shortcuts show the icon of the appearance chosen in Manager: the exe's own (light) icon, or
-/// weims-dark.ico beside the exe. Only the icon of a shortcut that starts this very exe is changed; anything else,
+/// The app's shortcuts show the icon of the appearance chosen in Manager: the exe's own icon (weims.ico, Snow's), or
+/// one of the other .ico files beside the exe. Only the icon of a shortcut that starts this very exe is changed; anything else,
 /// and any shortcut that cannot be read or written, is left as it is.
 public static class ShortcutIcons
 {
+    /// <summary>The exe's own icon: a shortcut showing it points at the exe itself.</summary>
+    public const string ExeIconFile = "weims.ico";
+    /// <summary>Shadow's icon.</summary>
     public const string DarkIconFile = "weims-dark.ico";
+    /// <summary>The Light appearance's icon, in VS Code's light colours.</summary>
+    public const string VsCodeLightIconFile = "weims-vscode-light.ico";
+    /// <summary>The Dark appearance's icon, in VS Code's dark colours.</summary>
+    public const string VsCodeDarkIconFile = "weims-vscode-dark.ico";
 
     /// The installer's Start menu and desktop shortcuts, and the user's taskbar pins.
     public static IEnumerable<string> Known()
@@ -26,10 +33,11 @@ public static class ShortcutIcons
         foreach (var pin in pinned) yield return pin;
     }
 
-    /// Sets each shortcut's icon for the appearance; returns how many shortcuts changed.
-    public static int Sync(string exe, bool dark, IEnumerable<string> shortcuts)
+    /// Sets each shortcut's icon to <paramref name="iconFile"/> beside the exe, or to the exe's own where it is
+    /// ExeIconFile or null; returns how many shortcuts changed. Where the file is missing, nothing changes.
+    public static int Sync(string exe, string? iconFile, IEnumerable<string> shortcuts)
     {
-        var icon = dark ? Path.Combine(Path.GetDirectoryName(exe)!, DarkIconFile) : exe;
+        var icon = iconFile is null or ExeIconFile ? exe : Path.Combine(Path.GetDirectoryName(exe)!, iconFile);
         if (!File.Exists(icon)) return 0;
         int changed = 0;
         foreach (var path in shortcuts)

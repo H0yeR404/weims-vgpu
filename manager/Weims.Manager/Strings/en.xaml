@@ -20,7 +20,7 @@
 <sys:String x:Key="S18">Current virtual machine</sys:String>
 <sys:String x:Key="S19">Your Mac workspace</sys:String>
 <sys:String x:Key="S20">Configured and ready to go.</sys:String>
-<sys:String x:Key="S21">No virtual machine added</sys:String>
+<sys:String x:Key="S21">No VM imported</sys:String>
 <sys:String x:Key="S22">Import a configuration or start with a recovery image.</sys:String>
 <sys:String x:Key="S23">Separate display · Native Vulkan graphics</sys:String>
 <sys:String x:Key="S24">Start VM</sys:String>
