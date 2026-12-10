@@ -34,6 +34,16 @@ internal static class Program
             int checks=0;
             void Check(bool ok,string name) { if(!ok)throw new Exception(name); checks++; Console.WriteLine("PASS "+name); }
             Check(w.ActualWidth >= 960, "window loaded at supported size");
+            // With no VM imported the overview card says so in its title, shows no state, and keeps the line below.
+            var emptyModel = new MainViewModel(Path.Combine(fixture,"empty-preferences"), null);
+            emptyModel.Engine.Qemu=model.Engine.Qemu; emptyModel.Engine.RuntimeBin=fixture; emptyModel.Engine.Bios=fixture; emptyModel.Page=0;
+            var empty = new MainWindow(emptyModel, detectOnLoad: false); empty.Show(); emptyModel.Page=0; Pump();
+            var emptyState = (FrameworkElement)VisualTreeHelper.GetParent((TextBlock)empty.FindName("StatusText"));
+            Check(emptyModel.Selected == null && ((TextBlock)empty.FindName("VmNameText")).Text == "未导入虚拟机" && !emptyState.IsVisible && !((TextBlock)empty.FindName("VmSummaryText")).IsVisible
+                && Descendants(empty).OfType<TextBlock>().Any(text => text.IsVisible && Equals(text.Text, empty.FindResource("S23"))), "with no VM imported the card's title says so, its state is hidden, the line below stays");
+            Shot(empty, Path.Combine(output, "no-vm-overview.png")); empty.Close(); Pump();
+            model.Page=0; Pump();
+            Check(((TextBlock)w.FindName("VmNameText")).Text == model.Selected!.Name && ((FrameworkElement)VisualTreeHelper.GetParent((TextBlock)w.FindName("StatusText"))).IsVisible, "with a VM the card shows its name and its state");
             for(int i=0;i<8;i++) { model.Page=i; Pump(); Shot(w,Path.Combine(output,$"page-{i}.png")); }
             model.Page=1; Pump();
             Check(w.FindName("Qmp")==null,"QMP port is no longer a user setting");
@@ -218,7 +228,7 @@ internal static class Program
             Color BrushColor(Brush brush) => ((SolidColorBrush)brush).Color;
             Check(Backdrop.Frosted == null && Descendants(english).OfType<GlassPanel>().Count() >= 4 && stage.Background is SolidColorBrush { Color: var lightCanvas } && lightCanvas == Color.FromRgb(0xF8,0xF8,0xF8) && BrushColor((Brush)app.FindResource("Card")) == Colors.White && BrushColor((Brush)app.FindResource("Accent")) == Color.FromRgb(0x00,0x5F,0xB8), "Light keeps the panels, plain, in VS Code's light colours, with no picture");
             string IconName(Window w) => w.Icon is System.Windows.Media.Imaging.BitmapFrame { Decoder: System.Windows.Media.Imaging.IconBitmapDecoder { Frames.Count: > 4 } } frame ? Path.GetFileName(frame.ToString()) : "";
-            Check(IconName(english) == "weims.ico" && !app.IsDark, "the light appearance gives the window the light icon, all sizes of it");
+            Check(IconName(english) == "weims-vscode-light.ico" && !app.IsDark && app.IconFile == ShortcutIcons.VsCodeLightIconFile, "Light gives the window the icon in VS Code's light colours, all sizes of it");
             Check(pictureButton.Visibility == Visibility.Collapsed, "the picture button is there only with a custom picture");
             theme.SelectedValue = "snow"; Pump();
             Check(stage.Background is ImageBrush { ImageSource: BitmapImage { UriSource: var snow } } && snow.OriginalString.EndsWith("snow.jpg") && Backdrop.Frosted != null && !app.IsDark && IconName(english) == "weims.ico", "Snow lays frosted panels over the snow picture, with the light icon");
@@ -249,7 +259,7 @@ internal static class Program
             Check(app.Theme == "light" && Backdrop.Frosted == null, "a saved picture that cannot be read falls back to Light");
             File.Delete(CustomBackground.PathIn(enModel.DataDirectory));
             theme.SelectedValue = "dark"; Pump();
-            Check(IconName(english) == "weims-dark.ico" && app.IsDark && Backdrop.Frosted == null && stage.Background is SolidColorBrush, "the dark appearance gives the open window the dark icon, with no picture");
+            Check(IconName(english) == "weims-vscode-dark.ico" && app.IsDark && app.IconFile == ShortcutIcons.VsCodeDarkIconFile && Backdrop.Frosted == null && stage.Background is SolidColorBrush, "Dark gives the open window the icon in VS Code's dark colours, with no picture");
             Check(BrushColor(english.Background) == Color.FromRgb(0x18,0x18,0x18) && BrushColor((Brush)app.FindResource("Card")) == Color.FromRgb(0x1F,0x1F,0x1F) && BrushColor((Brush)app.FindResource("Accent")) == Color.FromRgb(0x00,0x78,0xD4), "Dark is VS Code's dark colours, applied to the existing window immediately");
             Check(File.ReadAllText(Path.Combine(enModel.DataDirectory, App.ThemeFile)) == "dark" && pictureButton.Visibility == Visibility.Collapsed, "appearance selection saved");
             Check(enModel.Page == 5 && enModel.Selected!.SshPortInput == "unsaved-invalid-port", "theme switch preserves current page and unsaved edits");
@@ -284,8 +294,8 @@ internal static class Program
             Check(enModel.Selected.Resolution=="1280x800", "themed dropdown selection still updates editable configuration");
             var darkWizard=new RecoveryWindow(enModel.Engine,null) {Owner=english}; darkWizard.Show(); Pump();
             Check(BrushColor(darkWizard.Background)==BrushColor(english.Background), "new recovery window uses selected theme");
-            Check(IconName(darkWizard)=="weims-dark.ico", "a new window takes the dark icon too");
-            // Shortcuts: only one that starts this exe changes, to weims-dark.ico beside the exe and back to the exe's own icon.
+            Check(IconName(darkWizard)=="weims-vscode-dark.ico", "a new window takes the Dark icon too");
+            // Shortcuts: only one that starts this exe changes, to an icon file beside the exe and back to the exe's own icon.
             var linkHome = Directory.CreateTempSubdirectory("weims-shortcuts-").FullName;
             try
             {
@@ -293,11 +303,13 @@ internal static class Program
                 var otherExe = Path.Combine(linkHome, "Other.exe"); File.WriteAllBytes(otherExe, []);
                 var ours = Path.Combine(linkHome, "Weims Manager.lnk"); var theirs = Path.Combine(linkHome, "Other.lnk");
                 ShortcutIcons.Create(ours, fakeExe); ShortcutIcons.Create(theirs, otherExe);
-                Check(ShortcutIcons.Sync(fakeExe, true, [ours, theirs]) == 0 && ShortcutIcons.IconOf(ours).Path == fakeExe, "without weims-dark.ico beside the exe no shortcut changes");
+                Check(ShortcutIcons.Sync(fakeExe, ShortcutIcons.DarkIconFile, [ours, theirs]) == 0 && ShortcutIcons.IconOf(ours).Path == fakeExe, "without weims-dark.ico beside the exe no shortcut changes");
                 File.Copy(Path.Combine(AppContext.BaseDirectory, ShortcutIcons.DarkIconFile), Path.Combine(linkHome, ShortcutIcons.DarkIconFile));
-                Check(ShortcutIcons.Sync(fakeExe, true, [ours, theirs, Path.Combine(linkHome, "missing.lnk")]) == 1 && ShortcutIcons.IconOf(ours) == (Path.Combine(linkHome, ShortcutIcons.DarkIconFile), 0) && ShortcutIcons.IconOf(theirs).Path == otherExe, "dark: the app's shortcut takes weims-dark.ico, another program's shortcut is untouched");
-                Check(ShortcutIcons.Sync(fakeExe, true, [ours]) == 0, "a shortcut that already matches is not rewritten");
-                Check(ShortcutIcons.Sync(fakeExe, false, [ours, theirs]) == 1 && ShortcutIcons.IconOf(ours) == (fakeExe, 0), "light: the shortcut is back on the exe's own icon");
+                Check(ShortcutIcons.Sync(fakeExe, ShortcutIcons.DarkIconFile, [ours, theirs, Path.Combine(linkHome, "missing.lnk")]) == 1 && ShortcutIcons.IconOf(ours) == (Path.Combine(linkHome, ShortcutIcons.DarkIconFile), 0) && ShortcutIcons.IconOf(theirs).Path == otherExe, "dark: the app's shortcut takes weims-dark.ico, another program's shortcut is untouched");
+                Check(ShortcutIcons.Sync(fakeExe, ShortcutIcons.DarkIconFile, [ours]) == 0, "a shortcut that already matches is not rewritten");
+                foreach (var file in new[] { ShortcutIcons.VsCodeLightIconFile, ShortcutIcons.VsCodeDarkIconFile }) File.Copy(Path.Combine(AppContext.BaseDirectory, file), Path.Combine(linkHome, file));
+                Check(ShortcutIcons.Sync(fakeExe, ShortcutIcons.VsCodeDarkIconFile, [ours]) == 1 && ShortcutIcons.IconOf(ours) == (Path.Combine(linkHome, ShortcutIcons.VsCodeDarkIconFile), 0) && ShortcutIcons.Sync(fakeExe, ShortcutIcons.VsCodeLightIconFile, [ours]) == 1 && ShortcutIcons.IconOf(ours) == (Path.Combine(linkHome, ShortcutIcons.VsCodeLightIconFile), 0), "Dark and Light put their VS Code icons beside the exe on the shortcut");
+                Check(ShortcutIcons.Sync(fakeExe, ShortcutIcons.ExeIconFile, [ours, theirs]) == 1 && ShortcutIcons.IconOf(ours) == (fakeExe, 0), "Snow: the shortcut is back on the exe's own icon");
             }
             finally { Directory.Delete(linkHome, true); }
             Check(Descendants(darkWizard).OfType<Label>().All(l=>BrushColor(l.Foreground)==BrushColor((Brush)app.FindResource("Ink"))), "wizard labels use dark foreground");
@@ -305,7 +317,7 @@ internal static class Program
             Shot(darkWizard,Path.Combine(output,"dark-recovery-wizard.png"));
             theme.SelectedValue="light"; Pump();
             Check(BrushColor(english.Background)==Color.FromRgb(0xF8,0xF8,0xF8) && BrushColor(darkWizard.Background)==BrushColor(english.Background), "switching back updates all open windows");
-            Check(IconName(english)=="weims.ico" && IconName(darkWizard)=="weims.ico", "switching back gives all open windows the light icon");
+            Check(IconName(english)=="weims-vscode-light.ico" && IconName(darkWizard)=="weims-vscode-light.ico", "switching back gives all open windows the Light icon");
             darkWizard.Close();
             theme.SelectedValue="dark"; Pump(); app.ApplyTheme("light"); app.LoadTheme(enModel.DataDirectory); Pump();
             Check(app.Theme=="dark", "persisted dark preference reloads");
