@@ -8,11 +8,12 @@ using Weims.Core;
 
 namespace Weims.Manager;
 
-/// <summary>One of this PC's USB devices on the USB page: what it is, what it is doing, and the one action it offers.</summary>
+/// <summary>One of this PC's USB devices on the USB page: what it is, what it is doing, how it is given, and the one action it offers.</summary>
 public sealed class UsbRow : Observable
 {
     string state = "", action = "";
-    bool canAct, given;
+    bool canAct, given, givenAsDisk;
+    int modeIndex;
     public UsbRow(HostUsbDevice device) { Device = device; }
     public HostUsbDevice Device { get; private set; }
     public string Name => Device.Name;
@@ -24,7 +25,20 @@ public sealed class UsbRow : Observable
     /// <summary>The selected VM has the device (or is getting it): the action takes it back.</summary>
     public bool Given { get => given; set => Set(ref given, value); }
     public int? Port { get; set; }
-    public void Update(HostUsbDevice device) { Device = device; Changed(nameof(Name)); Changed(nameof(Detail)); }
+    /// <summary>The selected VM has the device's disk, not the device: giving it back asks to eject it in macOS first.</summary>
+    public bool GivenAsDisk { get => givenAsDisk; set => Set(ref givenAsDisk, value); }
+    public void Update(HostUsbDevice device) { Device = device; Changed(nameof(Name)); Changed(nameof(Detail)); Changed(nameof(ModeVisibility)); }
+
+    /// <summary>A storage device that can be given either way, while it is not given, lets the user choose; a disk is the default.</summary>
+    public bool ChoosesMode => Device.CanBeDisk && Device.CanBeUsb && !Given;
+    public Visibility ModeVisibility => ChoosesMode ? Visibility.Visible : Visibility.Collapsed;
+    public static string[] ModeNames => [Text.Get("作为磁盘", "As a disk", "ディスクとして"), Text.Get("作为 USB 设备", "As a USB device", "USB デバイスとして")];
+    public string[] Modes => ModeNames;
+    /// <summary>0: as a disk; 1: as a USB device.</summary>
+    public int ModeIndex { get => modeIndex; set => Set(ref modeIndex, value); }
+    /// <summary>How the device is given when the user gives it.</summary>
+    public string Mode => ChoosesMode ? (ModeIndex == 1 ? UsbSessionState.ModeUsb : UsbSessionState.ModeDisk) : Device.DefaultMode;
+    internal void GivenChanged() { Changed(nameof(ChoosesMode)); Changed(nameof(ModeVisibility)); }
 }
 
 public partial class MainWindow
@@ -78,10 +92,11 @@ public partial class MainWindow
             var session = sessions.FirstOrDefault(s => s.Device.Equals(d.InstanceId, StringComparison.OrdinalIgnoreCase));
             bool live = session?.Alive(now) == true;
             row.Port = live ? session!.Port : null;
-            row.Given = live;
-            row.State = session != null && (live || now - session.Updated < TimeSpan.FromMinutes(5)) ? UsbSessions.Describe(session) : d.Refusal ?? "";
+            if (row.Given != live) { row.Given = live; row.GivenChanged(); }
+            row.GivenAsDisk = live && session!.IsDisk;
+            row.State = session != null && (live || now - session.Updated < TimeSpan.FromMinutes(5)) ? UsbSessions.Describe(session) : d.NotOffered ?? "";
             row.Action = live ? Text.Get("交回 Windows", "Give back to Windows", "Windows に戻す") : Text.Get("交给虚拟机", "Give to the VM", "VM に渡す");
-            row.CanAct = live || (d.Refusal == null && vm.Running && vm.Selected != null && !vm.Busy);
+            row.CanAct = live || (d.Offered && vm.Running && vm.Selected != null && !vm.Busy);
         }
         UsbRepair.Visibility = repair ? Visibility.Visible : Visibility.Collapsed;
         UsbNote.Text = vm.Running ? "" : Text.Get("虚拟机运行时才能把设备交给它。", "Devices can be given to the VM while it runs.", "デバイスは VM の実行中に渡せます。");
@@ -96,13 +111,18 @@ public partial class MainWindow
         {
             if (row.Port is int port)
             {
+                if (row.GivenAsDisk)
+                {
+                    var q = EjectFirstQuestion;
+                    if (!ConfirmDialog.Ask(this, q.Heading, q.Body, q.Confirm, q.Cancel, ConfirmDialog.Kind.Question)) return;
+                }
                 UsbSessions.Detach(c, port);
                 vm.Message = Text.Get("正在把设备交回 Windows…", "Giving the device back to Windows…", "デバイスを Windows に戻しています…");
             }
             else
             {
                 if (!(await VmService.State(c)).Running) throw new InvalidOperationException(Text.Get("虚拟机没有在运行。", "The VM is not running.", "VM は実行されていません。"));
-                UsbSessions.Attach(c, row.Device);
+                UsbSessions.Attach(c, row.Device, row.Mode);
                 vm.Message = Text.Get("请在 Windows 的管理员提示里确认，设备随后交给虚拟机。", "Confirm Windows' administrator prompt; the device then goes to the VM.", "Windows の管理者確認で許可すると、デバイスが VM に渡されます。");
             }
         }
@@ -113,6 +133,15 @@ public partial class MainWindow
         }
         await ReadUsb();
     }
+
+    /// <summary>Asked before a disk goes back to Windows: what macOS has not written yet would be lost, as with a stick pulled out.</summary>
+    public static (string Heading, string Body, string Confirm, string Cancel) EjectFirstQuestion => (
+        Text.Get("先在 macOS 里推出这块盘", "Eject the disk in macOS first", "先に macOS でディスクを取り出してください"),
+        Text.Get("交回前请先在 macOS 里推出这块盘（访达侧栏里点推出按钮）。没推出就交回，就像直接拔掉 U 盘：macOS 还没写完的内容会丢失，盘上的文件系统可能需要修复。\n\n已经推出了吗？",
+            "Before giving the disk back, eject it in macOS (the eject button beside it in Finder's sidebar). Giving it back without ejecting is like pulling out a stick: what macOS has not written yet is lost, and the disk's file system may need repair.\n\nHas it been ejected?",
+            "Windows に戻す前に、macOS でディスクを取り出してください（Finder のサイドバーにある取り出しボタン）。取り出さずに戻すと、USB メモリーをそのまま抜いたのと同じで、macOS がまだ書き込んでいない内容は失われ、ディスクのファイルシステムの修復が必要になることがあります。\n\n取り出しましたか？"),
+        Text.Get("已推出，交回", "Ejected: give it back", "取り出した。戻す"),
+        Text.Get("取消", "Cancel", "キャンセル"));
 
     async void RepairUsb(object sender, RoutedEventArgs e)
     {

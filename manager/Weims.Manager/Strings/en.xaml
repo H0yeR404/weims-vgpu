@@ -289,9 +289,11 @@
 <sys:String x:Key="U1">USB</sys:String>
 <sys:String x:Key="U2">Give this PC's USB devices to the running VM and use them as if plugged into a Mac: an iPhone, an iPad, a USB stick.</sys:String>
 <sys:String x:Key="U3">This PC's USB devices</sys:String>
-<sys:String x:Key="U4">Windows asks once for an administrator each time a device is given. While the VM has it, Windows cannot use the device; when the VM stops or you give it back, Windows' drivers are put back by themselves. Hubs, keyboards, mice, Bluetooth adapters and USB 3 UAS disks cannot be given. A VM takes at most 4 devices at a time.</sys:String>
+<sys:String x:Key="U4">Windows asks once for an administrator each time a device is given. While the VM has it, Windows cannot use the device; when the VM stops or you give it back, Windows has it again by itself. Hubs, keyboards, mice and Bluetooth adapters cannot be given. A VM takes at most 4 devices at a time.</sys:String>
 <sys:String x:Key="U5">iPhone and iPad: if asked to, unplug and plug it in again; macOS switches the phone's mode itself, and Xcode's device debugging and Finder work. USB sticks: close what uses the stick in Windows first; after ejecting it in macOS, unplug and plug it in again for Windows to see it.</sys:String>
 <sys:String x:Key="U6">Repair</sys:String>
+<sys:String x:Key="U8">How the device is given</sys:String>
+<sys:String x:Key="U9">Disks, USB sticks and card readers are given as a disk: Windows keeps its own driver and macOS sees a USB disk with the same contents, at the disk's own speed, USB 3 UAS disks included. A disk that is not UAS can also be given as a USB device. Eject the disk in macOS before giving it back.</sys:String>
 <sys:String x:Key="U7">An earlier USB connection did not end cleanly and a device's Windows drivers are not back yet. Choose Repair (Windows asks for an administrator).</sys:String>
 <sys:String x:Key="UpdateOlderTitle">Install another version</sys:String>
 <sys:String x:Key="UpdateOlderHint">You can go back to an earlier version when you need to: VMs, disks and settings stay as they are. The list shows the releases on GitHub older than this one, in the channel above, and the installer is checked against its SHA256 as well. Shut down your VMs and give back USB devices first. Going back from a preview to a stable release uninstalls Weims Manager Preview and sets the update channel to Stable.</sys:String>

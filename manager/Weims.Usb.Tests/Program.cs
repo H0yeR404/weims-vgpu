@@ -15,6 +15,8 @@ if (args is ["--devices"])
         Console.WriteLine($"{d.Ids}  {d.Kind,-28} {d.Name,-40} service={d.Service,-10} serial={(d.HasSerial ? "yes" : "no"),-3} removable={(d.Removable ? "yes" : "no"),-3} usb-classes=[{string.Join(' ', d.InterfaceClasses.Select(c => c.ToString("x2")))}] windows=[{string.Join(' ', d.Classes)}] at {d.Location}{(d.Refusal == null ? "" : "  -- not offered")}");
     return;
 }
+// "--disks" lists this computer's disks as the disk helper sees them, instance IDs masked; nothing is read or written.
+if (args is ["--disks"]) { DiskTargetTests.Print(); return; }
 // "libusb0 VID:PID [scsi [write BLOCK]]" talks to a real device through libusb0.sys (the driver trial); it needs
 // that driver attached to the device, which the trial's elevated script does.
 if (args.Length == 3 && args[0] == "libusb0" && args[2] == "device")
@@ -123,6 +125,17 @@ if (args.Length >= 4 && args[0] == "serve")
     finally { try { await Weims.Core.UsbPorts.Close(vm, port); } catch (Exception e) { Console.WriteLine("The port was not closed: " + e.Message); } }
     return;
 }
+// "nbd-bench RUNTIME QEMU-NBD-FOLDER FILE" measures the NBD server against upstream's qemu-nbd with the runtime's qemu-img bench (FILE is written to).
+if (args.Length == 4 && args[0] == "nbd-bench")
+{
+    await NbdInterop.Bench(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]), Path.GetFullPath(args[3]));
+    return;
+}
+// "disk-k WORK [RUNTIME]" runs group K (administrator; a VHD made in WORK); "disk-k-child" is its helper stand-in.
+if (args.Length >= 2 && args[0] == "disk-k") { Environment.ExitCode = await DiskHoldTests.Run(Path.GetFullPath(args[1]), args.Length > 2 ? args[2] : null); return; }
+if (args.Length == 5 && args[0] == "disk-k-child") { Environment.ExitCode = DiskHoldTests.Child(int.Parse(args[1]), args[2], args[3], args[4]); return; }
+// "g-driver CONFIG SHARE-FOLDER IMAGE-FOLDER GIB VARIANT..." gives a running VM virtual USB disks one after another for the guest script (group G).
+if (args.Length >= 6 && args[0] == "g-driver") { Environment.ExitCode = await GuestDiskTests.Run(args[1], args[2], args[3], args[5..], long.Parse(args[4])); return; }
 int passed = 0;
 void Check(bool ok, string name) { if (!ok) throw new Exception("FAIL: " + name); Console.WriteLine("PASS " + name); passed++; }
 async Task<bool> Eventually(Func<bool> condition, int milliseconds = 3000)
@@ -486,5 +499,12 @@ static byte[] Rw10(byte op, uint lba, ushort count)
 }
 
 lock (hostLog) foreach (var line in hostLog) Console.WriteLine("  host: " + line);
-if (args.Length == 1) await QemuRun.Boot(Path.GetFullPath(args[0]), Check);
+DiskTargetTests.Run(Check);
+await NbdTests.Run(Check);
+if (args.Length == 1)
+{
+    await QemuRun.Boot(Path.GetFullPath(args[0]), Check);
+    await NbdInterop.Run(Path.GetFullPath(args[0]), Check);
+    await DiskQemuTests.Run(Path.GetFullPath(args[0]), Check);
+}
 Console.WriteLine($"{passed} USB checks passed.");

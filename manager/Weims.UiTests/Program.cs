@@ -55,6 +55,32 @@ internal static class Program
             Check(!usbRows[1].CanAct && usbRows[1].State.Length>0 && ((FrameworkElement)w.FindName("UsbRepair")).Visibility==Visibility.Visible, "a keyboard is not offered and says why; an unfinished session offers the repair");
             w.ShowUsb([stick], [], false); Pump();
             Check(w.UsbRows.Count==1 && !w.UsbRows[0].Given && !w.UsbRows[0].CanAct && ((FrameworkElement)w.FindName("UsbRepair")).Visibility==Visibility.Collapsed, "a device the stopped VM does not have cannot be given until the VM runs");
+            // U1: disks. A UAS disk is offered as a disk only; a stick either way, as a disk unless chosen otherwise; a disk given says so; giving it back asks to eject it first.
+            var uasDisk=Usb(@"USB\VID_1234&PID_0004\UAS", 4, "Test enclosure", "UASPStor", "DiskDrive", 0x08);
+            var camera=Usb(@"USB\VID_1234&PID_0005\CAM", 5, "Test camera", "usbvideo", "Camera", 0x0e);
+            w.ShowUsb([stick, uasDisk, camera], [], false); Pump();
+            var rowsU1=w.UsbRows.ToList();
+            var pickers=Descendants(w).OfType<ComboBox>().Where(c=>c.ItemsSource is string[]).ToList();
+            Check(rowsU1.Count==3 && rowsU1[1].State=="" && rowsU1[1].Mode==UsbSessionState.ModeDisk && rowsU1[1].ModeVisibility==Visibility.Collapsed,
+                "U1 a USB 3 UAS disk is offered, with nothing against it, as a disk and with no choice");
+            Check(rowsU1[0].ModeVisibility==Visibility.Visible && rowsU1[0].Mode==UsbSessionState.ModeDisk && rowsU1[2].ModeVisibility==Visibility.Collapsed && rowsU1[2].Mode==UsbSessionState.ModeUsb
+                && pickers.Count(c=>c.IsVisible)==1 && pickers.Single(c=>c.IsVisible).Items.Count==2 && (string)pickers.Single(c=>c.IsVisible).Items[0]=="作为磁盘",
+                "U1 a stick shows the one choice of how it is given, a disk first; a camera is given as itself with no choice");
+            pickers.Single(c=>c.IsVisible).SelectedIndex=1; Pump();
+            Check(rowsU1[0].Mode==UsbSessionState.ModeUsb, "U1 choosing 'as a USB device' gives the stick as itself");
+            Shot(w, Path.Combine(output, "zh-usb-disks.png"));
+            w.ShowUsb([stick, uasDisk], [new UsbSessionState(1, uasDisk.InstanceId, "1234:0004", "Test enclosure", Environment.ProcessId, UsbSessionState.Connected, "", "", DateTime.UtcNow, UsbSessionState.ModeDisk)], false); Pump();
+            var givenDisk=w.UsbRows.Single(r=>r.Device==uasDisk);
+            Check(givenDisk.Given && givenDisk.GivenAsDisk && givenDisk.CanAct && givenDisk.Port==1 && givenDisk.State=="已作为磁盘交给虚拟机" && givenDisk.Action=="交回 Windows" && givenDisk.ModeVisibility==Visibility.Collapsed,
+                "U1 a disk the VM has says it is given as a disk and offers to give it back");
+            Shot(w, Path.Combine(output, "zh-usb-disk-given.png"));
+            var ejectTexts=new List<string>();
+            foreach (var lang in new[] { Language.Chinese, Language.English, Language.Japanese }) { Text.Current=lang; var q=MainWindow.EjectFirstQuestion; ejectTexts.AddRange([q.Heading, q.Body, q.Confirm]); }
+            Text.Chinese=true;
+            Check(ejectTexts.All(t=>t.Length>0) && ejectTexts.Distinct().Count()==9 && ejectTexts[1].Contains("推出") && ejectTexts[4].Contains("eject") && ejectTexts[7].Contains("取り出"),
+                "U1 before a disk goes back the user is asked, in each language, whether it was ejected in macOS");
+            var ejectDialog=new ConfirmDialog(MainWindow.EjectFirstQuestion.Heading, MainWindow.EjectFirstQuestion.Body, MainWindow.EjectFirstQuestion.Confirm, MainWindow.EjectFirstQuestion.Cancel, ConfirmDialog.Kind.Question) { Owner=w }; ejectDialog.Show(); Pump();
+            Shot(ejectDialog, Path.Combine(output, "zh-usb-eject-question.png")); ejectDialog.Close(); Pump();
             model.Page=2; Pump();
             var save=Descendants(w).OfType<Button>().Single(b=>Equals(b.Content,"保存显示设置")); save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
             Check(VmConfig.Load(config.ConfigPath).Resolution=="2560x1440","display save accepts tested 1440p through actual button handler");

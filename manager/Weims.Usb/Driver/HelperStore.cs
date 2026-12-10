@@ -88,6 +88,9 @@ public sealed class HelperJournal
     /// <summary>The device's children this session disabled.</summary>
     public List<string> Children { get; set; } = [];
     public bool FiltersSet { get; set; }
+    /// <summary>For a disk session: the disk's device instance, and its number while this session has it offline (else -1).</summary>
+    public string? DiskInstance { get; set; }
+    public int OfflineDisk { get; set; } = -1;
     public int HelperPid { get; set; }
     public DateTime Started { get; set; }
 

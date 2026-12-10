@@ -229,6 +229,7 @@
              <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
              <TextBlock Text="{Binding Detail}" Style="{StaticResource Hint}"/>
              <TextBlock Text="{Binding State}" Style="{StaticResource Hint}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+             <ComboBox ItemsSource="{Binding Modes}" SelectedIndex="{Binding ModeIndex}" Visibility="{Binding ModeVisibility}" HorizontalAlignment="Left" MinWidth="170" Margin="0,6,0,0" AutomationProperties.Name="{DynamicResource U8}" ToolTip="{DynamicResource U8}"/>
             </StackPanel>
             <Button Grid.Column="1" Content="{Binding Action}" Click="UsbAct" IsEnabled="{Binding CanAct}" VerticalAlignment="Center" Margin="16,0,0,0" AutomationProperties.Name="{Binding Action}"/>
            </Grid>
@@ -238,6 +239,7 @@
         <TextBlock x:Name="UsbNote" Style="{StaticResource Hint}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
        </StackPanel></w:GlassPanel>
        <TextBlock Text="{DynamicResource U4}" Style="{StaticResource Hint}" TextWrapping="Wrap"/>
+       <TextBlock Text="{DynamicResource U9}" Style="{StaticResource Hint}" TextWrapping="Wrap"/>
        <TextBlock Text="{DynamicResource U5}" Style="{StaticResource Hint}" TextWrapping="Wrap"/>
       </StackPanel></ScrollViewer></TabItem>
       <TabItem><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Style="{StaticResource Page}">

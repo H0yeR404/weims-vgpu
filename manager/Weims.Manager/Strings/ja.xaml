@@ -289,8 +289,10 @@
 <sys:String x:Key="U1">USB</sys:String>
 <sys:String x:Key="U2">この PC の USB デバイスを実行中の VM に渡し、Mac に挿したときと同じように使います。iPhone、iPad、USB メモリーも使えます。</sys:String>
 <sys:String x:Key="U3">この PC の USB デバイス</sys:String>
-<sys:String x:Key="U4">デバイスを渡すたびに、Windows が管理者の確認を 1 回求めます。VM に渡している間、Windows はそのデバイスを使えません。VM が停止するか Windows に戻すと、Windows のドライバーは自動で元に戻ります。ハブ、キーボード、マウス、Bluetooth アダプター、UAS を使う USB 3 ディスクは渡せません。1 台の VM に同時に渡せるのは 4 台までです。</sys:String>
+<sys:String x:Key="U4">デバイスを渡すたびに、Windows が管理者の確認を 1 回求めます。VM に渡している間、Windows はそのデバイスを使えません。VM が停止するか Windows に戻すと、デバイスは自動で Windows に戻ります。ハブ、キーボード、マウス、Bluetooth アダプターは渡せません。1 台の VM に同時に渡せるのは 4 台までです。</sys:String>
 <sys:String x:Key="U5">iPhone と iPad：挿し直すよう表示されたら、いったん抜いて挿し直してください。macOS がスマートフォンのモードを自分で切り替え、Xcode の実機デバッグや Finder が使えます。USB メモリー：先に Windows で使っているアプリを閉じてください。macOS で取り出した後は、抜いて挿し直すと Windows から再び見えるようになります。</sys:String>
+<sys:String x:Key="U8">渡し方</sys:String>
+<sys:String x:Key="U9">ディスク、USB メモリー、カードリーダーはディスクとして渡します。Windows は自分のドライバーのまま使い、macOS には同じ内容の USB ディスクが見えます。速度はディスクそのものの速度で、UAS を使う USB 3 ディスクも渡せます。UAS でないディスクは USB デバイスとして渡すこともできます。Windows に戻す前に、macOS でディスクを取り出してください。</sys:String>
 <sys:String x:Key="U6">修復</sys:String>
 <sys:String x:Key="U7">前回の USB 接続が正常に終了せず、Windows のドライバーがまだ戻っていないデバイスがあります。「修復」を選んでください（Windows が管理者の確認を求めます）。</sys:String>
 <sys:String x:Key="UpdateOlderTitle">ほかのバージョンをインストール</sys:String>

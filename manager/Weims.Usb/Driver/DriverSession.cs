@@ -52,7 +52,7 @@ public sealed class DriverSession(string device, int parentPid, Action<string> l
         DateTime parentStart;
         try { using var parent = Process.GetProcessById(parentPid); parentStart = parent.StartTime; }
         catch (ArgumentException) { log("the forwarder has gone already"); return Usage; }
-        RecoverStale();
+        RecoverStale(log);
         if (File.Exists(journalPath))
         {
             // A session for this device that is still alive has its helper; a second one would undo its changes.
@@ -157,6 +157,8 @@ public sealed class DriverSession(string device, int parentPid, Action<string> l
         if (j == null) { if (File.Exists(path)) log($"unreadable journal kept: {path}"); return !File.Exists(path); }
         status?.Invoke(Weims.Core.UsbHelperStatus.Restoring);
         bool ok = true;
+        // A disk session's journal: the disk it took offline.
+        if (j.OfflineDisk >= 0) { ok = Disk.DiskServeSession.Recover(j, log); HelperStore.Write(path, j); }
         if (j.FiltersSet)
         {
             try
@@ -188,8 +190,8 @@ public sealed class DriverSession(string device, int parentPid, Action<string> l
         return ok;
     }
 
-    /// <summary>Undoes what sessions whose helper has gone left behind, before this one changes anything.</summary>
-    void RecoverStale()
+    /// <summary>Undoes what sessions whose helper has gone left behind, before this one changes anything (device sessions and disk sessions alike).</summary>
+    internal static void RecoverStale(Action<string> log)
     {
         foreach (var path in Directory.GetFiles(HelperStore.Folder, "session-*.json"))
         {

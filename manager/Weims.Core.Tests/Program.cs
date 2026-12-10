@@ -371,7 +371,14 @@ try
     var uas = Usb(@"USB\VID_0BDA&PID_9210\A1", 0x0bda, 0x9210, "UASPStor", "DiskDrive", 0x08);
     var bot = Usb(@"USB\VID_346D&PID_5678\B1", 0x346d, 0x5678, "USBSTOR", "DiskDrive", 0x08);
     var phone = Usb(@"USB\VID_05AC&PID_12A8\C1", 0x05ac, 0x12a8, "usbccgp", "WPD", 0x06);
-    Check(uas.Refusal != null && bot.Refusal == null && phone.Refusal == null, "a USB 3 UAS disk is not offered; a bulk-only stick and an iPhone are");
+    Check(uas.Refusal != null && bot.Refusal == null && phone.Refusal == null, "a USB 3 UAS disk is not offered as itself; a bulk-only stick and an iPhone are");
+    var keyboard = Usb(@"USB\VID_046D&PID_C31C\K1", 0x046d, 0xc31c, "HidUsb", "Keyboard", 0x03);
+    var hub = Usb(@"USB\VID_05E3&PID_0610\H1", 0x05e3, 0x0610, "USBHUB3", "USB", 0x09);
+    Check(uas.Offered && uas.CanBeDisk && !uas.CanBeUsb && uas.DefaultMode == UsbSessionState.ModeDisk && uas.RefusalFor(UsbSessionState.ModeDisk) == null && uas.NotOffered == null,
+        "C1 a UAS disk is offered, as a disk only");
+    Check(bot.CanBeDisk && bot.CanBeUsb && bot.DefaultMode == UsbSessionState.ModeDisk, "C1 a bulk-only stick can be given both ways, as a disk by default");
+    Check(!phone.CanBeDisk && phone.CanBeUsb && phone.DefaultMode == UsbSessionState.ModeUsb && phone.DiskRefusal != null, "C1 a device that is not storage is given as itself only");
+    Check(!keyboard.Offered && keyboard.NotOffered != null && !hub.Offered && hub.NotOffered != null && keyboard.DiskRefusal != null && hub.DiskRefusal != null, "C1 keyboards and hubs are offered neither way");
     var twin = Usb(@"USB\VID_346D&PID_5678\B2", 0x346d, 0x5678, "USBSTOR", "DiskDrive", 0x08);
     Check(UsbSessions.ShortId(bot).Length == 8 && UsbSessions.ShortId(bot) != UsbSessions.ShortId(twin) && !UsbSessions.ShortId(bot).Contains("B1"),
         "a device's short name is eight hex digits from its instance ID, different for two of the same model, and not its serial number");
@@ -380,7 +387,8 @@ try
     bool ambiguous = false; try { UsbSessions.Find([bot, twin], "346d:5678"); } catch (ArgumentException) { ambiguous = true; }
     Check(ambiguous, "two devices of one model are not taken for one another: vendor:product is refused for them");
     var reasons = new[] { UsbSessionState.Detached, UsbSessionState.VmEnded, UsbSessionState.Unplugged, UsbSessionState.Declined, UsbSessionState.Refused, UsbSessionState.ForeignDriver,
-        UsbSessionState.BadDriver, UsbSessionState.DiskInUse, UsbSessionState.NotRestored, UsbSessionState.NoRedirection };
+        UsbSessionState.BadDriver, UsbSessionState.DiskInUse, UsbSessionState.NotRestored, UsbSessionState.NoRedirection,
+        UsbSessionState.NoMedium, UsbSessionState.SeveralDisks, UsbSessionState.SystemDisk, UsbSessionState.VmFiles, UsbSessionState.NoDiskSupport, UsbSessionState.HelperEnded };
     var shown = new List<string>();
     foreach (var language in new[] { Language.Chinese, Language.English, Language.Japanese })
     {
@@ -388,7 +396,20 @@ try
         foreach (var reason in reasons) shown.Add(UsbSessions.Describe(new UsbSessionState(0, bot.InstanceId, bot.Ids, "Test", 0, UsbSessionState.Ended, reason, "detail in English", DateTime.UtcNow)));
     }
     Text.Current = Language.English;
-    Check(shown.Distinct().Count() == shown.Count && shown.All(t => t != "detail in English"), "every reason a session ends for has its own text in each of the three languages");
+    Check(shown.Distinct().Count() == shown.Count && shown.All(t => t != "detail in English"), "C3 every reason a session ends for has its own text in each of the three languages, the disk reasons too");
+    var diskTexts = new List<string>();
+    foreach (var language in new[] { Language.Chinese, Language.English, Language.Japanese })
+    {
+        Text.Current = language;
+        foreach (var (state, reason) in new[] { (UsbSessionState.Ended, UsbSessionState.VmEnded), (UsbSessionState.Failed, UsbSessionState.DiskInUse), (UsbSessionState.Failed, UsbSessionState.NotRestored), (UsbSessionState.Connected, ""), (UsbSessionState.Preparing, "") })
+        {
+            string asDisk = UsbSessions.Describe(new UsbSessionState(0, bot.InstanceId, bot.Ids, "Test", 0, state, reason, "", DateTime.UtcNow, UsbSessionState.ModeDisk));
+            string asUsb = UsbSessions.Describe(new UsbSessionState(0, bot.InstanceId, bot.Ids, "Test", 0, state, reason, "", DateTime.UtcNow));
+            if (asDisk != asUsb) diskTexts.Add(asDisk);
+        }
+    }
+    Text.Current = Language.English;
+    Check(diskTexts.Count == 15 && diskTexts.Distinct().Count() == 15, "C3 a disk session says in each language that a disk was given, is being let go of, is back or is in use, apart from a device session's words");
     Check(UsbSessions.Describe(new UsbSessionState(0, bot.InstanceId, bot.Ids, "Test", 0, UsbSessionState.Failed, UsbSessionState.Error, "what happened", DateTime.UtcNow)) == "what happened",
         "an error without a reason of its own shows its detail");
     var now = DateTime.UtcNow;
@@ -402,8 +423,30 @@ try
     File.WriteAllText(UsbSessions.StatePath(usbVm, 2), System.Text.Json.JsonSerializer.Serialize(new UsbSessionState(2, bot.InstanceId, bot.Ids, "Test", Environment.ProcessId, UsbSessionState.Ended, UsbSessionState.Detached, "", DateTime.UtcNow)));
     Check(UsbSessions.Active(usbVm).Single().Port == 1 && UsbSessions.Last(usbVm).Count == 2, "a VM's live sessions are told apart from the ones that ended");
     bool twice = false; try { UsbSessions.Attach(usbVm, phone); } catch (InvalidOperationException) { twice = true; }
-    bool uasRefused = false; try { UsbSessions.Attach(usbVm, uas); } catch (InvalidOperationException) { uasRefused = true; }
-    Check(twice && uasRefused, "a device the VM has already, and one that is not offered, are not given again");
+    bool uasRefused = false; try { UsbSessions.Attach(usbVm, uas, UsbSessionState.ModeUsb); } catch (InvalidOperationException) { uasRefused = true; }
+    bool phoneAsDisk = false; try { UsbSessions.Attach(usbVm, twin with { InstanceId = @"USB\VID_05AC&PID_12A8\C9", Classes = ["WPD"], InterfaceClasses = [0x06] }, UsbSessionState.ModeDisk); } catch (InvalidOperationException) { phoneAsDisk = true; }
+    Check(twice && uasRefused && phoneAsDisk, "a device the VM has already, and one asked for a way it is not offered (a UAS disk as itself, a phone as a disk), are not given");
+    // ---- C2: the state file's mode; files from before disks could be given read as USB ----
+    var diskState = new UsbSessionState(3, bot.InstanceId, bot.Ids, "Test", Environment.ProcessId, UsbSessionState.Connected, "", "", DateTime.UtcNow, UsbSessionState.ModeDisk);
+    var written = System.Text.Json.JsonSerializer.Serialize(diskState);
+    var old = System.Text.Json.Nodes.JsonNode.Parse(written)!.AsObject(); old.Remove("Mode");
+    var readOld = System.Text.Json.JsonSerializer.Deserialize<UsbSessionState>(old.ToJsonString())!;
+    Check(System.Text.Json.JsonSerializer.Deserialize<UsbSessionState>(written)!.Mode == UsbSessionState.ModeDisk && readOld.Mode == UsbSessionState.ModeUsb && !readOld.IsDisk,
+        "C2 a session's mode is kept in its state file; a file without one reads as a USB device");
+    // ---- C4: the four ports are shared by both ways ----
+    File.WriteAllText(UsbSessions.StatePath(usbVm, 0), System.Text.Json.JsonSerializer.Serialize(new UsbSessionState(0, uas.InstanceId, uas.Ids, "Test", Environment.ProcessId, UsbSessionState.Connected, "", "", DateTime.UtcNow, UsbSessionState.ModeDisk)));
+    File.WriteAllText(UsbSessions.StatePath(usbVm, 2), System.Text.Json.JsonSerializer.Serialize(new UsbSessionState(2, twin.InstanceId, twin.Ids, "Test", Environment.ProcessId, UsbSessionState.Connected, "", "", DateTime.UtcNow)));
+    File.WriteAllText(UsbSessions.StatePath(usbVm, 3), written);
+    bool full = false; try { UsbSessions.Attach(usbVm, keyboard with { InstanceId = @"USB\VID_1111&PID_2222\S5", Classes = ["DiskDrive"], InterfaceClasses = [0x08], Service = "USBSTOR" }); } catch (InvalidOperationException e) { full = e.Message.Contains("4"); }
+    Check(UsbSessions.Active(usbVm).Count == 4 && full, "C4 with four devices given, two as disks and two as themselves, a fifth is refused");
+    File.Delete(UsbSessions.StatePath(usbVm, 0)); File.Delete(UsbSessions.StatePath(usbVm, 3));
+    File.WriteAllText(UsbSessions.StatePath(usbVm, 2), System.Text.Json.JsonSerializer.Serialize(new UsbSessionState(2, bot.InstanceId, bot.Ids, "Test", Environment.ProcessId, UsbSessionState.Ended, UsbSessionState.Detached, "", DateTime.UtcNow)));
+    // ---- C5: usb-attach --as and --read-only ----
+    string Parsed(string? asked, HostUsbDevice d, bool ro) { try { return UsbSessions.ParseMode(asked, d, ro); } catch (ArgumentException) { return "refused"; } }
+    Check(Parsed(null, bot, false) == "disk" && Parsed(null, phone, false) == "usb" && Parsed(null, uas, true) == "disk" && Parsed("usb", bot, false) == "usb" && Parsed("disk", bot, true) == "disk",
+        "C5 --as defaults to the device's own way, takes disk or usb where the device can be given so, and --read-only with a disk");
+    Check(Parsed("usb", uas, false) == "refused" && Parsed("disk", phone, false) == "refused" && Parsed("floppy", bot, false) == "refused" && Parsed("usb", bot, true) == "refused" && Parsed(null, phone, true) == "refused" && Parsed("disk", keyboard, false) == "refused",
+        "C5 --as for a way the device is not given, an unknown word, and --read-only for a device given as itself are refused");
     UsbSessions.Detach(usbVm, 1);
     Check(File.Exists(UsbSessions.StopPath(usbVm, 1)), "taking a device back asks its forwarder through a file beside the VM's state");
     Console.WriteLine($"{passed} contract checks passed.");

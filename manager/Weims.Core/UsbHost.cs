@@ -31,7 +31,7 @@ public sealed record HostUsbDevice(string InstanceId, ushort Vendor, ushort Prod
         : IsHub ? Text.Get("集线器", "Hub", "ハブ")
         : Has("Keyboard") || Has("Mouse") ? Text.Get("键盘或鼠标", "Keyboard or mouse", "キーボードまたはマウス")
         : Has("Bluetooth") || InterfaceClasses.Contains((byte)0xe0) ? Text.Get("蓝牙或无线适配器", "Bluetooth or wireless adapter", "Bluetooth またはワイヤレスアダプター")
-        : InterfaceClasses.Contains((byte)0x08) || Has("DiskDrive") ? Text.Get("存储设备", "Storage", "ストレージ")
+        : IsStorage ? Text.Get("存储设备", "Storage", "ストレージ")
         : Has("WPD") || InterfaceClasses.Contains((byte)0x06) ? Text.Get("手机或相机", "Phone or camera", "スマートフォンまたはカメラ")
         : InterfaceClasses.Contains((byte)0x0e) || Has("Camera") || Has("Image") ? Text.Get("摄像头", "Camera", "Web カメラ")
         : InterfaceClasses.Contains((byte)0x01) ? Text.Get("音频设备", "Audio", "オーディオデバイス")
@@ -44,16 +44,43 @@ public sealed record HostUsbDevice(string InstanceId, ushort Vendor, ushort Prod
     public bool IsHub => InterfaceClasses.Contains((byte)0x09) || Service.StartsWith("usbhub", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Why this device is not given to a VM, or null where it may be: a hub carries other devices, and without
-    /// the keyboard, the pointer or the Bluetooth adapter the user may be left unable to work this computer.
+    /// Why this device is not given to a VM as itself (USB forwarding), or null where it may be: a hub carries other
+    /// devices, and without the keyboard, the pointer or the Bluetooth adapter the user may be left unable to work this
+    /// computer. A UAS disk can be given only as a disk (<see cref="DiskRefusal"/>).
     /// </summary>
     public string? Refusal =>
         IsHub ? Text.Get("集线器不能交给虚拟机：它下面还接着别的设备。", "A hub cannot be given to a VM: other devices hang off it.", "ハブは VM に渡せません。ほかのデバイスがつながっています。")
         : Has("Keyboard") || Has("Mouse") ? Text.Get("键盘和鼠标不能交给虚拟机，否则可能无法操作这台电脑。", "A keyboard or mouse cannot be given to a VM: this computer might be left without one.", "キーボードやマウスは VM に渡せません。このコンピューターを操作できなくなるおそれがあります。")
         : !AppleMobile && (Has("Bluetooth") || InterfaceClasses.Contains((byte)0xe0)) ? Text.Get("蓝牙适配器不能交给虚拟机：这台电脑的蓝牙键盘、鼠标会断开。", "A Bluetooth adapter cannot be given to a VM: this computer's Bluetooth keyboard and mouse would drop.", "Bluetooth アダプターは VM に渡せません。このコンピューターの Bluetooth キーボードやマウスが切断されます。")
         // macOS asks a UAS disk for bulk streams, which QEMU's usb-redir does not carry: it would turn the device away.
-        : Service.Equals("UASPStor", StringComparison.OrdinalIgnoreCase) ? Text.Get("USB 3 高速硬盘（UAS）暂不支持交给虚拟机。", "USB 3 disks that use UAS cannot be given to a VM yet.", "UAS を使う USB 3 ディスクはまだ VM に渡せません。")
+        : Uas ? Text.Get("USB 3 高速硬盘（UAS）只能作为磁盘交给虚拟机。", "A USB 3 disk that uses UAS can be given to a VM only as a disk.", "UAS を使う USB 3 ディスクは、ディスクとしてのみ VM に渡せます。")
         : null;
+
+    /// <summary>A disk that Windows runs with its USB Attached SCSI driver.</summary>
+    public bool Uas => Service.Equals("UASPStor", StringComparison.OrdinalIgnoreCase);
+    /// <summary>A mass storage device: a stick, a disk enclosure, a card reader.</summary>
+    public bool IsStorage => InterfaceClasses.Contains((byte)0x08) || Has("DiskDrive");
+
+    /// <summary>
+    /// Why this device is not given to a VM as a disk (its disk served by Windows' own driver, the guest given a
+    /// virtual USB disk), or null where it may be. Only storage devices are; whether the disk itself may be given
+    /// (not Windows' own, a medium in) the elevated helper decides when it is asked.
+    /// </summary>
+    public string? DiskRefusal =>
+        IsHub || Has("Keyboard") || Has("Mouse") ? Refusal
+        : !IsStorage ? Text.Get("只有存储设备可以作为磁盘交给虚拟机。", "Only a storage device can be given to a VM as a disk.", "ディスクとして VM に渡せるのはストレージデバイスだけです。")
+        : null;
+
+    public bool CanBeDisk => DiskRefusal == null;
+    public bool CanBeUsb => Refusal == null;
+    /// <summary>Whether the device can be given at all, one way or the other.</summary>
+    public bool Offered => CanBeDisk || CanBeUsb;
+    /// <summary>How the device is given unless the user chooses: a storage device as a disk, anything else as itself.</summary>
+    public string DefaultMode => CanBeDisk ? UsbSessionState.ModeDisk : UsbSessionState.ModeUsb;
+    /// <summary>Why the device is not given the way named (<see cref="UsbSessionState.ModeDisk"/> or <see cref="UsbSessionState.ModeUsb"/>), or null.</summary>
+    public string? RefusalFor(string mode) => mode == UsbSessionState.ModeDisk ? DiskRefusal : Refusal;
+    /// <summary>Why the device is not offered at all, or null: what the list shows beside a device nobody can give.</summary>
+    public string? NotOffered => Offered ? null : Refusal ?? DiskRefusal;
 }
 
 public static partial class UsbHost
