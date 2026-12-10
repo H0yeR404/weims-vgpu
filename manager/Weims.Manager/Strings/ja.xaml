@@ -204,7 +204,7 @@
 <sys:String x:Key="S200">詳細設定 · 自分の起動ファイルを使用</sys:String>
 <sys:String x:Key="S201">自動準備の代わりに、自分の起動ファイルとポートを使用</sys:String>
 <sys:String x:Key="S202">準備が終わったら macOS 復元を起動し、専用のウィンドウで macOS をインストールします。</sys:String>
-<sys:String x:Key="S203">1.4.0-pre.1 · 大切なデータはバックアップしてください。</sys:String>
+<sys:String x:Key="S203">1.4.0 · 大切なデータはバックアップしてください。</sys:String>
  <sys:String x:Key="UpdateTitle">ソフトウェア・アップデート</sys:String>
  <sys:String x:Key="UpdateCheck">アップデートを確認</sys:String>
  <sys:String x:Key="UpdateAuto">アップデートを自動的に確認</sys:String>
@@ -217,12 +217,13 @@
  <sys:String x:Key="UpdateInstall">今すぐアップデート</sys:String>
  <sys:String x:Key="UpdateNotes">リリースノート</sys:String>
  <sys:String x:Key="UpdateHelp">公式の GitHub リポジトリからダウンロードし、SHA256 を検証してからインストールします。インストールの前にすべての VM を終了してください。マネージャーは再起動します。ポータブル版は、ユーザーごとの Weims Manager フォルダーにインストールされます。VM のディスクとランタイムのパスは保持されます。</sys:String>
- <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.4.0-pre.1
+ <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.4.0
 
-• USB ページ：この PC の USB デバイスを実行中の VM に渡し、使い終わったら戻します。Finder や Xcode で使う iPhone、iPad、USB メモリーなどです。デバイスを渡すたびに、Windows が管理者の承認を一度求めます。
-• ソフトウェア・アップデート → ほかのバージョンをインストール：以前のリリースに戻せます。正式リリースに戻すと、このプレビューはアンインストールされます。
+• USB ページ：この PC の USB デバイスを実行中の VM に渡し、終わったら戻せます。iPhone や iPad は Finder と Xcode で使えます。USB メモリーやディスク（USB 3 のケースも含む）はディスクとして渡します。Windows は自分のドライバーを保ち、macOS からは同じ内容が見えます。デバイスを渡すたびに、Windows が管理者の承認を 1 回求めます。
+• ライトとダークに、VS Code の配色の専用アイコンがつきました。
+• ソフトウェア更新 → 別のバージョンをインストール：以前のリリースに戻せます。
 • VM が複数あるとき、マネージャーは最後に実行した VM を選んで開きます。
-• ランタイムは 1.3.0 のままで、アップデートは不要です。</sys:String>
+• ランタイムは 1.3.0 のままで、更新は不要です。</sys:String>
  <sys:String x:Key="RuntimeWelcome">セットアップは Weims にお任せください</sys:String>
  <sys:String x:Key="RuntimeAutomatic">Weims が必要なコンポーネントをダウンロードして検証し、すべてのパスを保存します。ファイルを手動で選ぶ必要はありません。</sys:String>
  <sys:String x:Key="RuntimeComponents">仮想マシンのコンポーネント</sys:String>

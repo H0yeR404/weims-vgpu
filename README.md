@@ -24,9 +24,7 @@
 
 </div>
 
-> Latest release: **1.3.1** — five appearances: Light and Dark in the colours of VS Code's default themes, without a picture; Snow and Shadow, the frosted glass over the pictures of 1.3.0; and a picture of your own. Everyone starts on Light again after updating. [Download](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.3.1)
->
-> Preview: **1.4.0-pre.1** — USB devices of this PC can be given to the VM: an iPhone or iPad for Finder and Xcode, or a USB stick. An earlier version of Manager can be installed again. [Download](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.4.0-pre.1)
+> Latest release: **1.4.0** — USB devices for the VM: an iPhone or iPad for Finder and Xcode, and USB sticks and disks, USB 3 enclosures included, as disks. Light and Dark have their own icons, and an earlier version of Manager can be installed again. [Download](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.4.0)
 
 ![macOS Tahoe on Windows](docs/images/macos-tahoe.png)
 
@@ -48,12 +46,13 @@
 | **One-click setup** | Manager downloads the runtime and Apple's recovery, makes the boot image and the disk. No WSL, no EFI editing. |
 | **A window that behaves** | macOS's resolution follows the window, the pointer moves in and out freely, full screen switches while the VM runs. |
 | **Guest Tools** | Shared clipboard, copy and paste of files, and folders of this PC mounted in macOS. |
+| **iPhone, iPad and USB** | An iPhone or iPad plugged into this PC goes to the VM: Finder syncs and backs it up, Xcode installs and debugs apps on it. A USB stick or disk, USB 3 enclosures included, goes as a disk. |
 | **Mac models** | A VM is an iMac (27-inch, 2020) or a MacBook Pro (16-inch, 2019). |
 | **Command line** | Everything Manager does, from `Weims.Cli.exe`. |
 | **Live performance** | CPU, GPU, memory and frame rate of the running VM, once a second. |
 | **Five appearances** | Light and Dark in VS Code's colours, Snow and Shadow over their pictures, or a picture of your own; in English, Simplified Chinese or Japanese. |
 
-## Quick Start — Windows · 1.3.1
+## Quick Start — Windows · 1.4.0
 
 > The manager is still under development. Automatic preparation has reached the Tahoe recovery menu on the test host; a complete fresh installation to the desktop has not been validated.
 
@@ -63,7 +62,7 @@ Requirements: Windows 10 2004+/11 x64, BIOS/UEFI virtualization, **Windows Hyper
 
 ### Install and create a VM
 
-1. Download `Weims-Manager-1.3.1-Setup-x64.exe` from the [release](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.3.1), or extract the portable ZIP. The installer and app use the Weims icon. The installer uses the stable Weims Manager application folder. English and the light appearance are the defaults; change the appearance at the top right and the language at the bottom of the sidebar, both at once.
+1. Download `Weims-Manager-1.4.0-Setup-x64.exe` from the [release](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.4.0), or extract the portable ZIP. The installer and app use the Weims icon. The installer uses the stable Weims Manager application folder. English and the light appearance are the defaults; change the appearance at the top right and the language at the bottom of the sidebar, both at once.
 2. Open **Weims Manager → Create VM**. Choose a new VM location, name and disk capacity (default **200 GiB**). Keep automatic Apple Tahoe recovery download enabled, or select your own compatible `BaseSystem.dmg` / `.img`. Full ISO and ARM macOS are not supported.
 3. Click **Create**. The app prepares PowerShell and QEMU/Reims, downloads and verifies Apple recovery, generates OpenCore with a new machine identity, prepares OVMF and matching graphics drivers/ROM, converts recovery media, and creates the empty disk. No manual WSL, EFI editing, firmware copying or SMC-key entry is needed. Existing destinations are rejected. Sparse capacity does not reserve physical disk space.
 4. Start the VM. In OpenCore select recovery (press **Space** if hidden). In **Disk Utility → View → Show All Devices**, erase **only the new empty system disk**, identified by its capacity, as **GUID Partition Map / APFS**. Never erase the recovery or OpenCore disks.
@@ -92,13 +91,13 @@ Run in Windows PowerShell from the application's installation/extraction directo
 
 For an existing VM, use its actual `state/config.json` with `start`; do not recreate its disk. A VM made with an earlier version gets its boot image made again at its first start, with this runtime's graphics drivers and the same Mac identity; the previous image stays beside it as `OpenCore.img.previous`. Run `setup` first if this profile has no runtime. GUI and CLI use the same profile: an updater-retained custom profile takes precedence; otherwise an existing `%LOCALAPPDATA%\Weims\Manager-Preview` is reused, or `%LOCALAPPDATA%\Weims\Manager` is used for fresh stable installs. Use `--data-dir` to choose another profile. Please do not launch the same disk twice. `shutdown` asks macOS to quit all apps and shut down; macOS asks about unsaved documents first, and QEMU exits when the guest has powered off. `stop` is only needed for a VM started by 1.1.0 or older whose QEMU stayed behind after shutdown.
 
-[1.3.1 release notes](https://github.com/H0yeR404/weims-vgpu/blob/v1.3.1/docs/release-1.3.1.md). This version comes with runtime 1.3.0, built on the current upstream Reims vGPU, the same as 1.3.0. After upgrading from an earlier version, shut down your VMs and click **Update runtime now** at the top of Manager: Shut down now and the frame rate under Live performance need the new runtime. A runtime older than 1.2.0 must be updated before VMs can start.
+[1.4.0 release notes](https://github.com/H0yeR404/weims-vgpu/blob/v1.4.0/docs/release-1.4.0.md). This version comes with runtime 1.3.0, built on the current upstream Reims vGPU, the same as 1.3.0 and 1.3.1. After upgrading from an earlier version, shut down your VMs and click **Update runtime now** at the top of Manager: Shut down now and the frame rate under Live performance need the new runtime. A runtime older than 1.2.0 must be updated before VMs can start.
 
 ## Appearance, language and updates
 
-Choose the appearance at the top right of Manager. **Light**, the default, and **Dark** show the panels plain, in the colours of VS Code's default light and dark themes. **Snow** and **Shadow** lay frosted-glass panels over a snow picture and a shadow one. **Custom picture** asks for a picture of your own (JPEG, PNG, BMP, GIF, TIFF or WebP, up to 64 MB) and lays the glass of Snow or of Shadow over it, whichever suits its brightness; the button beside the picker chooses another. Manager keeps a copy of the picture, so the original can be moved or deleted. Updating to 1.3.1 puts Manager on Light once; choose your appearance again after it. The current window and open setup windows change immediately; the choice is saved without restarting or discarding unsaved configuration. The app icon follows the appearance: dark with Dark, Shadow and a dark custom picture, light otherwise, in the window, on the taskbar and on Weims's Start menu, desktop and pinned taskbar shortcuts. Windows high contrast takes precedence and shows plain system colours without a picture. English remains the default language. English, Simplified Chinese and Japanese switch immediately at the bottom of the sidebar, the messages Manager gives included.
+Choose the appearance at the top right of Manager. **Light**, the default, and **Dark** show the panels plain, in the colours of VS Code's default light and dark themes. **Snow** and **Shadow** lay frosted-glass panels over a snow picture and a shadow one. **Custom picture** asks for a picture of your own (JPEG, PNG, BMP, GIF, TIFF or WebP, up to 64 MB) and lays the glass of Snow or of Shadow over it, whichever suits its brightness; the button beside the picker chooses another. Manager keeps a copy of the picture, so the original can be moved or deleted. Updating to 1.3.1 puts Manager on Light once; choose your appearance again after it. The current window and open setup windows change immediately; the choice is saved without restarting or discarding unsaved configuration. The app icon follows the appearance: Light and Dark have their own icons in VS Code's colours; Snow and a light custom picture have the light icon, Shadow and a dark custom picture the dark one. It changes in the window, on the taskbar and on Weims's Start menu, desktop and pinned taskbar shortcuts. Windows high contrast takes precedence and shows plain system colours without a picture. English remains the default language. English, Simplified Chinese and Japanese switch immediately at the bottom of the sidebar, the messages Manager gives included.
 
-In **Software updates → Check for updates**, read the release notes and select **Update now**. The official installer is downloaded and SHA256-verified. Close all QEMU VMs and other Manager windows before installation; only the software update restarts Manager. Users of 1.1.0 and later can update to 1.3.1 through their existing updater, and the previews are offered it too. Users of 1.0.1 need to download the installer manually once.
+In **Software updates → Check for updates**, read the release notes and select **Update now**. The official installer is downloaded and SHA256-verified. Close all QEMU VMs and other Manager windows before installation; only the software update restarts Manager. Users of 1.1.0 and later can update to 1.4.0 through their existing updater, and the previews are offered it too; after updating from 1.4.0-pre.1, uninstall Weims Manager Preview in Windows Settings. Users of 1.0.1 need to download the installer manually once.
 
 The **Update channel** decides what a check offers: **Stable releases** offers stable releases only, **Preview and stable releases** offers both. Until you choose, a stable Manager is on the stable channel and a preview Manager on the preview channel. A preview installs as Weims Manager Preview beside the stable app and uses the same settings. Going back from the preview channel to the stable one does not downgrade: the installed preview stays until a stable release newer than it exists.
 
@@ -139,18 +138,19 @@ Nothing in Windows is changed for this: no Windows share is created, no administ
 
 **Upload limit** is the most that macOS may send to this PC per second, into shared folders and when copied files are fetched. It is 0, no limit, unless you set one; set one if the VM's picture stutters while macOS writes large files. From the command line: `tools-share --folder D:\Work [--name Work] [--access read]`, `tools-unshare --name Work`, `tools-upload-limit --mib 12`.
 
-## USB devices — preview 1.4.0-pre.1
+## USB devices
 
-In the preview, the **USB** page gives this PC's USB devices to the running VM, and macOS sees them as if they were plugged into a Mac. An iPhone or iPad shows up in Finder, for syncing and backups, and in Xcode for device debugging; a USB stick mounts as usual.
+The **USB** page gives this PC's USB devices to the running VM. An iPhone or iPad is given as itself: macOS sees it as if it were plugged into a Mac, it shows up in Finder for syncing and backups, and in Xcode for device debugging. A USB stick or disk is given as a disk: Windows keeps its own driver and lets go of the disk, and macOS sees a USB disk with the same contents, at the disk's own speed. USB 3 enclosures that use UAS work this way too.
 
 ![An iPhone given to the VM, in Finder](docs/images/usb-iphone-finder.webp)
 
 1. Start the VM and open the **USB** page.
-2. Click **Give to the VM** beside the device and approve Windows' administrator prompt.
-3. If Manager asks, unplug the device and plug it in again. macOS switches an iPhone's or iPad's mode itself.
-4. Click **Give back to Windows** when you are done. Stopping the VM gives the devices back too.
+2. For a stick or a disk, **How the device is given** offers **As a disk**, the default, or **As a USB device**. A USB 3 UAS disk goes only as a disk.
+3. Click **Give to the VM** beside the device and approve Windows' administrator prompt.
+4. If Manager asks, unplug the device and plug it in again. macOS switches an iPhone's or iPad's mode itself.
+5. When you are done, eject a disk in macOS first, then click **Give back to Windows**. Stopping the VM gives the devices back too.
 
-While the VM has a device, Windows cannot use it; Windows' own drivers come back when the device is given back. Close what uses a USB stick in Windows before giving it, and after ejecting it in macOS, unplug and plug it in again for Windows to see it. Hubs, keyboards, mice, Bluetooth adapters and USB 3 disks that use UAS cannot be given. A VM takes up to 4 devices at a time. From the command line: `usb-list`, `usb-attach --config … --device NAME`, `usb-detach`, `usb-repair`. Details are in the [1.4.0-pre.1 release notes](docs/prerelease-1.4.0-pre.1.md).
+While the VM has a device, Windows cannot use it; Windows' own drivers come back when the device is given back. Close what uses a stick or a disk in Windows before giving it; Manager says so if something still does. A disk that Windows itself or the VM's own files are on cannot be given. A stick given as a USB device needs to be unplugged and plugged in again after ejecting it in macOS before Windows sees it. Hubs, keyboards, mice and Bluetooth adapters cannot be given. A VM takes up to 4 devices at a time. From the command line: `usb-list`, `usb-attach --config … --device NAME [--as disk|usb] [--read-only]`, `usb-detach`, `usb-repair`. Details are in the [1.4.0 release notes](docs/release-1.4.0.md).
 
 ## Build from source
 

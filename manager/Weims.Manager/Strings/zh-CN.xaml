@@ -204,7 +204,7 @@
 <sys:String x:Key="S200">高级选项 · 自备引导文件</sys:String>
 <sys:String x:Key="S201">使用自备引导文件与端口，替代自动准备</sys:String>
 <sys:String x:Key="S202">准备完成后，在独立恢复窗口中安装 macOS。</sys:String>
-<sys:String x:Key="S203">1.4.0-pre.1 · 请为重要数据保留备份。</sys:String>
+<sys:String x:Key="S203">1.4.0 · 请为重要数据保留备份。</sys:String>
  <sys:String x:Key="UpdateTitle">软件更新</sys:String>
  <sys:String x:Key="UpdateCheck">检查更新</sys:String>
  <sys:String x:Key="UpdateAuto">自动检查更新</sys:String>
@@ -217,10 +217,11 @@
  <sys:String x:Key="UpdateInstall">一键更新</sys:String>
  <sys:String x:Key="UpdateNotes">更新说明</sys:String>
  <sys:String x:Key="UpdateHelp">从官方 GitHub 仓库下载并校验 SHA256 后安装。安装前请关闭所有虚拟机；管理器将重新启动。免安装版会安装到当前用户的 Weims Manager 文件夹；虚拟机磁盘和运行环境路径保留。</sys:String>
- <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.4.0-pre.1
+ <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.4.0
 
-• USB 页：把这台电脑的 USB 设备交给正在运行的虚拟机，iPhone、iPad 可用于访达和 Xcode，也可以是 U 盘，用完交回。每次交出设备，Windows 会要求一次管理员确认。
-• 软件更新 → 安装其他版本：换回更早的版本。换回正式版时会卸载这个预览版。
+• USB 页：把这台电脑的 USB 设备交给正在运行的虚拟机，用完交回。iPhone、iPad 可用于访达和 Xcode。U 盘和移动硬盘（包括 USB 3 硬盘盒）作为磁盘交出：Windows 保留自己的驱动，macOS 看到的是同样的内容。每次交出设备，Windows 会要求一次管理员确认。
+• 浅色和深色有了自己的图标，用 VS Code 的配色。
+• 软件更新 → 安装其他版本：换回更早的版本。
 • 有多台虚拟机时，管理器打开时选中最近运行的那台。
 • 运行组件仍是 1.3.0，不需要更新。</sys:String>
  <sys:String x:Key="RuntimeWelcome">把环境准备交给 Weims</sys:String>

@@ -204,7 +204,7 @@
 <sys:String x:Key="S200">Advanced · bring your own boot files</sys:String>
 <sys:String x:Key="S201">Use my boot files and ports instead of automatic preparation</sys:String>
 <sys:String x:Key="S202">After preparation, start recovery and install macOS in its own window.</sys:String>
-<sys:String x:Key="S203">1.4.0-pre.1 · Keep backups of important data.</sys:String>
+<sys:String x:Key="S203">1.4.0 · Keep backups of important data.</sys:String>
  <sys:String x:Key="UpdateTitle">Software updates</sys:String>
  <sys:String x:Key="UpdateCheck">Check for updates</sys:String>
  <sys:String x:Key="UpdateAuto">Check for updates automatically</sys:String>
@@ -217,10 +217,11 @@
  <sys:String x:Key="UpdateInstall">Update now</sys:String>
  <sys:String x:Key="UpdateNotes">Release notes</sys:String>
  <sys:String x:Key="UpdateHelp">Downloads from the official GitHub repository and verifies SHA256 before installing. Close all VMs before installation. The manager will restart. Portable copies install into the per-user Weims Manager folder; VM disks and runtime paths are preserved.</sys:String>
- <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.4.0-pre.1
+ <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.4.0
 
-• USB page: give this PC's USB devices to the running VM, an iPhone or iPad for Finder and Xcode, or a USB stick, and give them back. Windows asks once for an administrator each time a device is given.
-• Software updates → Install another version: go back to an earlier release. Going back to a stable release uninstalls this preview.
+• USB page: give this PC's USB devices to the running VM and give them back. An iPhone or iPad works in Finder and Xcode. A USB stick or disk, USB 3 enclosures included, is given as a disk: Windows keeps its own driver and macOS sees the same contents. Windows asks once for an administrator each time a device is given.
+• Light and Dark have their own icons, in VS Code's colours.
+• Software updates → Install another version: go back to an earlier release.
 • With several VMs, Manager opens with the one last run.
 • The runtime stays at 1.3.0; it needs no update.</sys:String>
  <sys:String x:Key="RuntimeWelcome">Let Weims handle the setup</sys:String>
