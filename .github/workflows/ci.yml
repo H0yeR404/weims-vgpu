@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Unit tests of Manager, the update path, the Guest Tools broker and the USB component.
+# Weims.UiTests runs in its own job (below), on trial. Left out: Weims.IntegrationTests and Weims.SetupTests (need
+# a QEMU runtime), and the runtime-folder part of Weims.Usb.Tests. Nothing here needs a VM, a USB device or an
+# administrator. The test projects are console programs: a failed check ends them with a non-zero exit code.
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    concurrency:
+      group: ci-${{ github.event_name }}-${{ github.ref }}
+      cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    env:
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      NUGET_PACKAGES: ${{ github.workspace }}\.nuget\packages
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: manager
+    steps:
+      # The repository is LF; keep it so, as in the checkouts releases are built from.
+      - name: Keep LF line endings
+        working-directory: ${{ runner.temp }}
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.404'
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}\.nuget\packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('manager/**/*.csproj', 'manager/Directory.Build.props') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Weims.Core.Tests
+        run: dotnet run --project Weims.Core.Tests -c Release
+
+      - name: Weims.UpdateTests
+        run: dotnet run --project Weims.UpdateTests -c Release
+
+      - name: Weims.Broker.Tests
+        run: dotnet run --project Weims.Broker.Tests -c Release
+
+      - name: Weims.Usb.Tests (unit checks)
+        run: dotnet run --project Weims.Usb.Tests -c Release
+
+      # Its own process: the script replaces Start-Process and Get-Process with mocks.
+      - name: Update handoff
+        run: pwsh -NoProfile -File ./test-update-handoff.ps1
+
+  # The WPF views against fixture files, in the runner's desktop session. Screenshots are drawn by WPF itself, not
+  # taken from the screen; they are kept as an artifact. On trial: a failure here does not fail the workflow while
+  # fonts and layout on the runner's Windows Server image are still unproven.
+  ui:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    concurrency:
+      group: ci-ui-${{ github.event_name }}-${{ github.ref }}
+      cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    env:
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      NUGET_PACKAGES: ${{ github.workspace }}\.nuget\packages
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: manager
+    steps:
+      - name: Keep LF line endings
+        working-directory: ${{ runner.temp }}
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.404'
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}\.nuget\packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('manager/**/*.csproj', 'manager/Directory.Build.props') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      # A stale ui-evidence folder makes checks fail; a fresh checkout has none, but make sure.
+      - name: Weims.UiTests
+        run: |
+          if (Test-Path ui-evidence) { Remove-Item -Recurse -Force ui-evidence }
+          dotnet run --project Weims.UiTests -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ui-evidence
+          path: manager/ui-evidence/
+          if-no-files-found: warn
+          retention-days: 14

@@ -1,0 +1,153 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Builds the Manager release files from a v* tag and puts them on a draft release, to be checked and published by
+# hand. The files are named as in the releases made so far:
+#   Weims-Manager-<version>-Setup-x64.exe, Weims-Manager-<version>-win-x64.zip, SHA256SUMS-<version>.txt
+# The QEMU runtime has its own releases and is not built here. Guest Tools come prebuilt from guest-tools/prebuilt,
+# checked against their recorded hashes by build.ps1; nothing is signed here.
+# Run by hand (workflow_dispatch) it builds the files as a workflow artifact; with "draft" ticked and run from a
+# v* tag it also makes the draft release.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: Also make the draft release (only when run from a v* tag)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  package:
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      NUGET_PACKAGES: ${{ github.workspace }}\.nuget\packages
+      INNO_SETUP_URL: https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe
+      INNO_SETUP_SHA256: 8A5A6711C3766A6E5FB74F280BA0E3551E719CE94538D901FDBD1F8F9920B3F0
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # The repository is LF; the files copied into the package keep it, as in the releases built so far.
+      - name: Keep LF line endings
+        working-directory: ${{ runner.temp }}
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.404'
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}\.nuget\packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('manager/**/*.csproj', 'manager/Directory.Build.props') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      # The version is Manager's; the installer and, for a tag, the tag must name the same one.
+      - name: Version
+        id: version
+        env:
+          DRAFT: ${{ inputs.draft }}
+        run: |
+          $version = ([xml](Get-Content -Raw manager/Directory.Build.props)).Project.PropertyGroup.Version
+          if (!$version) { throw 'No Version in manager/Directory.Build.props' }
+          $iss = Get-Content -Raw manager/installer.iss
+          if ($iss -notmatch '(?m)^AppVersion=(.+?)\r?$' -or $Matches[1] -ne $version) { throw "installer.iss AppVersion is not $version" }
+          if ($iss -notmatch '(?m)^OutputBaseFilename=(.+?)\r?$' -or $Matches[1] -ne "Weims-Manager-$version-Setup-x64") { throw "installer.iss OutputBaseFilename is not Weims-Manager-$version-Setup-x64" }
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag $env:GITHUB_REF_NAME does not name version $version" }
+          } elseif ($env:DRAFT -eq 'true') { throw 'A draft release needs a run from a v* tag' }
+          $prerelease = if ($version -like '*-pre*') { 'true' } else { 'false' }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "prerelease=$prerelease" >> $env:GITHUB_OUTPUT
+          Write-Output "Weims Manager $version (prerelease: $prerelease)"
+
+      # build.ps1 checks libusb0.sys and the Guest Tools files against their pinned hashes and stops on a mismatch.
+      - name: Build Manager
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: ./manager/build.ps1 -SelfContained -OutputDirectory "manager/artifacts/Weims-Manager-$env:VERSION"
+
+      - name: Install Inno Setup 7.1.1
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'innosetup-7.1.1-x64.exe'
+          Invoke-WebRequest -Uri $env:INNO_SETUP_URL -OutFile $setup
+          if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ne $env:INNO_SETUP_SHA256) { throw 'Inno Setup download does not match its pinned hash' }
+          $dir = Join-Path $env:RUNNER_TEMP 'inno-setup'
+          $run = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=`"$dir`"" -Wait -PassThru
+          if ($run.ExitCode -ne 0) { throw "Inno Setup install failed ($($run.ExitCode))" }
+          foreach ($file in 'ISCC.exe', 'Languages/ChineseSimplified.isl', 'Languages/Japanese.isl') {
+            if (!(Test-Path -LiteralPath (Join-Path $dir $file))) { throw "Inno Setup has no $file" }
+          }
+          "ISCC=$(Join-Path $dir 'ISCC.exe')" >> $env:GITHUB_ENV
+
+      - name: Package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $publish = Join-Path $env:GITHUB_WORKSPACE "manager/artifacts/Weims-Manager-$env:VERSION"
+          $release = Join-Path $env:GITHUB_WORKSPACE 'release'
+          New-Item -ItemType Directory -Force $release | Out-Null
+          & $env:ISCC /Q "/O$release" "/DPublishDir=$publish" manager/installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
+          $setup = "Weims-Manager-$env:VERSION-Setup-x64.exe"
+          $zip = "Weims-Manager-$env:VERSION-win-x64.zip"
+          if (!(Test-Path -LiteralPath "$release/$setup")) { throw "ISCC made no $setup" }
+          Compress-Archive -Path "$publish/*" -DestinationPath "$release/$zip"
+          # As before: lowercase hex, two spaces, the name, LF line ends.
+          $sums = foreach ($name in $setup, $zip) { (Get-FileHash -LiteralPath "$release/$name" -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $name }
+          [IO.File]::WriteAllText("$release/SHA256SUMS-$env:VERSION.txt", ($sums -join "`n") + "`n")
+          Get-Content -LiteralPath "$release/SHA256SUMS-$env:VERSION.txt"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Weims-Manager-${{ steps.version.outputs.version }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 14
+
+      # Always a draft. The notes are docs/release-<version>.md (docs/prerelease-<version>.md for a preview) with
+      # links to other docs made absolute at the tag. The title and "Latest" are set by hand when publishing.
+      - name: Draft release
+        if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.draft)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) { throw "A release for $tag exists already" }
+          $doc = if ($env:PRERELEASE -eq 'true') { "docs/prerelease-$env:VERSION.md" } else { "docs/release-$env:VERSION.md" }
+          $notes = Join-Path $env:RUNNER_TEMP 'notes.md'
+          if (Test-Path -LiteralPath $doc) {
+            $base = "https://github.com/$env:GITHUB_REPOSITORY/blob/$tag/docs/"
+            [IO.File]::WriteAllText($notes, ((Get-Content -Raw -LiteralPath $doc) -replace '\]\((?!https?://|#)([^)\s]+)\)', "]($base`$1)"))
+          } else {
+            Write-Warning "No $doc; the draft gets a placeholder text"
+            [IO.File]::WriteAllText($notes, "# Weims Manager $env:VERSION`n")
+          }
+          $options = @($tag, '--repo', $env:GITHUB_REPOSITORY, '--draft', '--verify-tag', '--title', "Weims Manager $env:VERSION", '--notes-file', $notes)
+          if ($env:PRERELEASE -eq 'true') { $options += '--prerelease' }
+          $options += "release/Weims-Manager-$env:VERSION-Setup-x64.exe", "release/Weims-Manager-$env:VERSION-win-x64.zip", "release/SHA256SUMS-$env:VERSION.txt"
+          gh release create @options
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed ($LASTEXITCODE)" }

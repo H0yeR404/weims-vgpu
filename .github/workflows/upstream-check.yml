@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Once a day: compares the upstream commits pinned in sources.json with each upstream's default branch (for the
+# QEMU fork, the branch that reims-vgpu's .gitmodules names for vendor/qemu). When any
+# upstream has moved on, one open issue labelled "upstream" is written (made the first time, its body replaced
+# afterwards). When none has, nothing is done. Commit titles are put in code spans so that @names and #numbers in
+# them neither notify anyone nor link to issues here.
+name: Upstream check
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: upstream-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: sources.json
+          sparse-checkout-cone-mode: false
+
+      - name: Compare with upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LABEL: upstream
+          LIST_MAX: '30'
+        run: |
+          function Invoke-Gh { $out = gh @args; if ($LASTEXITCODE -ne 0) { throw "gh $($args -join ' ') failed ($LASTEXITCODE)" }; $out -join "`n" }
+          function Format-Code([string]$text) { $t = $text -replace '`', "'"; if (!$t) { $t = ' ' }; '`' + $t + '`' }
+          $max = [int]$env:LIST_MAX
+          $sections = [Collections.Generic.List[string]]::new()
+          $moved = 0
+          $sources = @(Get-Content -Raw sources.json | ConvertFrom-Json)
+          function Get-Repo($source) { ([uri]$source.url).AbsolutePath.Trim('/') -replace '\.git$', '' }
+          foreach ($source in $sources) {
+            $repo = Get-Repo $source
+            $pinned = $source.base
+            $branch = Invoke-Gh api "repos/$repo" --jq .default_branch
+            # A source named "<parent>/<path>" is a submodule of another source (vendor/qemu of reims-vgpu). Its
+            # line is the branch that the parent's .gitmodules names, which need not be the default branch.
+            $parentName, $path = $source.name -split '/', 2
+            $parent = $sources | Where-Object name -eq $parentName | Select-Object -First 1
+            if ($path -and $parent) {
+              $parentRepo = Get-Repo $parent
+              $modules = Invoke-Gh api "repos/$parentRepo/contents/.gitmodules" -H 'Accept: application/vnd.github.raw'
+              $section = ($modules -split '(?m)^(?=\[submodule )') | Where-Object { $_ -match "(?m)^\s*path\s*=\s*$([regex]::Escape($path))\s*$" } | Select-Object -First 1
+              if ($section -match '(?m)^\s*branch\s*=\s*(\S+)\s*$') { $branch = $Matches[1] }
+            }
+            $head = Invoke-Gh api "repos/$repo/commits/$branch" --jq .sha
+            if ($head -eq $pinned) { Write-Output "$repo ($branch): at the pinned commit"; continue }
+            $compare = Invoke-Gh api "repos/$repo/compare/${pinned}...${head}?per_page=1" | ConvertFrom-Json
+            if ($compare.ahead_by -eq 0) { Write-Output "$repo ($branch): no commits after the pinned one ($($compare.status))"; continue }
+            $moved++
+            Write-Output "$repo ($branch): $($compare.status), $($compare.ahead_by) ahead, $($compare.behind_by) behind"
+            $count = [Math]::Min($compare.ahead_by, $max)
+            $recent = @(Invoke-Gh api "repos/$repo/commits?sha=$head&per_page=$count" | ConvertFrom-Json)
+            $lines = [Collections.Generic.List[string]]::new()
+            $lines.Add("## $repo (``$branch``)")
+            $lines.Add('')
+            $lines.Add("- Pinned: [``$($pinned.Substring(0, 12))``](https://github.com/$repo/commit/$pinned)")
+            $lines.Add("- Latest: [``$($head.Substring(0, 12))``](https://github.com/$repo/commit/$head)")
+            $note = if ($compare.status -eq 'diverged') { " (diverged: $($compare.behind_by) commits up to the pinned one are not on ``$branch``)" } else { '' }
+            $lines.Add("- New commits: $($compare.ahead_by)$note — [compare](https://github.com/$repo/compare/$pinned...$head)")
+            if ($recent.Count -gt 0) {
+              $lines.Add('')
+              $lines.Add("Newest $($recent.Count) of $($compare.ahead_by):")
+              $lines.Add('')
+              foreach ($c in $recent) {
+                $title = ($c.commit.message -split "`r?`n")[0]
+                $date = ([datetime]$c.commit.committer.date).ToUniversalTime().ToString('yyyy-MM-dd')
+                $lines.Add("- [``$($c.sha.Substring(0, 7))``](https://github.com/$repo/commit/$($c.sha)) $date $(Format-Code $title)")
+              }
+            }
+            $sections.Add($lines -join "`n")
+          }
+          if ($moved -eq 0) { Write-Output 'All upstreams are at their pinned commits.'; exit 0 }
+
+          $run = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+          $checked = [datetime]::UtcNow.ToString('yyyy-MM-dd HH:mm')
+          $body = @(
+            "Upstream commits that are not in the sources pinned in ``sources.json``. Checked $checked UTC ([run]($run)).",
+            'This issue is rewritten by the Upstream check workflow while an upstream has moved on.',
+            '',
+            ($sections -join "`n`n")
+          ) -join "`n"
+          $file = Join-Path $env:RUNNER_TEMP 'upstream.md'
+          [IO.File]::WriteAllText($file, $body + "`n")
+
+          Invoke-Gh label create $env:LABEL --repo $env:GITHUB_REPOSITORY --color 'c5def5' --description 'Upstream has commits newer than the pinned sources' --force | Out-Null
+          $number = Invoke-Gh issue list --repo $env:GITHUB_REPOSITORY --label $env:LABEL --state open --limit 1 --json number --jq '.[0].number // empty'
+          if ($number) {
+            Invoke-Gh issue edit $number --repo $env:GITHUB_REPOSITORY --body-file $file | Out-Null
+            Write-Output "Updated issue #$number"
+          } else {
+            Invoke-Gh issue create --repo $env:GITHUB_REPOSITORY --title 'Upstream has new commits' --label $env:LABEL --body-file $file
+          }
