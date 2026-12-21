@@ -120,24 +120,15 @@ for (token, expected) in [("done", TimeZoneChange.Result.completed), ("cancelled
     check(until { !change.isWaiting } && outcomes == [expected], "authorization result \(token) is delivered once")
 }
 outcomes = []
-// Keep an extra writer alive like a descendant of osascript, independently of
-// the process exit notification. There is a result but no end of file.
-final class OpenWriter: Process, @unchecked Sendable {
-    var held: FileHandle?
-    override func run() throws {
-        let pipe = standardOutput as! Pipe
-        let fd = dup(pipe.fileHandleForWriting.fileDescriptor)
-        precondition(fd >= 0)
-        held = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        try super.run()
-    }
-}
-let openWriter = OpenWriter()
-openWriter.executableURL = URL(fileURLWithPath: "/bin/echo")
-openWriter.arguments = ["cancelled"]
-change.start(openWriter, timeout: 1, completion: record)
+// Keep an extra writer alive like a descendant of osascript. Duplicate the
+// descriptor before launch so Foundation can use its native Process on macOS.
+let output = Pipe()
+let writer = dup(output.fileHandleForWriting.fileDescriptor)
+precondition(writer >= 0)
+let held = FileHandle(fileDescriptor: writer, closeOnDealloc: true)
+change.start(child("/bin/echo", ["cancelled"]), timeout: 1, output: output, completion: record)
 check(until { !change.isWaiting } && outcomes == [.cancelled], "a complete result does not require pipe EOF")
-try openWriter.held?.close()
+try held.close()
 outcomes = []
 change.start(child("/bin/sh", ["-c", "echo done; exit 1"]), completion: record)
 check(until { !change.isWaiting } && outcomes == [.failed], "a failed process cannot report success")

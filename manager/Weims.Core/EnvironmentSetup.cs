@@ -170,7 +170,9 @@ public static class EnvironmentSetup
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token); deadline.CancelAfter(TimeSpan.FromMinutes(20)); token = deadline.Token;
         if (!System.Text.RegularExpressions.Regex.IsMatch(package.Version, @"^[a-zA-Z0-9._-]+$") || package.Version is "." or "..") throw new InvalidDataException("Invalid package version.");
-        if (!Uri.TryCreate(package.Url, UriKind.Absolute, out var uri) || uri.Scheme != "https" || uri.Host != "github.com") throw new InvalidDataException("Package must use HTTPS on github.com.");
+        // Local test builds can carry the runtime beside Manager. The catalog never supplies a filesystem path.
+        bool bundled = package.Url == "bundled:runtime" && package.Version.StartsWith("weims-runtime-", StringComparison.Ordinal);
+        if (!Uri.TryCreate(package.Url, UriKind.Absolute, out var uri) || (!bundled && (uri.Scheme != "https" || uri.Host != "github.com"))) throw new InvalidDataException("Package must use HTTPS on github.com.");
         if (!System.Text.RegularExpressions.Regex.IsMatch(package.Sha256, "^[a-fA-F0-9]{64}$") || package.MaxBytes <= 0 || package.MaxBytes > 2L * 1024 * 1024 * 1024) throw new InvalidDataException("Invalid package hash or size.");
         // Unique installs allow a repair without ever overwriting an in-use runtime.
         string stage = Path.Combine(root, ".setup-" + Guid.NewGuid().ToString("N"));
@@ -179,27 +181,14 @@ public static class EnvironmentSetup
         try
         {
             string zip = Path.Combine(stage, "download.zip"), unpack = Path.Combine(stage, "content");
-            progress.Report(Text.Get("下载 ", "Downloading ", "ダウンロード中：") + package.Version);
-            HttpResponseMessage response;
-            try { response = await (transport ?? Http).GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, token); }
-            catch (HttpRequestException e) { throw new IOException(DownloadFailed(package, e.Message), e); }
-            using var _ = response;
-            if (!response.IsSuccessStatusCode)
-                throw new IOException(DownloadFailed(package, response.StatusCode == System.Net.HttpStatusCode.NotFound
-                    ? Text.Get("发布页上没有这个文件（404）。这个版本可能还没有发布，或文件已被移走", "the file is not on the release page (404). This version may not be published yet, or the file was moved", "リリースページにこのファイルがありません（404）。このバージョンはまだ公開されていないか、ファイルが移動された可能性があります")
-                    : Text.Get("服务器返回 ", "the server answered ", "サーバーの応答コード ") + (int)response.StatusCode));
-            if (response.Content.Headers.ContentLength > package.MaxBytes) throw new IOException("Package exceeds download limit.");
-            await using (var input = await response.Content.ReadAsStreamAsync(token))
-            await using (var output = new FileStream(zip, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
+            if (bundled)
             {
-                var buffer = new byte[81920]; long total = 0, last = 0; int read;
-                while ((read = await input.ReadAsync(buffer, token)) != 0)
-                {
-                    total += read; if (total > package.MaxBytes) throw new IOException("Package exceeds download limit.");
-                    await output.WriteAsync(buffer.AsMemory(0, read), token);
-                    if (total - last > 2 * 1024 * 1024) { last = total; progress.Report(package.Version + $": {total / 1048576} MiB"); }
-                }
+                progress.Report(Text.Get("读取随附的运行组件 ", "Reading bundled runtime ", "同梱のランタイムを読み込み中 ") + package.Version);
+                token.ThrowIfCancellationRequested();
+                zip = Path.Combine(AppContext.BaseDirectory, package.Version + "-win-x64.zip");
+                if (new FileInfo(zip).Length > package.MaxBytes) throw new IOException("Bundled runtime exceeds size limit.");
             }
+            else await DownloadPackage(package, uri, zip, progress, token, transport);
             progress.Report(Text.Get("校验与解压 ", "Verifying and extracting ", "検証・展開中：") + package.Version);
             await Task.Run(() => ExtractVerified(zip, unpack, package.Sha256, token), token);
             token.ThrowIfCancellationRequested(); Directory.Move(unpack, target); return target;
@@ -207,12 +196,38 @@ public static class EnvironmentSetup
         finally { try { Directory.Delete(stage, true); } catch (IOException) { } }
     }
 
+    static async Task DownloadPackage(SetupPackage package, Uri uri, string zip, IProgress<string> progress, CancellationToken token, HttpClient? transport)
+    {
+        progress.Report(Text.Get("下载 ", "Downloading ", "ダウンロード中：") + package.Version);
+        HttpResponseMessage response;
+        try { response = await (transport ?? Http).GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, token); }
+        catch (HttpRequestException e) { throw new IOException(DownloadFailed(package, e.Message), e); }
+        using var _ = response;
+        if (!response.IsSuccessStatusCode)
+            throw new IOException(DownloadFailed(package, response.StatusCode == System.Net.HttpStatusCode.NotFound
+                ? Text.Get("发布页上没有这个文件（404）。这个版本可能还没有发布，或文件已被移走", "the file is not on the release page (404). This version may not be published yet, or the file was moved", "リリースページにこのファイルがありません（404）。このバージョンはまだ公開されていないか、ファイルが移動された可能性があります")
+                : Text.Get("服务器返回 ", "the server answered ", "サーバーの応答コード ") + (int)response.StatusCode));
+        if (response.Content.Headers.ContentLength > package.MaxBytes) throw new IOException("Package exceeds download limit.");
+        await using (var input = await response.Content.ReadAsStreamAsync(token))
+        await using (var output = new FileStream(zip, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
+        {
+            var buffer = new byte[81920]; long total = 0, last = 0; int read;
+            while ((read = await input.ReadAsync(buffer, token)) != 0)
+            {
+                total += read; if (total > package.MaxBytes) throw new IOException("Package exceeds download limit.");
+                await output.WriteAsync(buffer.AsMemory(0, read), token);
+                if (total - last > 2 * 1024 * 1024) { last = total; progress.Report(package.Version + $": {total / 1048576} MiB"); }
+            }
+        }
+    }
+
     public static void ExtractVerified(string zip, string destination, string sha256, CancellationToken token)
     {
-        using (var stream = File.OpenRead(zip))
-            if (!Convert.ToHexString(SHA256.HashData(stream)).Equals(sha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException(Text.Get("下载校验失败，请重试。", "Download checksum mismatch. Please retry.", "ダウンロードしたファイルのチェックサムが一致しません。もう一度お試しください。"));
+        using var stream = File.OpenRead(zip);
+        if (!Convert.ToHexString(SHA256.HashData(stream)).Equals(sha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException(Text.Get("下载校验失败，请重试。", "Download checksum mismatch. Please retry.", "ダウンロードしたファイルのチェックサムが一致しません。もう一度お試しください。"));
         if (Directory.Exists(destination) || File.Exists(destination)) throw new IOException("Extraction destination already exists.");
-        using var archive = ZipFile.OpenRead(zip);
+        stream.Position = 0;
+        using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
         string prefix = Path.GetFullPath(destination) + Path.DirectorySeparatorChar;
         long total = 0;
         foreach (var entry in archive.Entries)

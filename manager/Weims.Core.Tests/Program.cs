@@ -380,6 +380,32 @@ try
     bool corrupt = false;
     try { await EnvironmentSetup.InstallPackage(package with { Sha256 = new string('0',64) }, installRoot, progress, default, transport); } catch(InvalidDataException) { corrupt = true; }
     Check(corrupt && Directory.GetDirectories(installRoot).Length == 2, "corrupt download does not publish or overwrite");
+    // An offline test build must use its own archive, even if a server could supply valid bytes.
+    var bundled = package with { Version = "weims-runtime-fixture-" + Guid.NewGuid().ToString("N"), Url = "bundled:runtime" };
+    string localZip = Path.Combine(AppContext.BaseDirectory, bundled.Version + "-win-x64.zip");
+    string localRoot = Path.Combine(temp, "offline");
+    using var offline = new HttpClient(new PackageHandler([]));
+    File.Copy(zip, localZip);
+    try
+    {
+        var prepared = await EnvironmentSetup.InstallPackage(bundled, localRoot, progress, default, offline);
+        Check(File.ReadAllText(Path.Combine(prepared, "bin/test.txt")) == "verified" && File.Exists(localZip), "bundled runtime installs offline and preserves the ZIP");
+        async Task RefuseBundle(SetupPackage invalid, string name)
+        {
+            bool refused = false;
+            try { await EnvironmentSetup.InstallPackage(invalid, localRoot, progress, default, transport); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException) { refused = true; }
+            Check(refused && Directory.GetFileSystemEntries(localRoot).SequenceEqual([prepared]), name);
+        }
+        await RefuseBundle(bundled with { MaxBytes = 1 }, "bundled runtime respects the size limit");
+        await RefuseBundle(bundled with { Sha256 = new string('0', 64) }, "bundled runtime requires the expected hash");
+        await RefuseBundle(bundled with { Version = "../escape" }, "the bundle name cannot supply a path");
+        await RefuseBundle(bundled with { Url = new Uri(localZip).AbsoluteUri }, "a file URL is not a bundled runtime");
+        await RefuseBundle(bundled with { Url = "bundled:../runtime.zip" }, "bundled URLs cannot supply a path");
+        File.Delete(localZip);
+        await RefuseBundle(bundled, "a missing bundle never falls back to the network");
+    }
+    finally { File.Delete(localZip); }
     string profile = Path.Combine(temp, "profile"), managed = Path.Combine(profile, "runtimes"), installId = new string('a', 32);
     EngineSettings RuntimeAt(string folder) => new() { Qemu = Path.Combine(folder, "qemu-system-x86_64.exe"), RuntimeBin = folder };
     Check(EnvironmentSetup.RuntimeOutdated(RuntimeAt(Path.Combine(managed, "weims-runtime-1.1.0-pre.1-" + installId)), profile, "weims-runtime-1.1.2"), "managed runtime of another version than the catalog's is outdated");

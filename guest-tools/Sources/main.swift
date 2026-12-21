@@ -11,7 +11,7 @@ import CryptoKit
 import Foundation
 import Network
 
-let helperVersion = "0.4.0"
+let helperVersion = "0.4.1"
 let protocolVersion = 1
 let helperCapabilities = ["clipboard-text", "self-update", "shares", "files", "time-zone"]
 let hostAddress = "10.0.2.2"

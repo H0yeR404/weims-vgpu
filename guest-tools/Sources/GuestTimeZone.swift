@@ -103,9 +103,8 @@ final class TimeZoneChange {
     private var pending: Process?
     var isWaiting: Bool { pending != nil }
 
-    func start(_ process: Process, timeout: TimeInterval = 120, completion: @escaping (Result) -> Void) {
+    func start(_ process: Process, timeout: TimeInterval = 120, output: Pipe = Pipe(), completion: @escaping (Result) -> Void) {
         guard pending == nil else { return }
-        let output = Pipe()
         process.standardInput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         process.standardOutput = output

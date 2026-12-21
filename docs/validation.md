@@ -1,5 +1,21 @@
 # Validation scope
 
+## Manager 1.5.0 release build, 2026-12-21
+
+The release build uses the GitHub catalog for runtime 1.5.0. The runtime ZIP matched the local build's executables, firmware and libraries. The source archive passed its ZIP integrity check and contained the 58 dependency archives named in the manifest with matching SHA-256 hashes.
+
+The 446 files in the local Inno Setup manifest matched the self-contained output. The runtime ZIP is a separate release asset. Setup tests verified extraction, host detection, reuse, cancellation and reporting a missing remote package. The installer was not run on the host.
+
+## Manager 1.5.0 local installer, 2026-12-21
+
+The test installer and portable ZIP include Guest Tools 0.4.1 and a separate runtime ZIP built from the three revisions and patches in `sources.json`. To make this layout, use `manager/package-runtime.py --runtime-only` with a local version such as `1.5.0-local.1` and pass the resulting ZIP to `manager/build.ps1 -SelfContained -RuntimeArchive <zip>`. Only the output catalog selects the bundled runtime. The source catalog still names the published download.
+
+On Windows, 212 Core checks, 344 Broker checks, 151 simulated USB checks, 43 update checks and 9 mocked update handoffs passed. The packaged CLI prepared a new profile offline in a path with spaces and Chinese characters. Eight setup checks covered validation, reuse, cancellation, replacing an older managed runtime without deleting it, and a simulated HTTP error. The rebuilt runtime passed 532 device-independent trackpad checks, 183 window library tests and the frame counter test. QEMU listed the virtual trackpad, USB redirection and graphics devices.
+
+On macOS 26.7.2, Swift 6.4.2 passed 70 Foundation checks and 11 offscreen panel checks in each of English, Simplified Chinese and Japanese. The open-pipe test now duplicates the write descriptor before launch because subclassing Foundation's Process failed on macOS. The signed app matched the project's certificate and the installed 0.4.0 app's designated requirement. The install disk, helper archive and DMG contained the same six application files. The packaged Broker sent the archive to a simulated 0.4.0 client in one frame with the expected hash.
+
+The Inno Setup manifest and the portable ZIP each matched all 447 files in the self-contained build. The installer was compiled but not run. This round did not boot a VM with the rebuilt runtime, exercise a physical trackpad or USB device, install the new helper, or authorize a time zone change.
+
 ## Trackpad gestures in the test runtime, 2026-12-21
 
 This test uses a separate build of the pinned runtime and an isolated Manager profile. The per-VM setting `trackpad_gestures` defaults to true for new and existing VMs without a saved preference. An explicit false survives a save and reload. Manager adds `usb-weims-trackpad` on USB 2 port 8 only when the runtime advertises `trackpad-gestures`. The other seven ports, tablet, keyboard and media keys remain available. Older runtimes leave the switch unchecked and unavailable without changing the saved preference.
@@ -46,7 +62,7 @@ The original report did not specify how macOS selected the US time zone. The tes
 
 Run the Foundation checks from `guest-tools` with the command in [Tests/main.swift](../guest-tools/Tests/main.swift). All 70 passed with Swift 6.4.3 on Linux. The offset tests compare the entire result set with Foundation at a fixed date. Local child processes simulate success, cancellation, timeout, a pipe left open, a late exit after closing and a failed launch. No command changes a time zone.
 
-The helper and both test programs cross-compiled for x86_64 macOS 13. [Tests/panel.swift](../guest-tools/Tests/panel.swift) includes the commands for an offscreen AppKit check in all three languages on macOS. The revised panel and administrator prompt have not run on macOS. The signed 0.4.0 files in `prebuilt` are still the earlier build described above.
+The helper and both test programs cross-compiled for x86_64 macOS 13. [Tests/panel.swift](../guest-tools/Tests/panel.swift) includes the commands for an offscreen AppKit check in all three languages on macOS. This offline round preceded the native panel checks and the signed 0.4.1 build recorded above.
 
 ## Manager 1.4.0: disks for the VM, icons for Light and Dark, 2026-12-10
 
