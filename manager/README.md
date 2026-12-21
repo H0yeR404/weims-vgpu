@@ -30,6 +30,8 @@ To change the setting for a VM, shut it down, open **Display & Input**, change *
 
 Start the VM, click inside it and choose gestures under **System Settings → Trackpad** in macOS. Try a two-finger pinch in Safari or a swipe up for Mission Control. macOS receives two to five contacts, up to the limit of the touchpad. Single-finger movement and clicks keep their usual behavior. Switching windows returns gestures to Windows. Guest Tools is optional. The runtime does not simulate a force click or haptic feedback.
 
+Gesture forwarding pauses while a game locks the pointer or a drag goes past the edge of the VM display. It resumes when the pointer is released.
+
 ### Command line (included with installer and portable ZIP)
 
 Run in Windows PowerShell from the application's installation/extraction directory. `create` prepares the same components automatically; omit `--recovery` to download from Apple.

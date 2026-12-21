@@ -140,7 +140,8 @@ static void stream(void)
         }
     }
     pad_cancel(&s, f.ms);
-    CHECK(s.count == 2 && !s.active);
+    /* None of the queued contacts reached USB, so only neutral is due. */
+    CHECK(s.count == 1 && !s.active);
     f.count = PAD_FINGERS + 1;
     pad_push(&s, &f);
     CHECK(!s.active && s.count == 1);
@@ -149,6 +150,70 @@ static void stream(void)
 static unsigned role(const PadReport *r, unsigned i)
 {
     return (r->bytes[PAD_HEADER + i * PAD_POINT + 3] >> 2) & 7;
+}
+
+static void cancelled_reports(void)
+{
+    const PadFrame start = { .count = 3, .ms = 110, .button = true,
+        .tip = { { 7, -180, 25, 120 }, { 1, 150, -95, 120 }, { 4, 230, 91, 120 } } };
+    PadReport r, first;
+    for (unsigned left = 0; left <= start.count; left++) {
+        PadStream s = { 0 };
+        PadFrame f = start;
+        pad_push(&s, &f);
+        CHECK(pad_pop(&s, &first));
+        f.tip[0].x += 500;
+        f.count = left;
+        f.button = false;
+        pad_push(&s, &f);
+        pad_cancel(&s, 120);
+        pad_cancel(&s, 121);
+        CHECK(pad_pop(&s, &r) && r.len == first.len && !r.bytes[1]);
+        for (unsigned i = 0; i < start.count; i++) {
+            point(&r, i, start.tip[i], i + 1, PAD_END);
+            CHECK(role(&r, i) == role(&first, i));
+        }
+        pad_cancel(&s, 122);
+        CHECK(pad_pop(&s, &r) && r.len == PAD_HEADER && !s.count);
+    }
+
+    /* React to what the guest saw, even between a release and slot reuse. */
+    PadStream s = { 0 };
+    PadFrame f = start;
+    pad_push(&s, &f);
+    pad_complete(&s, PAD_HEADER);
+    CHECK(s.count == 1 && pad_peek(&s)->len == PAD_HEADER + 3 * PAD_POINT);
+    pad_cancel(&s, 111);
+    CHECK(pad_pop(&s, &r) && r.len == PAD_HEADER && !s.count);
+    pad_push(&s, &f);
+    CHECK(pad_pop(&s, &first));
+    f.tip[0].id = 99;
+    pad_push(&s, &f);
+    pad_complete(&s, PAD_HEADER + PAD_POINT);
+    CHECK(s.count == 2);
+    CHECK(pad_pop(&s, &r) && s.count == 1);
+    point(&r, 0, start.tip[0], 1, PAD_END);
+    pad_cancel(&s, 125);
+    CHECK(pad_pop(&s, &r) && r.len == PAD_HEADER + 2 * PAD_POINT);
+    point(&r, 0, start.tip[1], 2, PAD_END);
+    point(&r, 1, start.tip[2], 3, PAD_END);
+    CHECK(pad_pop(&s, &r) && r.len == PAD_HEADER && !s.count);
+
+    pad_push(&s, &start);
+    CHECK(pad_pop(&s, &first));
+    f = start;
+    f.count = 2;
+    for (unsigned i = 0; i < PAD_REPORTS; i++) {
+        f.ms++;
+        pad_push(&s, &f);
+    }
+    CHECK(pad_pop(&s, &r) && r.len == first.len && !r.bytes[1]);
+    for (unsigned i = 0; i < start.count; i++) {
+        point(&r, i, start.tip[i], i + 1, PAD_END);
+    }
+    CHECK(pad_pop(&s, &r) && r.len == PAD_HEADER);
+    CHECK(pad_pop(&s, &r));
+    point(&r, 0, start.tip[0], 1, PAD_START);
 }
 
 /* macOS can expose concurrent touches to AppKit without recognizing
@@ -215,8 +280,10 @@ static void routing(void)
     CHECK(!pad_route_mouse(&r, true, WM_MOUSEMOVE, f.ms));
     CHECK(!pad_route_mouse(&r, true, WM_LBUTTONDOWN, f.ms));
     f.count = 2;
-    CHECK(pad_route_frame(&r, &f) && r.active);
+    CHECK(!pad_route_frame(&r, &f) && !r.active);
+    CHECK(!pad_route_mouse(&r, true, WM_MOUSEMOVE, f.ms));
     CHECK(!pad_route_mouse(&r, true, WM_LBUTTONUP, f.ms));
+    CHECK(pad_route_frame(&r, &f) && r.active);
     CHECK(!pad_route_mouse(&r, false, WM_MOUSEMOVE, f.ms));
     CHECK(!pad_route_mouse(&r, false, WM_MOUSEWHEEL, f.ms));
     CHECK(!pad_route_mouse(&r, false, WM_RBUTTONDOWN, f.ms));
@@ -246,6 +313,79 @@ static void routing(void)
     CHECK(!pad_route_frame(&r, &f) && !r.ended);
     CHECK(!pad_route_mouse(&r, true, WM_LBUTTONDOWN, 15));
     CHECK(!pad_route_mouse(&r, true, WM_LBUTTONUP, 17));
+}
+
+static void held_click(void)
+{
+    for (unsigned mouse_first = 0; mouse_first < 2; mouse_first++) {
+        PadRoute r = { 0 };
+        PadFrame f = { .ms = 10, .count = 1, .button = true };
+        CHECK(!pad_route_frame(&r, &f));
+        if (mouse_first) {
+            CHECK(!pad_route_mouse(&r, true, WM_LBUTTONDOWN, 11));
+        }
+        f.count = 2;
+        CHECK(!pad_route_frame(&r, &f));
+        if (!mouse_first) {
+            CHECK(!pad_route_mouse(&r, true, WM_LBUTTONDOWN, 12));
+        }
+        CHECK(!pad_route_mouse(&r, false, WM_LBUTTONUP, 13));
+        CHECK(!pad_route_frame(&r, &f));
+        CHECK(!pad_route_mouse(&r, true, WM_MOUSEMOVE, 14));
+        CHECK(!pad_route_mouse(&r, false, WM_MOUSEMOVE, 14));
+        if (mouse_first) {
+            CHECK(!pad_route_mouse(&r, true, WM_LBUTTONUP, 15));
+            CHECK(!pad_route_frame(&r, &f));
+        }
+        f.button = false;
+        if (!mouse_first) {
+            CHECK(!pad_route_frame(&r, &f));
+            CHECK(!pad_route_mouse(&r, true, WM_LBUTTONUP, 16));
+        }
+        CHECK(pad_route_frame(&r, &f));
+        /* A fresh two-finger click stays on USB as fingers lift. */
+        f.button = true;
+        CHECK(pad_route_frame(&r, &f));
+        CHECK(pad_route_mouse(&r, true, WM_RBUTTONDOWN, 20));
+        f.count = 1;
+        CHECK(pad_route_frame(&r, &f));
+        CHECK(pad_route_mouse(&r, true, WM_MOUSEMOVE, 21));
+        CHECK(!pad_route_mouse(&r, false, WM_RBUTTONUP, 22));
+        CHECK(pad_route_mouse(&r, true, WM_RBUTTONUP, 23));
+    }
+}
+
+static unsigned enumerations;
+static PadSource devices;
+
+static PadSource find_single(void)
+{
+    enumerations++;
+    return devices;
+}
+
+static void device_changes(void)
+{
+    PadSource source = { 0 };
+    int a, b;
+    devices = (PadSource) { .single = &a, .checked = true };
+    CHECK(pad_source(&source, &a, find_single) == &a && !enumerations);
+    CHECK(pad_source(&source, NULL, find_single) == &a && enumerations == 1);
+    CHECK(pad_source(&source, NULL, find_single) == &a && enumerations == 1);
+    devices.single = NULL; /* A second pad with the same report length arrives. */
+    CHECK(pad_source_changed(&source, GIDC_ARRIVAL));
+    CHECK(!pad_source(&source, NULL, find_single) && enumerations == 2);
+    CHECK(pad_source(&source, &b, find_single) == &b);
+    CHECK(!pad_source(&source, NULL, find_single) && enumerations == 2);
+    CHECK(pad_source_changed(&source, GIDC_REMOVAL));
+    devices = (PadSource) { 0 }; /* List changed during enumeration. */
+    CHECK(!pad_source(&source, NULL, find_single) && enumerations == 3);
+    devices = (PadSource) { .single = &b, .checked = true };
+    CHECK(pad_source(&source, NULL, find_single) == &b && enumerations == 4);
+    /* A named packet from another device also invalidates uniqueness. */
+    devices.single = NULL;
+    CHECK(pad_source(&source, &a, find_single) == &a);
+    CHECK(!pad_source(&source, NULL, find_single) && enumerations == 5);
 }
 
 static void descriptor_shape(void)
@@ -398,9 +538,12 @@ static void local_descriptor(void)
 int main(int argc, char **argv)
 {
     features();
+    held_click();
+    cancelled_reports();
     stream();
     fingers();
     routing();
+    device_changes();
     descriptor_shape();
     if (argc == 2 && !strcmp(argv[1], "--descriptor")) {
         local_descriptor();

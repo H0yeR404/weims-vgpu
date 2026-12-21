@@ -15,7 +15,13 @@ pwsh -File .\manager\test-trackpad.ps1 -Descriptor
 
 The native checks cover feature report lengths and mode changes, stable finger types and IDs, reordered or replaced contacts, lifts, focus cancellation, queue overflow, duplicate click and wheel filtering, and one-finger pointing. The descriptor run adds parallel and hybrid HID reports, palm rejection, duplicate contact IDs, and the button and pressure transitions of a mechanical clickpad. The five-slot, 29-byte device tested here passed 536 assertions including the 356 device-independent ones.
 
-### Results
+### Review fixes tested offline, 2026-12-21
+
+The revised native suite passed 532 device-independent assertions. It checks a held click as fingers join or leave, both orders of mouse and HID release, repeated cancellation, short USB reads, slot reuse, overflow and anonymous input across hotplug events. The two affected QEMU source files compiled with warnings treated as errors. Both patches applied to the pinned sources and matched the files tested.
+
+The window library passed 183 tests, including successful and refused pointer locks and unlocks. SDL handles relative mouse input alone because its raw buttons and wheel bypass the display window. An offscreen WPF check verified manual QEMU path edits in both directions against the launch preview and preserved the VM's default and explicit opt-out. The full WPF suite compiled. No runtime was packaged and no physical touchpad or VM was used for these fixes.
+
+### Earlier test runtime results
 
 The isolated build passed 205 Core, 162 WPF, 337 Broker, 151 simulated USB, 43 update and 9 update handoff checks. These include the default switch, saving an opt-out, turning gestures back on, and preserving preferences with older runtimes. The window library passed 182 tests. The existing C interface test for the frame counter also passed. Both runtime patches applied to clean indexes for the pinned commits and matched the compiled sources. The packaging check found the device in the new QEMU build and rejected the previous build. No live USB passthrough or installer tests were run.
 

@@ -179,8 +179,26 @@ internal static class Program
             Check(gestures.IsEnabled && gestures.IsChecked == true && ((TextBlock)padWindow.FindName("TrackpadHint")).Text.Contains("精确式触控板"), "the new runtime defaults to gestures independently of free pointer");
             gestures.BringIntoView(); Pump();
             Shot(padWindow, Path.Combine(output, "zh-trackpad.png"));
+            var qemuPath = (TextBox)padWindow.FindName("QemuPath");
+            var oldRuntime = Directory.CreateDirectory(Path.Combine(fixture, "older-runtime")).FullName;
+            var oldQemu = Touch(Path.Combine(oldRuntime, "qemu-system-x86_64.exe"));
+            Touch(Path.Combine(oldRuntime, "qemu-img.exe")); Touch(Path.Combine(oldRuntime, "reims-vgpu-compile.exe"));
+            void EditQemu(string path, bool supported, bool enabled)
+            {
+                padModel.Page = 5; Pump();
+                qemuPath.SetCurrentValue(TextBox.TextProperty, path); Pump();
+                padModel.Page = 2; Pump();
+                var plan = LaunchPlan.Build(padModel.Selected!, padModel.Engine, fixture, new string('x', 64), "preview", false, false);
+                Check(padModel.Engine.Qemu == path && gestures.IsEnabled == supported && gestures.IsChecked == enabled &&
+                    plan.Preview.Contains("usb-weims-trackpad") == enabled, $"manual QEMU path updates the switch and preview (supported={supported}, enabled={enabled})");
+            }
+            EditQemu(oldQemu, false, false);
+            EditQemu(model.Engine.Qemu, true, true);
+            Check(!padModel.Selected!.Data.ContainsKey("trackpad_gestures"), "editing the runtime path preserves the implicit default");
             var savePad = Descendants(padWindow).OfType<Button>().Single(b => Equals(b.Content, "保存显示设置"));
             gestures.SetCurrentValue(CheckBox.IsCheckedProperty, false);
+            EditQemu(oldQemu, false, false);
+            EditQemu(model.Engine.Qemu, true, false);
             savePad.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
             Check(!VmConfig.Load(config.ConfigPath).TrackpadGestures, "saving display settings remembers an explicit opt-out");
             gestures.SetCurrentValue(CheckBox.IsCheckedProperty, true);

@@ -505,10 +505,10 @@ index 00000000..7b547aff
 +type_init(usb_media_keys_register_types)
 diff --git a/hw/usb/dev-trackpad.c b/hw/usb/dev-trackpad.c
 new file mode 100644
-index 00000000..869898f0
+index 00000000..73f944eb
 --- /dev/null
 +++ b/hw/usb/dev-trackpad.c
-@@ -0,0 +1,303 @@
+@@ -0,0 +1,306 @@
 +/*
 + * A macOS multitouch USB device for the Windows reims display.
 + * SPDX-License-Identifier: GPL-2.0-or-later
@@ -733,7 +733,7 @@ index 00000000..869898f0
 +static void trackpad_data(USBDevice *dev, USBPacket *p)
 +{
 +    USBTrackpad *s = USB_TRACKPAD(dev);
-+    PadReport report;
++    bool contact;
 +
 +    if (p->ep->nr == 2 && p->pid == USB_TOKEN_OUT) {
 +        /* Acknowledge haptic commands locally. Never send them to Windows. */
@@ -745,13 +745,16 @@ index 00000000..869898f0
 +        return;
 +    }
 +    WITH_QEMU_LOCK_GUARD(&pad_lock) {
-+        if (p->ep->nr != 1 || !pad_pop(&s->stream, &report)) {
++        PadReport *report = pad_peek(&s->stream);
++        if (p->ep->nr != 1 || !report) {
 +            p->status = USB_RET_NAK;
 +            return;
 +        }
++        usb_packet_copy(p, report->bytes, MIN(report->len, p->iov.size));
++        contact = report->bytes[7] && p->actual_length == report->len;
++        pad_complete(&s->stream, p->actual_length);
 +    }
-+    usb_packet_copy(p, report.bytes, MIN(report.len, p->iov.size));
-+    if (!s->delivered && report.bytes[7] && p->actual_length == report.len) {
++    if (!s->delivered && contact) {
 +        s->delivered = true;
 +        info_report("weims-trackpad: guest read first contact report");
 +    }
@@ -999,10 +1002,10 @@ index 00000000..c928c533
 +#endif
 diff --git a/hw/usb/trackpad-ptp.h b/hw/usb/trackpad-ptp.h
 new file mode 100644
-index 00000000..ddd470fa
+index 00000000..28452674
 --- /dev/null
 +++ b/hw/usb/trackpad-ptp.h
-@@ -0,0 +1,265 @@
+@@ -0,0 +1,308 @@
 +/*
 + * Windows Precision Touchpad HID decoder. Use the report descriptor, not
 + * offsets for a particular vendor. Both parallel and hybrid scans are legal.
@@ -1035,21 +1038,58 @@ index 00000000..ddd470fa
 +    PadFrame frame;
 +} PadScan;
 +
-+/* One-finger pointing and clicks stay on the existing USB tablet. Once a
-+ * second tip arrives, forward the whole gesture through the final lift. */
++/* Seeing a named packet does not prove that the device is the only pad.
++ * Cache the result of enumeration separately from the HID descriptor. */
++typedef struct PadSource {
++    HANDLE single;
++    bool checked;
++} PadSource;
++
++static inline HANDLE pad_source(PadSource *s, HANDLE reported,
++                                PadSource (*find_single)(void))
++{
++    if (reported) {
++        if (s->single && s->single != reported) {
++            *s = (PadSource) { 0 };
++        }
++        return reported;
++    }
++    if (!s->checked) {
++        *s = find_single();
++    }
++    return s->single;
++}
++
++static inline bool pad_source_changed(PadSource *s, WPARAM change)
++{
++    if (change != GIDC_ARRIVAL && change != GIDC_REMOVAL) {
++        return false;
++    }
++    *s = (PadSource) { 0 };
++    return true;
++}
++
++/* One-finger pointing and clicks stay on the existing USB tablet. A free
++ * second tip starts a gesture that continues through the final lift. */
 +typedef struct PadRoute {
-+    bool active, ended;
++    bool active, ended, mouse_press;
 +    uint32_t lift;
-+    unsigned blocked;
++    unsigned blocked, passed;
 +} PadRoute;
 +
 +static inline bool pad_route_frame(PadRoute *r, const PadFrame *f)
 +{
-+    if (!r->active && f->count < 2) {
-+        if (f->count == 1) {
-+            r->ended = false; /* A new single-finger click is independent. */
++    if (!r->active) {
++        /* HID and compatibility mouse messages can arrive in either order.
++         * Keep a drag on the tablet until both sources report the release. */
++        r->mouse_press = f->button &&
++                         (r->mouse_press || r->passed || f->count < 2);
++        if (f->count < 2 || r->passed || r->mouse_press) {
++            if (f->count == 1) {
++                r->ended = false; /* A new single-finger click is independent. */
++            }
++            return false;
 +        }
-+        return false;
 +    }
 +    r->active = f->count != 0;
 +    r->ended = !r->active;
@@ -1098,11 +1138,17 @@ index 00000000..ddd470fa
 +    default:
 +        return false;
 +    }
-+    if (down && (r->active || r->ended)) {
-+        r->blocked |= button;
-+        return true;
++    if (down) {
++        if (!(r->passed & button) &&
++            (r->active || r->ended || (r->blocked & button))) {
++            r->blocked |= button;
++            return true;
++        }
++        r->passed |= button;
++        return false;
 +    }
-+    bool blocked = !down && (r->blocked & button);
++    bool blocked = r->blocked & button;
++    r->passed &= ~button;
 +    r->blocked &= ~button;
 +    return blocked;
 +}
@@ -1270,10 +1316,10 @@ index 00000000..ddd470fa
 +#endif
 diff --git a/hw/usb/trackpad-win32.c b/hw/usb/trackpad-win32.c
 new file mode 100644
-index 00000000..f1297581
+index 00000000..8bc6dfdb
 --- /dev/null
 +++ b/hw/usb/trackpad-win32.c
-@@ -0,0 +1,398 @@
+@@ -0,0 +1,417 @@
 +/*
 + * Foreground Precision Touchpad input for the reims display window.
 + * SPDX-License-Identifier: GPL-2.0-or-later
@@ -1311,6 +1357,7 @@ index 00000000..f1297581
 +    HWND window;
 +    IInspectable *controller;
 +    RegisterThread capable;
++    PadSource source;
 +    PadDevice device;
 +    PadScan scan;
 +    PadRoute route;
@@ -1362,16 +1409,11 @@ index 00000000..f1297581
 +    input.route = (PadRoute) { 0 };
 +}
 +
-+static void pad_stop(HWND window)
++/* Retain the window registration across topology changes. It is needed
++ * to notice when anonymous packets become unambiguous again. */
++static void pad_forget_device(void)
 +{
-+    RAWINPUTDEVICE remove = { 13, 5, RIDEV_REMOVE, NULL };
-+
-+    if (window != input.window || !window) {
-+        return;
-+    }
-+    input.window = NULL;
 +    pad_release_input();
-+    RegisterRawInputDevices(&remove, 1, sizeof(remove));
 +    g_free(input.device.descriptor);
 +    input.device = (PadDevice) { 0 };
 +    if (input.controller) {
@@ -1383,6 +1425,19 @@ index 00000000..f1297581
 +        input.capable(FALSE);
 +        RoUninitialize();
 +    }
++}
++
++static void pad_stop(HWND window)
++{
++    RAWINPUTDEVICE remove = { 13, 5, RIDEV_REMOVE, NULL };
++
++    if (window != input.window || !window) {
++        return;
++    }
++    input.window = NULL;
++    RegisterRawInputDevices(&remove, 1, sizeof(remove));
++    input.source = (PadSource) { 0 };
++    pad_forget_device();
 +}
 +
 +static bool pad_focus(HWND window)
@@ -1445,41 +1500,52 @@ index 00000000..f1297581
 +    return false;
 +}
 +
-+static bool pad_is_device(HANDLE handle)
++static bool pad_query_device(HANDLE handle, bool *touchpad)
 +{
 +    RID_DEVICE_INFO info = { .cbSize = sizeof(info) };
 +    UINT size = sizeof(info);
 +
-+    return GetRawInputDeviceInfoW(handle, RIDI_DEVICEINFO, &info, &size) !=
-+           UINT_MAX && info.dwType == RIM_TYPEHID &&
-+           info.hid.usUsagePage == 13 && info.hid.usUsage == 5;
++    if (GetRawInputDeviceInfoW(handle, RIDI_DEVICEINFO, &info, &size) == UINT_MAX) {
++        return false;
++    }
++    *touchpad = info.dwType == RIM_TYPEHID &&
++                info.hid.usUsagePage == 13 && info.hid.usUsage == 5;
++    return true;
 +}
 +
 +/* The RAWINPUTHEADER can omit hDevice on Precision Touchpads. In that
-+ * case use a unique touchpad, never an arbitrary HID of a matching size. */
-+static HANDLE pad_single_device(void)
++ * case use a unique touchpad, never an arbitrary HID of a matching size.
++ * Retry incomplete enumerations. Only cache a confirmed result. */
++static PadSource pad_single_device(void)
 +{
 +    UINT n = 0;
 +    HANDLE found = NULL;
 +
 +    if (GetRawInputDeviceList(NULL, &n, sizeof(RAWINPUTDEVICELIST)) != 0 ||
 +        !n || n > 4096) {
-+        return NULL;
++        return (PadSource) { 0 };
 +    }
 +    g_autofree RAWINPUTDEVICELIST *devices = g_new(RAWINPUTDEVICELIST, n);
 +    UINT count = GetRawInputDeviceList(devices, &n, sizeof(*devices));
 +    if (count == UINT_MAX) {
-+        return NULL;
++        return (PadSource) { 0 };
 +    }
 +    for (UINT i = 0; i < count; i++) {
-+        if (devices[i].dwType == RIM_TYPEHID && pad_is_device(devices[i].hDevice)) {
++        bool touchpad;
++        if (devices[i].dwType != RIM_TYPEHID) {
++            continue;
++        }
++        if (!pad_query_device(devices[i].hDevice, &touchpad)) {
++            return (PadSource) { 0 };
++        }
++        if (touchpad) {
 +            if (found) {
-+                return NULL;
++                return (PadSource) { .checked = true };
 +            }
 +            found = devices[i].hDevice;
 +        }
 +    }
-+    return found;
++    return (PadSource) { .single = found, .checked = found != NULL };
 +}
 +
 +static bool pad_device(PadDevice *d, HANDLE handle)
@@ -1487,8 +1553,9 @@ index 00000000..f1297581
 +    UINT size = 0;
 +    HIDP_CAPS caps;
 +    USHORT count;
++    bool touchpad;
 +
-+    if (!handle || !pad_is_device(handle) ||
++    if (!handle || !pad_query_device(handle, &touchpad) || !touchpad ||
 +        GetRawInputDeviceInfoW(handle, RIDI_PREPARSEDDATA, NULL, &size) != 0 ||
 +        !size || size > 1024 * 1024) {
 +        return false;
@@ -1536,18 +1603,18 @@ index 00000000..f1297581
 +        hid->dwCount > (raw->header.dwSize - header) / hid->dwSizeHid) {
 +        return;
 +    }
-+    device = raw->header.hDevice;
++    device = pad_source(&input.source, raw->header.hDevice, pad_single_device);
 +    if (!device) {
-+        device = input.device.handle ? input.device.handle : pad_single_device();
-+    }
-+    if (!device) {
++        if (input.device.handle) {
++            pad_forget_device();
++        }
 +        return;
 +    }
 +    if (device != input.device.handle) {
 +        if (!pad_device(&input.device, device)) {
 +            return;
 +        }
-+        if (input.route.active || input.route.ended || input.scan.remaining) {
++        if (input.controller || input.scan.remaining) {
 +            pad_release_input();
 +        }
 +    }
@@ -1636,10 +1703,8 @@ index 00000000..f1297581
 +        }
 +        break;
 +    case WM_INPUT_DEVICE_CHANGE:
-+        if (input.window == window && w == GIDC_REMOVAL &&
-+            (HANDLE)l == input.device.handle) {
-+            pad_stop(window);
-+            pad_start(window);
++        if (input.window == window && pad_source_changed(&input.source, w)) {
++            pad_forget_device();
 +        }
 +        break;
 +    case WM_INPUT:
@@ -1674,10 +1739,10 @@ index 00000000..f1297581
 +}
 diff --git a/hw/usb/trackpad.h b/hw/usb/trackpad.h
 new file mode 100644
-index 00000000..d1487909
+index 00000000..b41aed49
 --- /dev/null
 +++ b/hw/usb/trackpad.h
-@@ -0,0 +1,242 @@
+@@ -0,0 +1,272 @@
 +/*
 + * Windows Precision Touchpad frames and the USB multitouch wire format.
 + * SPDX-License-Identifier: GPL-2.0-or-later
@@ -1718,6 +1783,7 @@ index 00000000..d1487909
 +    uint8_t finger[PAD_FINGERS];
 +    unsigned active;
 +    PadReport reports[PAD_REPORTS];
++    PadReport delivered;
 +    unsigned head, count;
 +    uint32_t timestamp;
 +} PadStream;
@@ -1823,18 +1889,29 @@ index 00000000..d1487909
 +    r->len += PAD_POINT;
 +}
 +
-+/* On loss of focus discard queued motion as well as releasing every tip.
-+ * A neutral frame also clears a button or tip already read by the guest. */
++/* Release only contacts in the last complete USB transfer. Queued motion,
++ * lifts and recycled slots may all differ from the guest's view. */
 +static inline void pad_cancel(PadStream *s, uint32_t ms)
 +{
++    const PadReport *last = &s->delivered;
++    PadReport *end = NULL;
++
 +    s->head = s->count = 0;
-+    if (s->active) {
-+        PadReport *r = pad_begin(s, ms, false);
-+        for (unsigned i = 0; i < PAD_FINGERS; i++) {
-+            if (s->active & (1u << i)) {
-+                pad_point(r, &s->slot[i], i, s->finger[i], PAD_END);
-+            }
++    for (unsigned i = PAD_HEADER; i < last->len; i += PAD_POINT) {
++        const uint8_t *p = last->bytes + i;
++        if ((p[3] & 0xe0) == PAD_END) {
++            continue;
 +        }
++        if (!end) {
++            end = pad_begin(s, ms, false);
++            end->bytes[7] = 1;
++        }
++        /* Preserve position, finger type and ID. Leave size and pressure zero. */
++        uint8_t *out = end->bytes + end->len;
++        memcpy(out, p, 4);
++        out[3] = (p[3] & 0x1f) | PAD_END;
++        out[8] = p[8];
++        end->len += PAD_POINT;
 +    }
 +    pad_begin(s, ms, false);
 +    s->active = 0;
@@ -1904,14 +1981,32 @@ index 00000000..d1487909
 +    }
 +}
 +
-+static inline bool pad_pop(PadStream *s, PadReport *report)
++static inline PadReport *pad_peek(PadStream *s)
 +{
-+    if (!s->count) {
-+        return false;
++    return s->count ? &s->reports[s->head] : NULL;
++}
++
++/* A short poll must not advance the contact lifecycle. */
++static inline void pad_complete(PadStream *s, size_t length)
++{
++    const PadReport *r = pad_peek(s);
++    if (!r || length != r->len) {
++        return;
 +    }
-+    *report = s->reports[s->head];
++    s->delivered = *r;
 +    s->head = (s->head + 1) % PAD_REPORTS;
 +    s->count--;
++}
++
++/* A reader that accepts a whole report can consume it in one step. */
++static inline bool pad_pop(PadStream *s, PadReport *report)
++{
++    const PadReport *next = pad_peek(s);
++    if (!next) {
++        return false;
++    }
++    *report = *next;
++    pad_complete(s, report->len);
 +    return true;
 +}
 +
