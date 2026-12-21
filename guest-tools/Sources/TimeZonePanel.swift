@@ -24,7 +24,8 @@ final class TimeZonePanel: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     private var rows: [GuestTimeZone.Row] = []
     private var filtered: [GuestTimeZone.Row] = []
     private var target: GuestTimeZone?
-    private var applying = false
+    private let change = TimeZoneChange()
+    private var applying: Bool { change.isWaiting }
 
     init(client: Client) {
         self.client = client
@@ -85,6 +86,7 @@ final class TimeZonePanel: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
 
     func show() {
         if !window.isVisible {
+            NSTimeZone.resetSystemTimeZone()
             choose(keep)
             window.center()
         }
@@ -92,8 +94,11 @@ final class TimeZonePanel: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         window.makeKeyAndOrderFront(nil)
     }
 
-    func windowShouldClose(_ sender: NSWindow) -> Bool { !applying }
-    func windowWillClose(_ notification: Notification) { client.cancelTimeZoneRequest() }
+    func windowWillClose(_ notification: Notification) {
+        client.cancelTimeZoneRequest()
+        change.stopWaiting()
+        setBusy(false)
+    }
     @objc private func dismiss() { window.performClose(nil) }
 
     @objc private func choose(_ sender: NSButton) {
@@ -173,53 +178,48 @@ final class TimeZonePanel: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     @objc private func confirm() {
         guard !applying, let zone = target else { return }
         if zone.matchesCurrent(TimeZone.autoupdatingCurrent.identifier) { display(zone, ""); return }
+        waitForAuthorization(zone.authorizationProcess(), zone: zone)
+    }
+
+    private func waitForAuthorization(_ process: Process, zone: GuestTimeZone) {
         setBusy(true)
-        display(nil, L("Waiting for macOS authorization…", "正在等待 macOS 授权…", "macOS の認証を待っています…"))
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result = zone.apply()
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.setBusy(false)
-                NSTimeZone.resetSystemTimeZone()
-                self.choose(self.keep)
-                if result == .cancelled {
-                    self.display(nil, L("Change cancelled.", "已取消更改。", "変更をキャンセルしました。"))
-                } else if zone.matchesCurrent(TimeZone.autoupdatingCurrent.identifier) {
-                    self.display(nil, L("Time zone updated.", "时区已更新。", "時間帯を変更しました。"))
-                } else {
-                    self.display(nil, L("Could not verify the change. Check Date & Time in System Settings.",
-                                        "未能确认时区更改。请检查“系统设置”中的“日期与时间”。",
-                                        "変更を確認できません。「システム設定」の「日付と時刻」を確認してください。"))
-                }
+        display(nil, L("Waiting for macOS authorization. Closing stops the wait. An approved change may still take effect.",
+                       "正在等待 macOS 授权。关闭窗口会停止等待，已授权的更改仍可能生效。",
+                       "macOS の認証を待っています。閉じると待機を終了します。承認済みの変更は適用されることがあります。"))
+        change.start(process) { [weak self] result in
+            guard let self = self else { return }
+            self.setBusy(false)
+            NSTimeZone.resetSystemTimeZone()
+            self.choose(self.keep)
+            if result == .timedOut {
+                self.display(nil, L("Authorization timed out. Check the time zone in System Settings → Date & Time.",
+                                    "等待授权超时。请在“系统设置”中的“日期与时间”核实时区。",
+                                    "認証待ちがタイムアウトしました。「システム設定」の「日付と時刻」で時間帯を確認してください。"))
+            } else if result == .cancelled {
+                self.display(nil, L("Change cancelled.", "已取消更改。", "変更をキャンセルしました。"))
+            } else if zone.matchesCurrent(TimeZone.autoupdatingCurrent.identifier) {
+                self.display(nil, L("Time zone updated.", "时区已更新。", "時間帯を変更しました。"))
+            } else {
+                self.display(nil, L("Could not verify the change. Check Date & Time in System Settings.",
+                                    "未能确认时区更改。请检查“系统设置”中的“日期与时间”。",
+                                    "変更を確認できません。「システム設定」の「日付と時刻」を確認してください。"))
             }
         }
     }
 
     private func setBusy(_ value: Bool) {
-        applying = value
-        for control in [keep, windows, manual, search, table, close] as [NSControl] { control.isEnabled = !value }
-        window.standardWindowButton(.closeButton)?.isEnabled = !value
+        for control in [keep, windows, manual, search, table] as [NSControl] { control.isEnabled = !value }
     }
 }
 
 private extension GuestTimeZone {
-    enum Result { case completed, cancelled, failed }
-
     /// Pass the locally validated identifier as an argument to a fixed script. macOS handles the
     /// administrator's credentials. No password, persistent helper or host-supplied command is used.
-    func apply() -> Result {
+    func authorizationProcess() -> Process {
         let process = Process()
-        let output = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         process.arguments = ["-e", Self.authorizationScript, id]
-        process.standardInput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        process.standardOutput = output
-        do { try process.run() } catch { return .failed }
-        let result = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { return .failed }
-        return String(decoding: result, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "cancelled" ? .cancelled : .completed
+        return process
     }
 
     static let authorizationScript = """

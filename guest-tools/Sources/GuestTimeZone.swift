@@ -43,8 +43,17 @@ struct GuestTimeZone: Equatable {
         let zone: GuestTimeZone
         let title: String
         let searchTerms: String
+        let offsetMinutes: Int
+
+        // A signed hour means exactly that offset, even when the label is zero-padded.
+        private static let offsetQuery = #/(?i)(?:UTC|GMT)?([+−-])([0-9]{1,2})(?::([0-9]{2}))?/#
+
         func matches(_ query: String) -> Bool {
-            query.isEmpty || title.localizedStandardContains(query) || searchTerms.localizedStandardContains(query)
+            if let (_, sign, hours, minutes) = query.wholeMatch(of: Self.offsetQuery)?.output,
+               let h = Int(hours), let m = Int(minutes ?? "0") {
+                return m < 60 && offsetMinutes == (sign == "+" ? 1 : -1) * (h * 60 + m)
+            }
+            return query.isEmpty || title.localizedStandardContains(query) || searchTerms.localizedStandardContains(query)
         }
     }
 
@@ -60,10 +69,9 @@ struct GuestTimeZone: Equatable {
             let title = prefix + label(name, at: date)
             let alternate = aliases.filter { $0.value == name }.keys.joined(separator: " ")
             let spaced = "\(name) \(alternate)".replacingOccurrences(of: "_", with: " ")
-            let offset = tz.secondsFromGMT(for: date)
-            let shortOffset = offset % 3600 == 0 ? String(format: "UTC%+d", offset / 3600) : ""
             let standard = tz.localizedName(for: .standard, locale: locale) ?? ""
-            return Row(zone: zone, title: title, searchTerms: "\(alternate) \(spaced) \(standard) \(shortOffset)")
+            return Row(zone: zone, title: title, searchTerms: "\(alternate) \(spaced) \(standard)",
+                       offsetMinutes: tz.secondsFromGMT(for: date) / 60)
         }
     }
 }
@@ -86,4 +94,66 @@ final class WindowsTimeZoneRequest {
 
     func disconnect() { receive(id: pending?.id, name: nil) }
     func cancel() { pending = nil }
+}
+
+/// The panel owns one local authorization process at a time. All changes to pending
+/// happen on the main queue. A closed panel must never receive an old result.
+final class TimeZoneChange {
+    enum Result { case completed, cancelled, failed, timedOut }
+    private var pending: Process?
+    var isWaiting: Bool { pending != nil }
+
+    func start(_ process: Process, timeout: TimeInterval = 120, completion: @escaping (Result) -> Void) {
+        guard pending == nil else { return }
+        let output = Pipe()
+        process.standardInput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        process.standardOutput = output
+        process.terminationHandler = { [weak self] finished in
+            let result = Self.result(of: finished, output: output)
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, self.pending === finished else { return }
+                self.pending = nil
+                completion(result)
+            }
+        }
+        pending = process
+        do {
+            try process.run()
+        } catch {
+            pending = nil
+            completion(.failed)
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self, weak process] in
+            guard let self = self, let process = process, self.pending === process else { return }
+            self.stopWaiting()
+            completion(.timedOut)
+        }
+    }
+
+    func stopWaiting() {
+        let process = pending
+        pending = nil
+        // Stopping osascript cannot undo a change already authorized in macOS.
+        if let process = process, process.isRunning { process.terminate() }
+    }
+
+    private static func result(of process: Process, output: Pipe) -> Result {
+        guard process.terminationStatus == 0 else { return .failed }
+        // The fixed script prints one short word. A descendant might still hold
+        // the pipe open after osascript exits, so never wait for EOF.
+        let fd = output.fileHandleForReading.fileDescriptor
+        guard fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { return .failed }
+        // FileHandle.read(upToCount:) can retry a short read and lose the
+        // token on EAGAIN. One read is enough after the process has exited.
+        var bytes = [UInt8](repeating: 0, count: 32)
+        let count = read(fd, &bytes, bytes.count)
+        guard count > 0 else { return .failed }
+        switch String(decoding: bytes.prefix(count), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "cancelled": return .cancelled
+        case "done": return .completed
+        default: return .failed
+        }
+    }
 }

@@ -9,6 +9,12 @@
 
 The original report did not specify how macOS selected the US time zone. The test guest started in Australia. This run did not test automatic update delivery over the broker, a guest reboot or location-based time zone changes.
 
+### Review fixes tested offline, 2026-12-21
+
+Run the Foundation checks from `guest-tools` with the command in [Tests/main.swift](../guest-tools/Tests/main.swift). All 70 passed with Swift 6.4.3 on Linux. The offset tests compare the entire result set with Foundation at a fixed date. Local child processes simulate success, cancellation, timeout, a pipe left open, a late exit after closing and a failed launch. No command changes a time zone.
+
+The helper and both test programs cross-compiled for x86_64 macOS 13. [Tests/panel.swift](../guest-tools/Tests/panel.swift) includes the commands for an offscreen AppKit check in all three languages on macOS. The revised panel and administrator prompt have not run on macOS. The signed 0.4.0 files in `prebuilt` are still the earlier build described above.
+
 ## Manager 1.4.0: disks for the VM, icons for Light and Dark, 2026-12-10
 
 Manager only; the runtime is the 1.3.0 build, unchanged. Everything in 1.4.0-pre.1 (below) is in this release; what follows is what was added and tested since.

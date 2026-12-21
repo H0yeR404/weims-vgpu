@@ -43,6 +43,18 @@ for (legacy, current) in [("America/Indianapolis", "America/Indiana/Indianapolis
 }
 check(rows.allSatisfy { $0.matches("") && !$0.matches("no-such-zone") }, "empty search restores the list and unknown names select nothing")
 
+for (locale, date) in [("zh_CN", january), ("en_US", july), ("ja_JP", january)] {
+    let choices = GuestTimeZone.rows(locale: Locale(identifier: locale), at: date)
+    for (text, minutes) in [("UTC+1", 60), ("UTC-1", -60), ("UTC+0", 0), ("UTC+10", 600),
+                            ("+05:45", 345), ("utc-09:30", -570), ("+08", 480), ("UTC+05:30", 330)] {
+        let expected = choices.filter { TimeZone(identifier: $0.zone.id)!.secondsFromGMT(for: date) == minutes * 60 }
+        let actual = choices.filter { $0.matches(text) }
+        check(!expected.isEmpty && actual.map { $0.zone } == expected.map { $0.zone },
+              "\(locale) \(text) selects only the exact offset on the preview date")
+    }
+    check(!choices.contains { $0.matches("UTC+1:60") || $0.matches("UTC-24:00") }, "invalid offsets never roll over")
+}
+
 let query = WindowsTimeZoneRequest()
 var replies: [GuestTimeZone?] = []
 func collect(_ zone: GuestTimeZone?) { replies.append(zone) }
@@ -71,5 +83,66 @@ check(replies.count == 3 && replies.last! == nil, "a timeout or missing host map
 let malformed = query.begin(collect)
 query.receive(id: malformed, name: "unknown")
 check(replies.count == 4 && replies.last! == nil, "an unsupported host zone leaves manual selection available")
+
+// Simulate osascript locally. None of these processes requests authorization or sets a time zone.
+func child(_ path: String, _ arguments: [String]) -> Process {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: path)
+    process.arguments = arguments
+    return process
+}
+func until(_ done: () -> Bool) -> Bool {
+    let limit = Date(timeIntervalSinceNow: 3)
+    while !done() && limit.timeIntervalSinceNow > 0 {
+        _ = RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
+    }
+    return done()
+}
+let change = TimeZoneChange()
+var outcomes: [TimeZoneChange.Result] = []
+func record(_ result: TimeZoneChange.Result) { outcomes.append(result) }
+let abandoned = child("/bin/sleep", ["10"])
+change.start(abandoned, completion: record)
+check(change.isWaiting && abandoned.isRunning, "an unresponsive authorization leaves the caller free to close")
+let duplicate = child("/bin/sleep", ["10"])
+change.start(duplicate, completion: record)
+check(!duplicate.isRunning, "a second click cannot start another authorization")
+change.stopWaiting()
+change.stopWaiting()
+check(!change.isWaiting && outcomes.isEmpty, "closing stops the wait without claiming the change was cancelled")
+let hung = child("/bin/sleep", ["10"])
+change.start(hung, timeout: 0.2, completion: record)
+check(until { !abandoned.isRunning && !hung.isRunning && !change.isWaiting } && outcomes == [.timedOut],
+      "an old termination cannot complete a new wait and timeout releases the process")
+for (token, expected) in [("done", TimeZoneChange.Result.completed), ("cancelled", .cancelled), ("unknown", .failed)] {
+    outcomes = []
+    change.start(child("/bin/echo", [token]), completion: record)
+    check(until { !change.isWaiting } && outcomes == [expected], "authorization result \(token) is delivered once")
+}
+outcomes = []
+// Keep an extra writer alive like a descendant of osascript, independently of
+// the process exit notification. There is a result but no end of file.
+final class OpenWriter: Process, @unchecked Sendable {
+    var held: FileHandle?
+    override func run() throws {
+        let pipe = standardOutput as! Pipe
+        let fd = dup(pipe.fileHandleForWriting.fileDescriptor)
+        precondition(fd >= 0)
+        held = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        try super.run()
+    }
+}
+let openWriter = OpenWriter()
+openWriter.executableURL = URL(fileURLWithPath: "/bin/echo")
+openWriter.arguments = ["cancelled"]
+change.start(openWriter, timeout: 1, completion: record)
+check(until { !change.isWaiting } && outcomes == [.cancelled], "a complete result does not require pipe EOF")
+try openWriter.held?.close()
+outcomes = []
+change.start(child("/bin/sh", ["-c", "echo done; exit 1"]), completion: record)
+check(until { !change.isWaiting } && outcomes == [.failed], "a failed process cannot report success")
+outcomes = []
+change.start(child("/no/such/weims-test-tool", []), completion: record)
+check(!change.isWaiting && outcomes == [.failed], "launch failure leaves the panel usable")
 check(TimeZone.autoupdatingCurrent.identifier == original, "previewing and receiving time zones never changes the system")
 print("\(count) time zone checks passed.")
