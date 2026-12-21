@@ -1,5 +1,69 @@
 # Validation scope
 
+## Manager 1.5.0 release build, 2026-12-21
+
+The release build uses the GitHub catalog for runtime 1.5.0. The runtime ZIP matched the local build's executables, firmware and libraries. The source archive passed its ZIP integrity check and contained the 58 dependency archives named in the manifest with matching SHA-256 hashes.
+
+The 446 files in the local Inno Setup manifest matched the self-contained output. The runtime ZIP is a separate release asset. Setup tests verified extraction, host detection, reuse, cancellation and reporting a missing remote package. The installer was not run on the host.
+
+## Manager 1.5.0 local installer, 2026-12-21
+
+The test installer and portable ZIP include Guest Tools 0.4.1 and a separate runtime ZIP built from the three revisions and patches in `sources.json`. To make this layout, use `manager/package-runtime.py --runtime-only` with a local version such as `1.5.0-local.1` and pass the resulting ZIP to `manager/build.ps1 -SelfContained -RuntimeArchive <zip>`. Only the output catalog selects the bundled runtime. The source catalog still names the published download.
+
+On Windows, 212 Core checks, 344 Broker checks, 151 simulated USB checks, 43 update checks and 9 mocked update handoffs passed. The packaged CLI prepared a new profile offline in a path with spaces and Chinese characters. Eight setup checks covered validation, reuse, cancellation, replacing an older managed runtime without deleting it, and a simulated HTTP error. The rebuilt runtime passed 532 device-independent trackpad checks, 183 window library tests and the frame counter test. QEMU listed the virtual trackpad, USB redirection and graphics devices.
+
+On macOS 26.7.2, Swift 6.4.2 passed 70 Foundation checks and 11 offscreen panel checks in each of English, Simplified Chinese and Japanese. The open-pipe test now duplicates the write descriptor before launch because subclassing Foundation's Process failed on macOS. The signed app matched the project's certificate and the installed 0.4.0 app's designated requirement. The install disk, helper archive and DMG contained the same six application files. The packaged Broker sent the archive to a simulated 0.4.0 client in one frame with the expected hash.
+
+The Inno Setup manifest and the portable ZIP each matched all 447 files in the self-contained build. The installer was compiled but not run. This round did not boot a VM with the rebuilt runtime, exercise a physical trackpad or USB device, install the new helper, or authorize a time zone change.
+
+## Trackpad gestures in the test runtime, 2026-12-21
+
+This test uses a separate build of the pinned runtime and an isolated Manager profile. The per-VM setting `trackpad_gestures` defaults to true for new and existing VMs without a saved preference. An explicit false survives a save and reload. Manager adds `usb-weims-trackpad` on USB 2 port 8 only when the runtime advertises `trackpad-gestures`. The other seven ports, tablet, keyboard and media keys remain available. Older runtimes leave the switch unchecked and unavailable without changing the saved preference.
+
+### Reproducing the input checks
+
+With the patches in `sources.json` applied and `WEIMS_MSYS2` set to an installation with CLANG64, run the following from the repository root. The second command needs a Windows Precision Touchpad. It uses the device's report layout to build test frames in memory. Neither command opens a window, starts a VM or injects input.
+
+```powershell
+pwsh -File .\manager\test-trackpad.ps1
+pwsh -File .\manager\test-trackpad.ps1 -Descriptor
+```
+
+The native checks cover feature report lengths and mode changes, stable finger types and IDs, reordered or replaced contacts, lifts, focus cancellation, queue overflow, duplicate click and wheel filtering, and one-finger pointing. The descriptor run adds parallel and hybrid HID reports, palm rejection, duplicate contact IDs, and the button and pressure transitions of a mechanical clickpad. The five-slot, 29-byte device tested here passed 536 assertions including the 356 device-independent ones.
+
+### Review fixes tested offline, 2026-12-21
+
+The revised native suite passed 532 device-independent assertions. It checks a held click as fingers join or leave, both orders of mouse and HID release, repeated cancellation, short USB reads, slot reuse, overflow and anonymous input across hotplug events. The two affected QEMU source files compiled with warnings treated as errors. Both patches applied to the pinned sources and matched the files tested.
+
+The window library passed 183 tests, including successful and refused pointer locks and unlocks. SDL handles relative mouse input alone because its raw buttons and wheel bypass the display window. An offscreen WPF check verified manual QEMU path edits in both directions against the launch preview and preserved the VM's default and explicit opt-out. The full WPF suite compiled. No runtime was packaged and no physical touchpad or VM was used for these fixes.
+
+### Earlier test runtime results
+
+The isolated build passed 205 Core, 162 WPF, 337 Broker, 151 simulated USB, 43 update and 9 update handoff checks. These include the default switch, saving an opt-out, turning gestures back on, and preserving preferences with older runtimes. The window library passed 182 tests. The existing C interface test for the frame counter also passed. Both runtime patches applied to clean indexes for the pinned commits and matched the compiled sources. The packaging check found the device in the new QEMU build and rejected the previous build. No live USB passthrough or installer tests were run.
+
+On Windows 11, a foreground window linked to the runtime's input handler received two through five contacts. Its 1,421 forwarded frames ended with 16 releases and no contacts left down. All four focus losses left no active contacts. No frames were forwarded out of focus. Three- and four-finger gestures did not also invoke the Windows shell.
+
+On a new copy-on-write test disk, macOS 26.7.2 enabled multitouch and read the first complete USB contact report. The first build left every finger type undefined. An AppKit view received up to four touches, yet counted no precise scroll, zoom or rotation events. The new regression test for two distinct finger types fails against that first build. The second build assigns finger types while preserving contact identity. The firmware, OpenCore and Mac model were kept the same for comparison.
+
+On the second test overlay, the same AppKit view saw up to five active touches and counted 362 vertical scroll events, 308 horizontal scroll events, 1,304 momentum events, 69 magnification events and 2 rotation events. These are event counts. One gesture can generate many events. A three-finger upward swipe opened Mission Control. Spreading a thumb and three fingers showed the desktop. The test window counted no smart zoom, secondary click or discrete swipe events in this run. In Safari, a two-finger double tap zoomed the page and a horizontal swipe went back. In Finder, a two-finger tap opened the context menu but a physical two-finger click did not.
+
+A foreground check on Windows detected six two-finger button presses and six releases. This clickpad reports a mechanical button and no pressure axis. The third build maps a closed switch to normal click pressure and restores resting pressure on release. On the third overlay, pressing with two fingers opened Finder's context menu exactly once on button down. Tapping, scrolling and Mission Control still worked. A two-finger swipe from the right edge opened Notification Center, and a three-finger horizontal swipe switched desktops. Force Touch, haptic feedback, other touchpad models, App Exposé and three-finger drag were outside this test.
+
+## Guest Tools 0.4.0 time zone selection ([#19](https://github.com/H0yeR404/weims-vgpu/issues/19)), 2026-12-21
+
+- **Windows broker.** All 344 checks passed with default globalization and again with NLS forced. TLS tests cover authentication, capability negotiation, malformed queries and matching replies. Connecting alone sent no time zone. When the Windows ID had no IANA mapping, the reply carried a null value.
+- **macOS 26.7.2.** Apple Swift 6.4.2 passed 33 checks covering zone names, daylight saving time, fractional offsets, search and stale replies. An offscreen AppKit test with a simulated host passed 19 checks in each of Chinese, English and Japanese. It checked the default choice, offline and same-zone results, manual search, previews and window margins. The test compiled the authorization script without executing it.
+- **Installation.** The signed 0.4.0 archive satisfied the installed 0.3.2 app's signing requirement. Installing from the extracted archive kept the pairing, restored both shared folders and left `Australia/Melbourne` in effect. The same six app files were present in the install disk, update archive and DMG. The packaged broker sent the 832,000-byte archive through an in-memory test stream in one update frame. The received archive matched its advertised SHA-256.
+- **Time zone changes.** In the menu bar test, applying the Windows time zone changed `/etc/localtime` to `Asia/Shanghai` and the offset to UTC+08:00. Choosing Melbourne manually restored `Australia/Melbourne` and UTC+11:00. The guest sampled the zone every three seconds for five minutes and recorded only these two changes.
+
+The original report did not specify how macOS selected the US time zone. The test guest started in Australia. This run did not test automatic update delivery over the broker, a guest reboot or location-based time zone changes.
+
+### Review fixes tested offline, 2026-12-21
+
+Run the Foundation checks from `guest-tools` with the command in [Tests/main.swift](../guest-tools/Tests/main.swift). All 70 passed with Swift 6.4.3 on Linux. The offset tests compare the entire result set with Foundation at a fixed date. Local child processes simulate success, cancellation, timeout, a pipe left open, a late exit after closing and a failed launch. No command changes a time zone.
+
+The helper and both test programs cross-compiled for x86_64 macOS 13. [Tests/panel.swift](../guest-tools/Tests/panel.swift) includes the commands for an offscreen AppKit check in all three languages on macOS. This offline round preceded the native panel checks and the signed 0.4.1 build recorded above.
+
 ## Manager 1.4.0: disks for the VM, icons for Light and Dark, 2026-12-10
 
 Manager only; the runtime is the 1.3.0 build, unchanged. Everything in 1.4.0-pre.1 (below) is in this release; what follows is what was added and tested since.

@@ -4,14 +4,14 @@
     "url": "https://github.com/steelbrain/reims-vgpu",
     "base": "abc5591f05303feed659d4236edfdef15c03aec7",
     "patch": "manager/patches/window.patch",
-    "sha256": "0376beaca14b21eb7f61808a018d1b30fc2d7008dc965d497eaedf66d08967e3"
+    "sha256": "48e9b43603f57fa5b36a27657b84da160e705f4c0b128c75f756eefb099dff13"
   },
   {
     "name": "reims-vgpu/vendor/qemu",
     "url": "https://github.com/steelbrain/qemu-reims-vgpu",
     "base": "cb715e98d789477d58aaf8c825466f86ceaa88ab",
     "patch": "manager/patches/qemu.patch",
-    "sha256": "c07b5dc6299c70722f3f55021c3f6e1cc46b331feae5ef77ca16c7d429071709"
+    "sha256": "36bee5b65f147e68dd0c0e147fab5747a4b390beccd652247f9f073b4540be43"
   },
   {
     "name": "reims-util",

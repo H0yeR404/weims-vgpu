@@ -153,6 +153,35 @@ try
     var withMedia = LaunchPlan.Build(c,engine,temp,"","test").Arguments;
     int tabletAt = withMedia.IndexOf("usb-tablet,id=tablet,bus=xhci.0");
     Check(engine.SupportsMediaKeys && withMedia[tabletAt + 1] == "-device" && withMedia[tabletAt + 2] == mediaKeys, "a VM given the system keys gets the media keys device after the tablet");
+    const string trackpad = "usb-weims-trackpad,id=trackpad,bus=xhci.0,port=8";
+    Check(new VmConfig(c.ConfigPath, new JsonObject()).TrackpadGestures, "new VMs default to trackpad gestures");
+    Check(!c.Data.ContainsKey("trackpad_gestures") && c.TrackpadGestures, "an existing VM without a gesture preference defaults to on");
+    c.Save();
+    var defaultPad = VmConfig.Load(c.ConfigPath);
+    Check(defaultPad.TrackpadGestures && !defaultPad.Data.ContainsKey("trackpad_gestures"), "saving unrelated settings preserves the implicit gesture default");
+    Check(!engine.SupportsTrackpadGestures && !withMedia.Contains(trackpad) && LaunchPlan.Build(defaultPad,engine,temp,"","test").Arguments.SequenceEqual(withMedia), "an older runtime keeps the exact pointer and USB layout");
+    JsonFiles.Write(record, new { format=1, capabilities=new[] { "free-pointer", "system-keys", "media-keys", "trackpad-gestures" }, qemu_bytes=new FileInfo(engine.Qemu).Length });
+    var withPad = LaunchPlan.Build(defaultPad,engine,temp,"","test").Arguments;
+    Check(engine.SupportsTrackpadGestures && withPad.Count(a => a == trackpad) == 1 && withPad[withPad.IndexOf(trackpad) - 1] == "-device", "attach one virtual trackpad on a dedicated USB 2 port");
+    Check(withPad.Any(a => a.StartsWith("qemu-xhci,") && a.EndsWith(",p2=8,p3=7")) && withPad.Contains(mediaKeys)
+        && withPad.Contains("usb-kbd,id=kbd,bus=xhci.0") && withPad.Contains("usb-tablet,id=tablet,bus=xhci.0"), "keep the existing ports, keyboard, tablet and media keys");
+    c.SystemKeys = "host"; c.FreePointer = false;
+    var padOnly = LaunchPlan.Build(c,engine,temp,"","test").Arguments;
+    Check(padOnly.Contains(trackpad) && !padOnly.Contains(mediaKeys), "trackpad routing is independent of system keys and pointer capture");
+    c.SystemKeys = "fullscreen"; c.FreePointer = true;
+    c.Data["trackpad_gestures"] = "yes";
+    Reject(() => c.Validate(), "a trackpad setting that is not a boolean is rejected");
+    Check(!c.TrackpadGestures, "malformed trackpad setting reads as off");
+    c.Data["trackpad_gestures"] = null;
+    Reject(() => c.Validate(), "a null gesture preference is not a missing preference");
+    c.TrackpadGestures = false;
+    Check(LaunchPlan.Build(c,engine,temp,"","test").Arguments.SequenceEqual(withMedia), "turning gestures off restores the original devices and port count");
+    c.Save();
+    var disabledPad = VmConfig.Load(c.ConfigPath);
+    Check(!disabledPad.TrackpadGestures && !LaunchPlan.Build(disabledPad,engine,temp,"","test").Arguments.Contains(trackpad), "an explicit opt-out persists with a capable runtime");
+    disabledPad.TrackpadGestures = true;
+    disabledPad.Save();
+    Check(LaunchPlan.Build(VmConfig.Load(c.ConfigPath),engine,temp,"","test").Arguments.SequenceEqual(withPad), "turning gestures back on persists across a reload");
     c.SystemKeys="host";
     var withoutMedia = LaunchPlan.Build(c,engine,temp,"","test").Arguments;
     Check(!withoutMedia.Contains(mediaKeys) && withoutMedia.SequenceEqual(withMedia.Where((_, i) => i != tabletAt + 1 && i != tabletAt + 2)), "a VM that keeps the system keys with Windows starts with the devices it had before");
@@ -351,6 +380,32 @@ try
     bool corrupt = false;
     try { await EnvironmentSetup.InstallPackage(package with { Sha256 = new string('0',64) }, installRoot, progress, default, transport); } catch(InvalidDataException) { corrupt = true; }
     Check(corrupt && Directory.GetDirectories(installRoot).Length == 2, "corrupt download does not publish or overwrite");
+    // An offline test build must use its own archive, even if a server could supply valid bytes.
+    var bundled = package with { Version = "weims-runtime-fixture-" + Guid.NewGuid().ToString("N"), Url = "bundled:runtime" };
+    string localZip = Path.Combine(AppContext.BaseDirectory, bundled.Version + "-win-x64.zip");
+    string localRoot = Path.Combine(temp, "offline");
+    using var offline = new HttpClient(new PackageHandler([]));
+    File.Copy(zip, localZip);
+    try
+    {
+        var prepared = await EnvironmentSetup.InstallPackage(bundled, localRoot, progress, default, offline);
+        Check(File.ReadAllText(Path.Combine(prepared, "bin/test.txt")) == "verified" && File.Exists(localZip), "bundled runtime installs offline and preserves the ZIP");
+        async Task RefuseBundle(SetupPackage invalid, string name)
+        {
+            bool refused = false;
+            try { await EnvironmentSetup.InstallPackage(invalid, localRoot, progress, default, transport); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException) { refused = true; }
+            Check(refused && Directory.GetFileSystemEntries(localRoot).SequenceEqual([prepared]), name);
+        }
+        await RefuseBundle(bundled with { MaxBytes = 1 }, "bundled runtime respects the size limit");
+        await RefuseBundle(bundled with { Sha256 = new string('0', 64) }, "bundled runtime requires the expected hash");
+        await RefuseBundle(bundled with { Version = "../escape" }, "the bundle name cannot supply a path");
+        await RefuseBundle(bundled with { Url = new Uri(localZip).AbsoluteUri }, "a file URL is not a bundled runtime");
+        await RefuseBundle(bundled with { Url = "bundled:../runtime.zip" }, "bundled URLs cannot supply a path");
+        File.Delete(localZip);
+        await RefuseBundle(bundled, "a missing bundle never falls back to the network");
+    }
+    finally { File.Delete(localZip); }
     string profile = Path.Combine(temp, "profile"), managed = Path.Combine(profile, "runtimes"), installId = new string('a', 32);
     EngineSettings RuntimeAt(string folder) => new() { Qemu = Path.Combine(folder, "qemu-system-x86_64.exe"), RuntimeBin = folder };
     Check(EnvironmentSetup.RuntimeOutdated(RuntimeAt(Path.Combine(managed, "weims-runtime-1.1.0-pre.1-" + installId)), profile, "weims-runtime-1.1.2"), "managed runtime of another version than the catalog's is outdated");

@@ -1,6 +1,14 @@
-# Weims Manager 1.3.1
+# Weims Manager 1.5.0
 
-## Quick Start — Windows · 1.3.1
+> **1.5.0 stable release** · [Download](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.5.0) · [Version notes](release-1.5.0.md)
+
+Use your Windows touchpad in macOS and choose a time zone from the macOS menu bar.
+
+**Trackpad gestures**　Click the VM window, then pinch to zoom in Safari or swipe up with three fingers to open Mission Control. macOS handles gestures without Guest Tools.
+
+**Time zone**　Open **Weims Guest Tools → Time Zone…** to use the Windows time zone once or search by city or UTC offset. Changes require **Apply** and authorization. Signing in again keeps your choice.
+
+## Quick Start — Windows · 1.5.0
 
 > The manager is still under development. Automatic preparation has reached the Tahoe recovery menu on the test host; a complete fresh installation to the desktop has not been validated.
 
@@ -10,7 +18,9 @@ Requirements: Windows 10 2004+/11 x64, BIOS/UEFI virtualization, **Windows Hyper
 
 ### Install and create a VM
 
-1. Download `Weims-Manager-1.3.1-Setup-x64.exe` from the [release](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.3.1), or extract the portable ZIP. The installer and app use the Weims icon. The installer uses the stable Weims Manager application folder. English and the light appearance are the defaults; change the appearance at the top right and the language at the bottom of the sidebar, both at once.
+> Already have a VM? Keep its disks and settings and update the runtime. The remaining creation steps are for new VMs only.
+
+1. Shut down all VMs and close Manager. Run `Weims-Manager-1.5.0-Setup-x64.exe` or extract `Weims-Manager-1.5.0-win-x64.zip`.
 2. Open **Weims Manager → Create VM**. Choose a new VM location, name and disk capacity (default **200 GiB**). Keep automatic Apple Tahoe recovery download enabled, or select your own compatible `BaseSystem.dmg` / `.img`. Full ISO and ARM macOS are not supported.
 3. Click **Create**. The app prepares PowerShell and QEMU/Reims, downloads and verifies Apple recovery, generates OpenCore with a new machine identity, prepares OVMF and matching graphics drivers/ROM, converts recovery media, and creates the empty disk. No manual WSL, EFI editing, firmware copying or SMC-key entry is needed. Existing destinations are rejected. Sparse capacity does not reserve physical disk space.
 4. Start the VM. In OpenCore select recovery (press **Space** if hidden). In **Disk Utility → View → Show All Devices**, erase **only the new empty system disk**, identified by its capacity, as **GUID Partition Map / APFS**. Never erase the recovery or OpenCore disks.
@@ -21,6 +31,16 @@ macOS's resolution follows the VM's window: drag an edge and the image fills the
 macOS takes a VM for an iMac (27-inch, 2020) or, with the runtime of this version, a MacBook Pro (16-inch, 2019): choose in **Create VM**, and change it later under **Hardware & Network → Mac model** while the VM is stopped. Another model comes with another serial number, so iCloud, iMessage and the App Store see a new device; sign out of your Apple Account in macOS before the change and sign in again after it. The disk, the system UUID and the network address stay, and going back to a model brings back the serial number it had. Graphics and hardware video decoding work the same on both.
 
 While a VM runs, **Overview → Live performance** shows once a second what it takes of this PC: CPU against the VM's processors, GPU as Task Manager shows it for QEMU, the memory QEMU holds, and the frames the VM's window shows a second. The frame rate needs the runtime of this version, and stays low while nothing on screen changes.
+
+### macOS trackpad gestures
+
+Gestures are on by default for new VMs and for existing VMs with no saved preference. Manager keeps any explicit choice. You need a Windows Precision Touchpad, a Windows 11 build with gesture routing and a runtime with `trackpad-gestures`. Older runtimes keep the original pointer behavior.
+
+To change the setting for a VM, shut it down, open **Display & Input**, change **Use macOS trackpad gestures while the VM window has focus** and click **Save display settings**.
+
+Start the VM, click inside it and choose gestures under **System Settings → Trackpad** in macOS. Try a two-finger pinch in Safari or a swipe up for Mission Control. macOS receives two to five contacts, up to the limit of the touchpad. Single-finger movement and clicks keep their usual behavior. Switching windows returns gestures to Windows. Guest Tools is optional. The runtime does not simulate a force click or haptic feedback.
+
+Gesture forwarding pauses while a game locks the pointer or a drag goes past the edge of the VM display. It resumes when the pointer is released.
 
 ### Command line (included with installer and portable ZIP)
 
@@ -39,13 +59,13 @@ Run in Windows PowerShell from the application's installation/extraction directo
 
 For an existing VM, use its actual `state/config.json` with `start`; do not recreate its disk. A VM made with an earlier version gets its boot image made again at its first start, with this runtime's graphics drivers and the same Mac identity; the previous image stays beside it as `OpenCore.img.previous`. Run `setup` first if this profile has no runtime. GUI and CLI use the same profile: an updater-retained custom profile takes precedence; otherwise an existing `%LOCALAPPDATA%\Weims\Manager-Preview` is reused, or `%LOCALAPPDATA%\Weims\Manager` is used for fresh stable installs. Use `--data-dir` to choose another profile. Please do not launch the same disk twice. `shutdown` asks macOS to quit all apps and shut down; macOS asks about unsaved documents first, and QEMU exits when the guest has powered off. `stop` is only needed for a VM started by 1.1.0 or older whose QEMU stayed behind after shutdown.
 
-[1.3.1 release notes](https://github.com/H0yeR404/weims-vgpu/blob/v1.3.1/docs/release-1.3.1.md). This version comes with runtime 1.3.0, built on the current upstream Reims vGPU, the same as 1.3.0. After upgrading from an earlier version, shut down your VMs and click **Update runtime now** at the top of Manager: Shut down now and the frame rate under Live performance need the new runtime. A runtime older than 1.2.0 must be updated before VMs can start.
+[Weims Manager 1.5.0 · Version notes](release-1.5.0.md) · Guest Tools 0.4.1
 
 ## Appearance, language and updates
 
-Choose the appearance at the top right of Manager. **Light**, the default, and **Dark** show the panels plain, in the colours of VS Code's default light and dark themes. **Snow** and **Shadow** lay frosted-glass panels over a snow picture and a shadow one. **Custom picture** asks for a picture of your own (JPEG, PNG, BMP, GIF, TIFF or WebP, up to 64 MB) and lays the glass of Snow or of Shadow over it, whichever suits its brightness; the button beside the picker chooses another. Manager keeps a copy of the picture, so the original can be moved or deleted. Updating to 1.3.1 puts Manager on Light once; choose your appearance again after it. The current window and open setup windows change immediately; the choice is saved without restarting or discarding unsaved configuration. The app icon follows the appearance: dark with Dark, Shadow and a dark custom picture, light otherwise, in the window, on the taskbar and on Weims's Start menu, desktop and pinned taskbar shortcuts. Windows high contrast takes precedence and shows plain system colours without a picture. English remains the default language. English, Simplified Chinese and Japanese switch immediately at the bottom of the sidebar, the messages Manager gives included.
+Choose the appearance at the top right of Manager. **Light**, the default, and **Dark** show the panels plain, in the colours of VS Code's default light and dark themes. **Snow** and **Shadow** lay frosted-glass panels over a snow picture and a shadow one. **Custom picture** asks for a picture of your own (JPEG, PNG, BMP, GIF, TIFF or WebP, up to 64 MB) and lays the glass of Snow or of Shadow over it, whichever suits its brightness; the button beside the picker chooses another. Manager keeps a copy of the picture, so the original can be moved or deleted. The current window and open setup windows change immediately; the choice is saved without restarting or discarding unsaved configuration. The app icon follows the appearance: dark with Dark, Shadow and a dark custom picture, light otherwise, in the window, on the taskbar and on Weims's Start menu, desktop and pinned taskbar shortcuts. Windows high contrast takes precedence and shows plain system colours without a picture. English remains the default language. English, Simplified Chinese and Japanese switch immediately at the bottom of the sidebar, the messages Manager gives included.
 
-In **Software updates → Check for updates**, read the release notes and select **Update now**. The official installer is downloaded and SHA256-verified. Close all QEMU VMs and other Manager windows before installation; only the software update restarts Manager. Users of 1.1.0 and later can update to 1.3.1 through their existing updater, and the previews are offered it too. Users of 1.0.1 need to download the installer manually once.
+Check **Software updates → Check for updates** for published versions. Shut down all VMs and close other Manager windows before installing.
 
 The **Update channel** decides what a check offers: **Stable releases** offers stable releases only, **Preview and stable releases** offers both. Until you choose, a stable Manager is on the stable channel and a preview Manager on the preview channel. A preview installs as Weims Manager Preview beside the stable app and uses the same settings. Going back from the preview channel to the stable one does not downgrade: the installed preview stays until a stable release newer than it exists.
 
@@ -55,7 +75,7 @@ The updater preserves the chosen settings directory for subsequent GUI and CLI l
 
 ## One-click runtime setup
 
-First-time users open the runtime page automatically. **One-click setup** downloads, verifies and saves runtime paths; a valid existing runtime is reused. If the runtime that Manager installed is older than the one this version comes with, a notice appears at the top of Manager and **Update runtime now** switches to the newer one. What 1.2.1, 1.2.3 and 1.3.0 add needs the runtime of 1.3.0, and a runtime older than 1.2.0 cannot start VMs at all. A runtime you chose yourself is left alone. Manual paths remain available under **Advanced**. Starting an imported VM prepares missing components automatically. Firmware virtualization, Windows features and GPU drivers may still require manual action.
+Manager downloads and verifies runtime 1.5.0 with gesture support from GitHub. Choose **One-click setup** on first use or **Update runtime now** if Manager installed your previous runtime. Custom paths stay in place. You can change them in advanced settings. Downloading macOS recovery and missing dependencies still requires internet access.
 
 ## Guest Tools: clipboard, files and shared folders
 
@@ -66,6 +86,12 @@ Guest Tools shares the clipboard between Windows and macOS while the VM's window
 3. In macOS, open the disk and double-click **Install Weims Guest Tools**. It installs for the current user, pairs with this VM and ejects the disk. Nothing is typed.
 
 Copy on one side, paste on the other. Text up to 4 MiB is carried, and what a password manager marks as sensitive stays out of the clipboard history on the other side. A newer Manager updates Guest Tools in macOS by itself. To remove it, run **Uninstall Weims Guest Tools.command** from the install disk. The CLI has the same functions: `tools-enable`, `tools-install`, `tools-status`.
+
+### Set the macOS time zone
+
+In the macOS menu bar, open **Weims Guest Tools → Time Zone…** (Guest Tools 0.4.0 or later). The current macOS time zone stays in effect until you choose a different one and click **Apply**. Approve the change in macOS with an administrator account.
+
+**Use Windows time zone** reads the host's time zone once from a connected Manager that supports it. **Choose manually** also works offline. Search by city, time zone name (such as `Asia/Shanghai`) or UTC offset. Guest Tools does not change the time zone again at login or on reconnect. If macOS switches back, turn off automatic time zone selection in **System Settings → General → Date & Time**. You can leave automatic date and time on.
 
 ### Copying and pasting files
 

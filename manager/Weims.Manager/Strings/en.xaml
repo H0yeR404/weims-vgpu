@@ -204,7 +204,7 @@
 <sys:String x:Key="S200">Advanced · bring your own boot files</sys:String>
 <sys:String x:Key="S201">Use my boot files and ports instead of automatic preparation</sys:String>
 <sys:String x:Key="S202">After preparation, start recovery and install macOS in its own window.</sys:String>
-<sys:String x:Key="S203">1.4.0 · Keep backups of important data.</sys:String>
+<sys:String x:Key="S203">1.5.0 · Keep backups of important data.</sys:String>
  <sys:String x:Key="UpdateTitle">Software updates</sys:String>
  <sys:String x:Key="UpdateCheck">Check for updates</sys:String>
  <sys:String x:Key="UpdateAuto">Check for updates automatically</sys:String>
@@ -217,15 +217,13 @@
  <sys:String x:Key="UpdateInstall">Update now</sys:String>
  <sys:String x:Key="UpdateNotes">Release notes</sys:String>
  <sys:String x:Key="UpdateHelp">Downloads from the official GitHub repository and verifies SHA256 before installing. Close all VMs before installation. The manager will restart. Portable copies install into the per-user Weims Manager folder; VM disks and runtime paths are preserved.</sys:String>
- <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.4.0
+ <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.5.0
 
-• USB page: give this PC's USB devices to the running VM and give them back. An iPhone or iPad works in Finder and Xcode. A USB stick or disk, USB 3 enclosures included, is given as a disk: Windows keeps its own driver and macOS sees the same contents. Windows asks once for an administrator each time a device is given.
-• Light and Dark have their own icons, in VS Code's colours.
-• Software updates → Install another version: go back to an earlier release.
-• With several VMs, Manager opens with the one last run.
-• The runtime stays at 1.3.0; it needs no update.</sys:String>
+• When the VM window has focus, use a Windows Precision Touchpad to scroll, zoom and switch desktops in macOS. This needs a runtime with gesture support. VMs where you turned gestures off keep that setting.
+• In the macOS menu bar, open Weims Guest Tools → Time Zone… to use the Windows time zone or search by city or UTC offset. The time zone changes only after you click Apply and authorize it.
+• Guest Tools 0.4.1 matches UTC offsets exactly. You can close the window while waiting for authorization. The wait ends after two minutes.</sys:String>
  <sys:String x:Key="RuntimeWelcome">Let Weims handle the setup</sys:String>
- <sys:String x:Key="RuntimeAutomatic">Weims downloads the required components, verifies them, and saves every path for you. No manual file selection is needed.</sys:String>
+ <sys:String x:Key="RuntimeAutomatic">Weims verifies the components and saves their paths. It uses the bundled runtime when available and downloads missing dependencies as needed.</sys:String>
  <sys:String x:Key="RuntimeComponents">Virtual machine components</sys:String>
  <sys:String x:Key="RuntimeVirtualization">Hardware virtualization</sys:String>
  <sys:String x:Key="RuntimeGraphics">Graphics support</sys:String>
@@ -273,6 +271,9 @@
 <sys:String x:Key="K4">To macOS in full screen only</sys:String>
 <sys:String x:Key="K5">The keys that go to macOS: the Windows keys, Alt+Tab, Alt+Esc, Ctrl+Esc, PrtSc, and volume up, volume down, mute, play/pause, previous, next and stop. PrtSc becomes the macOS screenshot shortcut ⌘⇧5; macOS acts on the volume and playback keys itself, and the volume and the players of Windows are left as they are. The brightness keys stay with Windows; Ctrl+Alt+Del and Win+L are always Windows's. While macOS has the keys, Alt+Tab does not leave the VM: click another window, or press Ctrl+Alt+Enter to leave full screen.</sys:String>
 <sys:String x:Key="K6">This runtime cannot give the system keys to the VM. Update the runtime to use this.</sys:String>
+<sys:String x:Key="TrackpadTitle">Use macOS trackpad gestures while the VM window has focus</sys:String>
+<sys:String x:Key="TrackpadDetail">Requires a Precision Touchpad and Windows 11 with gesture routing support. Configure gestures with two or more fingers in System Settings → Trackpad in macOS. One-finger pointing and clicks stay the same. Switching windows returns gestures to Windows.</sys:String>
+<sys:String x:Key="TrackpadUnavailable">Update the runtime to use trackpad gestures.</sys:String>
 <sys:String x:Key="A1">SOUND</sys:String>
 <sys:String x:Key="A2">Give the VM this PC's microphone</sys:String>
 <sys:String x:Key="A3">When on, macOS records from Windows' default recording device; when off, macOS records silence. Each app in macOS still asks for microphone access the first time it records. Where Windows has no recording device or no output device, the VM starts as usual and records silence.</sys:String>

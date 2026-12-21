@@ -95,6 +95,9 @@ internal static class Program
             var save=Descendants(w).OfType<Button>().Single(b=>Equals(b.Content,"保存显示设置")); save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
             Check(VmConfig.Load(config.ConfigPath).Resolution=="2560x1440","display save accepts tested 1440p through actual button handler");
             Check(!((CheckBox)w.FindName("FreePointer")).IsEnabled,"unsupported free pointer disabled");
+            var trackpad = (CheckBox)w.FindName("TrackpadGestures");
+            Check(!trackpad.IsEnabled && trackpad.IsChecked == false && ((TextBlock)w.FindName("TrackpadHint")).Text.Contains("更新运行组件"), "an older runtime leaves trackpad gestures disabled with an update hint");
+            Check(!VmConfig.Load(config.ConfigPath).Data.ContainsKey("trackpad_gestures"), "saving display settings with an old runtime does not opt the VM out");
             var systemKeys=(ComboBox)w.FindName("SystemKeys");
             Check(!systemKeys.IsEnabled && Equals(systemKeys.SelectedValue,"host") && ((TextBlock)w.FindName("SystemKeysHint")).Text.Contains("更新运行组件"),"system keys stay Windows's and cannot be changed for a runtime without them");
             Check(((CheckBox)w.FindName("Microphone")).IsChecked==false && !VmConfig.Load(config.ConfigPath).Data.ContainsKey("microphone"),"the microphone is off unless asked for, and saving display settings writes no key for it");
@@ -167,6 +170,44 @@ internal static class Program
             Check(model.Details.Contains("resolution=2560x1440")&&model.Details.Contains("memory-backend-ram,id=ram,size=32768M,share=on")&&model.Details.Contains("<redacted>"),"UI preview shows the edited resolution and the shared RAM backend, and redacts the key");
             var wizard = new RecoveryWindow(model.Engine,null) { Owner=w }; wizard.Show(); Pump(); Shot(wizard,Path.Combine(output,"recovery-wizard.png")); wizard.Close();
             w.Close();
+            JsonFiles.Write(Path.Combine(fixture, "weims-runtime.json"), new { format = 1, capabilities = new[] { "trackpad-gestures" }, qemu_bytes = new FileInfo(model.Engine.Qemu).Length });
+            var padModel = new MainViewModel(Path.Combine(fixture, "trackpad-preferences"), null);
+            padModel.Engine.Qemu = model.Engine.Qemu; padModel.Engine.Bios = fixture; padModel.Engine.RuntimeBin = fixture;
+            padModel.Add(config.ConfigPath); padModel.Page = 2; padModel.CanEdit = true;
+            var padWindow = new MainWindow(padModel, detectOnLoad: false); padWindow.Show(); Pump();
+            var gestures = (CheckBox)padWindow.FindName("TrackpadGestures");
+            Check(gestures.IsEnabled && gestures.IsChecked == true && ((TextBlock)padWindow.FindName("TrackpadHint")).Text.Contains("精确式触控板"), "the new runtime defaults to gestures independently of free pointer");
+            gestures.BringIntoView(); Pump();
+            Shot(padWindow, Path.Combine(output, "zh-trackpad.png"));
+            var qemuPath = (TextBox)padWindow.FindName("QemuPath");
+            var oldRuntime = Directory.CreateDirectory(Path.Combine(fixture, "older-runtime")).FullName;
+            var oldQemu = Touch(Path.Combine(oldRuntime, "qemu-system-x86_64.exe"));
+            Touch(Path.Combine(oldRuntime, "qemu-img.exe")); Touch(Path.Combine(oldRuntime, "reims-vgpu-compile.exe"));
+            void EditQemu(string path, bool supported, bool enabled)
+            {
+                padModel.Page = 5; Pump();
+                qemuPath.SetCurrentValue(TextBox.TextProperty, path); Pump();
+                padModel.Page = 2; Pump();
+                var plan = LaunchPlan.Build(padModel.Selected!, padModel.Engine, fixture, new string('x', 64), "preview", false, false);
+                Check(padModel.Engine.Qemu == path && gestures.IsEnabled == supported && gestures.IsChecked == enabled &&
+                    plan.Preview.Contains("usb-weims-trackpad") == enabled, $"manual QEMU path updates the switch and preview (supported={supported}, enabled={enabled})");
+            }
+            EditQemu(oldQemu, false, false);
+            EditQemu(model.Engine.Qemu, true, true);
+            Check(!padModel.Selected!.Data.ContainsKey("trackpad_gestures"), "editing the runtime path preserves the implicit default");
+            var savePad = Descendants(padWindow).OfType<Button>().Single(b => Equals(b.Content, "保存显示设置"));
+            gestures.SetCurrentValue(CheckBox.IsCheckedProperty, false);
+            EditQemu(oldQemu, false, false);
+            EditQemu(model.Engine.Qemu, true, false);
+            savePad.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
+            Check(!VmConfig.Load(config.ConfigPath).TrackpadGestures, "saving display settings remembers an explicit opt-out");
+            gestures.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+            savePad.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
+            Check(VmConfig.Load(config.ConfigPath).TrackpadGestures, "turning gestures back on persists in display settings");
+            padModel.Page = 6; Pump();
+            Descendants(padWindow).OfType<Button>().Single(b => Equals(b.Content, "预览启动参数")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
+            Check(padModel.Details.Contains("usb-weims-trackpad,id=trackpad,bus=xhci.0,port=8"), "the UI preview includes a dedicated trackpad");
+            padWindow.Close();
             Text.Chinese = false;
             app.Resources.MergedDictionaries[0] = new ResourceDictionary { Source = new Uri("/Weims.Manager;component/Strings/en.xaml", UriKind.Relative) };
             var enModel = new MainViewModel(Path.Combine(fixture,"english-preferences"), null);

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-param([string]$DotNet='dotnet', [switch]$SelfContained, [string]$OutputDirectory='')
+param([string]$DotNet='dotnet', [switch]$SelfContained, [string]$OutputDirectory='', [string]$RuntimeArchive='')
 $ErrorActionPreference='Stop'
 $out=if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $PSScriptRoot 'artifacts/Weims-Manager' }
 $mode=if ($SelfContained) { 'true' } else { 'false' }
@@ -47,7 +47,24 @@ Copy-Item -LiteralPath "$root/NOTICE.md" -Destination "$out/NOTICE.md"
 Copy-Item -LiteralPath "$PSScriptRoot/README.zh-CN.md" -Destination "$out/使用说明.md"
 Copy-Item -LiteralPath "$PSScriptRoot/README.md" -Destination "$out/README.md"
 Copy-Item -LiteralPath "$PSScriptRoot/README.ja.md" -Destination "$out/README.ja.md"
-Get-ChildItem "$root/docs/release-1.4.0*.md" | Copy-Item -Destination $out
+Get-ChildItem "$root/docs/release-1.5.0*.md" | Copy-Item -Destination $out
+# For local testing before a runtime release. Only the output catalog refers to the bundled ZIP.
+if ($RuntimeArchive) {
+    $archive = Get-Item -LiteralPath $RuntimeArchive
+    if ($archive.PSIsContainer -or $archive.Name -cnotmatch '^(weims-runtime-[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.]+)?)-win-x64\.zip$') { throw 'Expected a ZIP from package-runtime.py' }
+    $version = $Matches[1]
+    $catalogPath = Join-Path $out 'runtime-catalog.json'
+    $catalog = Get-Content -Raw -LiteralPath $catalogPath | ConvertFrom-Json
+    $catalog.Runtime = [ordered]@{
+        Version = $version
+        Url = 'bundled:runtime'
+        Sha256 = (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        MaxBytes = $archive.Length
+        Required = $false
+    }
+    Copy-Item -LiteralPath $archive.FullName -Destination $out
+    $catalog | ConvertTo-Json | Set-Content -LiteralPath $catalogPath -Encoding utf8NoBOM
+}
 if ($SelfContained) {
     $cacheLine = (& $DotNet nuget locals global-packages --list --force-english-output | Select-Object -First 1)
     $cache = $cacheLine -replace '^global-packages:\s*', ''

@@ -44,11 +44,18 @@ if (!seen.RuntimeOutdated) throw new Exception("A managed runtime of another ver
 if (seen.RuntimeUpdateRequired != catalog.Runtime.Required) throw new Exception("An outdated managed runtime must be replaced exactly when the catalog says so.");
 if (!ReferenceEquals(outdated, await EnvironmentSetup.Ensure(outdated, data, new Progress<string>(), timeout.Token))) throw new Exception("Starting a VM should keep a working runtime, outdated or not.");
 using var stop = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
-var steps = new StopAtDownload(stop, catalog.Runtime.Version); bool replaced = false;
+var steps = new StopAtPackage(stop, catalog.Runtime.Version); bool replaced = false;
 try { await EnvironmentSetup.Ensure(outdated, data, steps, stop.Token, replaceOutdated: true); replaced = true; } catch (OperationCanceledException) { }
 if (replaced || !steps.Reached || Directory.GetDirectories(Path.Combine(data, "runtimes")).Length != 1 || !File.Exists(outdated.Qemu))
-    throw new Exception("An outdated managed runtime should go on to the catalog's download, and stay in place when that is cancelled.");
-Console.WriteLine("PASS outdated managed runtime is reported, goes on to the catalog's download, and stays when that is cancelled");
+    throw new Exception("An outdated managed runtime should be preserved when preparing its replacement is cancelled.");
+Console.WriteLine("PASS the outdated runtime remains available when its replacement is cancelled");
+if (catalog.Runtime.Url == "bundled:runtime")
+{
+    var updated = await EnvironmentSetup.Ensure(outdated, data, new Progress<string>(Console.WriteLine), timeout.Token, replaceOutdated: true);
+    if (updated.Qemu == outdated.Qemu || !File.Exists(outdated.Qemu) || !updated.SupportsTrackpadGestures || EnvironmentSetup.RuntimeOutdated(updated, data))
+        throw new Exception("The bundled runtime must provide gestures, become current and leave the former installation intact.");
+    Console.WriteLine("PASS bundled runtime replaces an old managed runtime offline and enables gestures");
+}
 // --old-runtime FOLDER: a runtime of 1.2.0-pre.1 or earlier in a place of the user's own choosing must be reported as
 // one that has to be replaced, although such a place is never called outdated.
 int oldAt = Array.IndexOf(args, "--old-runtime");
@@ -61,14 +68,15 @@ if (oldAt >= 0)
     if (await EnvironmentSetup.RuntimeIncompatible(outdated, timeout.Token)) throw new Exception("The current runtime must not be called incompatible.");
     Console.WriteLine("PASS a runtime of 1.2.0-pre.1 or earlier in a folder of the user's own is reported as a required update");
 }
-// A download that fails says which package and from where.
+// Test the network error path with a mock, even for a build with a bundled runtime.
+var remote = catalog.Runtime.Url == "bundled:runtime" ? catalog.Runtime with { Url = "https://github.com/test/runtime.zip" } : catalog.Runtime;
 try
 {
     using var missing = new HttpClient(new Answer(System.Net.HttpStatusCode.NotFound));
-    await EnvironmentSetup.InstallPackage(catalog.Runtime, Path.Combine(test, "missing"), new Progress<string>(), timeout.Token, missing);
+    await EnvironmentSetup.InstallPackage(remote, Path.Combine(test, "missing"), new Progress<string>(), timeout.Token, missing);
     throw new Exception("A missing package must not install.");
 }
-catch (IOException e) when (e.Message.Contains(catalog.Runtime.Version) && e.Message.Contains("404") && e.Message.Contains(catalog.Runtime.Url)) { Console.WriteLine("PASS a package missing from the release page is reported with its name and address"); }
+catch (IOException e) when (e.Message.Contains(remote.Version) && e.Message.Contains("404") && e.Message.Contains(remote.Url)) { Console.WriteLine("PASS a package missing from the release page is reported with its name and address"); }
 if (Directory.Exists(Path.Combine(test, "missing")) && Directory.GetFileSystemEntries(Path.Combine(test, "missing")).Length != 0) throw new Exception("A failed download must leave nothing behind.");
 if (args.Contains("--powershell"))
 {
@@ -90,13 +98,13 @@ sealed class Answer(System.Net.HttpStatusCode status) : HttpMessageHandler
 {
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) => Task.FromResult(new HttpResponseMessage(status));
 }
-// Cancels at the step that would download the runtime, before any request is sent.
-sealed class StopAtDownload(CancellationTokenSource stop, string version) : IProgress<string>
+// Cancel before the runtime is read from the installation folder or requested from GitHub.
+sealed class StopAtPackage(CancellationTokenSource stop, string version) : IProgress<string>
 {
     public bool Reached;
     public void Report(string value)
     {
         Console.WriteLine(value);
-        if (value.EndsWith(version) && (value.StartsWith("Downloading ") || value.StartsWith("下载 "))) { Reached = true; stop.Cancel(); }
+        if (value.EndsWith(version, StringComparison.Ordinal)) { Reached = true; stop.Cancel(); }
     }
 }

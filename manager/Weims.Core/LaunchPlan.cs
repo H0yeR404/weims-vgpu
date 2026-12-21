@@ -30,6 +30,9 @@ public sealed record LaunchPlan(List<string> Arguments, Dictionary<string, strin
         // There is no -no-shutdown: QEMU exits when the guest powers off. With it, QEMU stayed behind as a
         // black window that kept the VM locked and its forwarded port taken until someone closed it.
         var qmpSocket = QmpEndpoint.PathFor(name);
+        // Port 8 is USB 2 only. Keep the seven existing ports and the USB 3 numbering,
+        // and stay within macOS's 15 logical ports per controller.
+        bool trackpad = c.TrackpadGestures && engine.SupportsTrackpadGestures;
         var a = new List<string> {
             "-L", engine.Bios, "-name", name, "-machine", "q35,memory-backend=ram,max-ram-below-4g=1G",
             "-object", $"memory-backend-ram,id=ram,size={c.MemoryMiB}M,share=on", "-accel", "whpx", "-m", $"{c.MemoryMiB}M",
@@ -42,7 +45,7 @@ public sealed record LaunchPlan(List<string> Arguments, Dictionary<string, strin
             "-drive", $"id=disk,if=none,format=qcow2,file={Q(c.Disk)}", "-device", "ide-hd,bus=sata.3,drive=disk,rotation_rate=1",
             "-netdev", $"user,id=net0,ipv6=off,hostfwd=tcp:127.0.0.1:{c.SshPort}-:22", "-device", $"virtio-net-pci,netdev=net0,id=net0,mac={c.Mac},addr=0x3",
             "-vga", "none", "-device", $"reims-graphics-pci,id=gfx,bus=pcie.0,addr=0x4,romfile={Q(c.Rom)},resolution={c.Resolution}",
-            "-device", "qemu-xhci,id=xhci,addr=0x5,conditional-intr-mapping=on,p2=7,p3=7", "-device", "usb-kbd,id=kbd,bus=xhci.0", "-device", "usb-tablet,id=tablet,bus=xhci.0",
+            "-device", $"qemu-xhci,id=xhci,addr=0x5,conditional-intr-mapping=on,p2={(trackpad ? 8 : 7)},p3=7", "-device", "usb-kbd,id=kbd,bus=xhci.0", "-device", "usb-tablet,id=tablet,bus=xhci.0",
             // DirectSound ends QEMU at its start where Windows has no output device. Unless the VM is given
             // the microphone, the guest's input records silence, from an audiodev of its own.
             "-audiodev", (output ? "dsound" : "none") + ",id=snd0", "-audiodev", "none,id=sndin",
@@ -53,6 +56,8 @@ public sealed record LaunchPlan(List<string> Arguments, Dictionary<string, strin
             "-qmp", $"unix:{Q(qmpSocket)},server=on,wait=off"
         };
         if (c.RecoveryAttached) a.AddRange(new[] { "-drive", $"id=recovery,if=none,format=raw,snapshot=on,file={Q(c.Recovery)}", "-device", "ide-hd,bus=sata.4,drive=recovery" });
+        if (trackpad)
+            a.InsertRange(a.IndexOf("usb-tablet,id=tablet,bus=xhci.0") + 1, new[] { "-device", "usb-weims-trackpad,id=trackpad,bus=xhci.0,port=8" });
         // A VM that is given the system keys gets the media keys among them on a consumer control: macOS acts
         // on a USB keyboard's own mute usage and on neither of its volume usages, and the keyboard has none for
         // the playback keys. A VM that is not given them starts with the devices it had before.

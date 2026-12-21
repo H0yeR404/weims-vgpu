@@ -34,7 +34,11 @@ public partial class MainWindow : Window
         timer.Tick += async (_, _) => { if (refreshing || vm.Busy) return; refreshing = true; try { await vm.Refresh(); } finally { refreshing = false; Pace(); } };
         Closed += (_, _) => { timer.Stop(); updateTimer.Stop(); closing.Cancel(); setupCancellation?.Cancel(); updateCancellation?.Cancel(); };
         RefreshUpdateText(); RefreshRuntimeSummary();
-        vm.Engine.PropertyChanged += (_, _) => { environmentReport = null; RefreshRuntimeSummary(); };
+        vm.Engine.PropertyChanged += (_, e) =>
+        {
+            environmentReport = null; RefreshRuntimeSummary();
+            if (e.PropertyName == nameof(EngineSettings.Qemu)) UpdateTrackpadCapability();
+        };
         StartMonitor(detectOnLoad);
         StartUsb(detectOnLoad);
         // The picture fills the window to its rounded corners, square when maximised.
@@ -64,9 +68,19 @@ public partial class MainWindow : Window
         return false;
     }
     void EnsureValidFields() { if (HasErrors(this)) throw new InvalidDataException(Text.Get("请修正红框中的输入；端口必须是整数。", "Correct the highlighted fields; ports must be integers.", "強調表示された項目を修正してください。ポートは整数で指定する必要があります。")); }
+    void UpdateTrackpadCapability()
+    {
+        // An old runtime shows an unchecked switch without writing false into the VM's preferences.
+        bool trackpad = vm.Engine.SupportsTrackpadGestures;
+        TrackpadGestures.IsEnabled = trackpad;
+        if (trackpad) TrackpadGestures.SetBinding(CheckBox.IsCheckedProperty, "Selected.TrackpadGestures");
+        else TrackpadGestures.ClearValue(CheckBox.IsCheckedProperty);
+        TrackpadHint.SetResourceReference(TextBlock.TextProperty, trackpad ? "TrackpadDetail" : "TrackpadUnavailable");
+    }
     void UpdateCapability()
     {
         FreePointer.IsEnabled = vm.Engine.SupportsFreePointer;
+        UpdateTrackpadCapability();
         SystemKeys.IsEnabled = vm.Engine.SupportsSystemKeys;
         SystemKeysHint.SetResourceReference(TextBlock.TextProperty, SystemKeys.IsEnabled ? "K5" : "K6");
         FullScreenButton.Visibility = vm.Engine.SupportsFullScreen ? Visibility.Visible : Visibility.Collapsed;

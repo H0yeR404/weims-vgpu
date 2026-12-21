@@ -234,6 +234,17 @@ try
         var (_, refused) = await AskToPair(probe, fp, "mallory");
         Check(refused is { Type: "error" } && refused.Text("code") == "pair" && await Closed(probe), "pairing is refused while no pairing window is open");
 
+        var zoneId = Guid.NewGuid().ToString("D");
+        var zoneRequest = new JsonObject { ["type"] = "time_zone_request", ["id"] = zoneId };
+        using (var early = await Tls(port, fp))
+        {
+            var offered = await Hello(early, 1, "time-zone");
+            Check(offered.Header["capabilities"]!.AsArray().SingleOrDefault()?.GetValue<string>() == "time-zone"
+                && !offered.Header.ContainsKey("iana"), "the time zone capability can be negotiated without disclosing the host zone");
+            var answer = await Exchange(early, zoneRequest);
+            Check(answer.Type == "error" && answer.Text("code") == "protocol" && !answer.Header.ContainsKey("iana"), "the host time zone cannot be queried before authentication");
+        }
+
         using (var bad = await Tls(port, fp))
         {
             await Hello(bad);
@@ -278,15 +289,27 @@ try
         Check((await Exchange(alice, new JsonObject { ["type"] = "auth", ["token"] = token })).Type == "ok", "the token from pairing authenticates the helper");
         Check(await Eventually(() => status.Read(s => s.HelperUser) == "alice" && connected.Count == 1) && connected.SequenceEqual(new[] { "alice" }) && status.Read(s => s.PairedUsers).SequenceEqual(new[] { "alice" }), "a paired helper is connected and shown in the status");
         Check((await Exchange(alice, new JsonObject { ["type"] = "ping" })).Type == "pong", "ping is answered");
+        await Frames.Write(alice, zoneRequest, default, default);
+        Check((await Exchange(alice, new JsonObject { ["type"] = "ping" })).Type == "pong", "the broker ignores time zone requests without the negotiated capability");
         await Frames.Write(alice, new JsonObject { ["type"] = "clipboard", ["kind"] = "text" }, Encoding.UTF8.GetBytes("hi"), default);
         await Frames.Write(alice, new JsonObject { ["type"] = "from-the-future" }, default, default);
         Check(await Eventually(() => received.Count == 2) && received[0].User == "alice" && Encoding.UTF8.GetString(received[0].Frame.Body.Span) == "hi", "frames from an authenticated helper are delivered, unknown types included");
 
-        using var second = await Tls(port, fp); await Hello(second, 1, "clipboard-text");
+        using var second = await Tls(port, fp); await Hello(second, 1, "clipboard-text", "time-zone");
         var ok = await Exchange(second, new JsonObject { ["type"] = "auth", ["token"] = token });
         Check(ok.Type == "ok" && ok.Text("user") == "alice", "the stored token authenticates a later connection");
         Check(await Closed(alice) && await Eventually(() => disconnected.Count == 1), "a newer connection replaces the older one");
         Check(await Eventually(() => connected.Count == 2) && status.Read(s => s.HelperUser) == "alice", "status still shows the helper after the replacement");
+        Check(!ok.Header.ContainsKey("iana") && (await Exchange(second, new JsonObject { ["type"] = "ping" })).Type == "pong",
+            "authentication alone sends no time zone");
+        await Frames.Write(second, new JsonObject { ["type"] = "time_zone_request", ["id"] = "invalid" }, default, default);
+        await Frames.Write(second, zoneRequest, new byte[] { 1 }, default);
+        Check((await Exchange(second, new JsonObject { ["type"] = "ping" })).Type == "pong", "time zone queries need a request ID and no body");
+        var zone = await Exchange(second, zoneRequest).WaitAsync(TimeSpan.FromSeconds(5));
+        TimeZoneInfo.TryConvertWindowsIdToIanaId(TimeZoneInfo.Local.Id, out var expectedZone);
+        Check(zone.Type == "time_zone" && zone.Text("id") == zoneId && zone.Header.Count == 3 && zone.Header.ContainsKey("iana")
+            && zone.Text("iana") == expectedZone && zone.Body.IsEmpty, "the reply carries just the matching request ID and the host's IANA ID or null");
+        Check(received.Count == 2, "time zone requests stay out of the clipboard channel");
 
         pairing.Open();
         using (var mallory = await Tls(port, fp))
