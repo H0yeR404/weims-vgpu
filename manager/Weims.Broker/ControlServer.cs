@@ -49,7 +49,8 @@ public sealed class HelperSession(Stream stream, string user, string version, IR
 /// </summary>
 public sealed class ControlServer
 {
-    public static readonly string[] Capabilities = ["clipboard-text", HelperUpdate.Capability, ShareServer.Capability, FileTransfer.Capability];
+    const string TimeZoneCapability = "time-zone";
+    public static readonly string[] Capabilities = ["clipboard-text", HelperUpdate.Capability, ShareServer.Capability, FileTransfer.Capability, TimeZoneCapability];
     public const int ProtocolVersion = 1;
     public TimeSpan HandshakeTimeout { get; init; } = TimeSpan.FromSeconds(10);
     public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(45);
@@ -148,6 +149,12 @@ public sealed class ControlServer
                 idle.CancelAfter(IdleTimeout);
                 var frame = await Frames.Read(tls, FrameLimit, idle.Token);
                 if (frame.Type == "ping") await session.Send(new JsonObject { ["type"] = "pong" });
+                else if (frame.Type == "time_zone_request")
+                {
+                    if (session.Capabilities.Contains(TimeZoneCapability) && frame.Body.IsEmpty
+                        && frame.Text("id") is { Length: 36 } id && Guid.TryParseExact(id, "D", out _))
+                        await session.Send(new JsonObject { ["type"] = "time_zone", ["id"] = id, ["iana"] = CurrentTimeZone() });
+                }
                 // The helper has unmounted the install volume; Manager may now unplug it (the broker never talks to QMP).
                 else if (frame.Type == "install_media") { if (frame.Flag("ejected")) { status.Update(s => s.InstallMediaEjected = true); log("the guest ejected the install volume"); } }
                 else Received?.Invoke(session, frame);
@@ -168,6 +175,14 @@ public sealed class ControlServer
                 log($"helper disconnected: user={session.User}");
             }
         }
+    }
+
+    // Queried only on a click in the guest. Windows may have changed zones since this broker started.
+    // Without ICU or a matching Windows ID, leave the choice to the guest; today's offset would lose DST.
+    static string? CurrentTimeZone()
+    {
+        TimeZoneInfo.ClearCachedData();
+        return TimeZoneInfo.TryConvertWindowsIdToIanaId(TimeZoneInfo.Local.Id, out var id) ? id : null;
     }
 
     /// <summary>TLS, version exchange, then a token or a request to pair. Returns null when there is no session to run.</summary>

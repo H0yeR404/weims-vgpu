@@ -33,6 +33,21 @@ On the second test overlay, the same AppKit view saw up to five active touches a
 
 A foreground check on Windows detected six two-finger button presses and six releases. This clickpad reports a mechanical button and no pressure axis. The third build maps a closed switch to normal click pressure and restores resting pressure on release. On the third overlay, pressing with two fingers opened Finder's context menu exactly once on button down. Tapping, scrolling and Mission Control still worked. A two-finger swipe from the right edge opened Notification Center, and a three-finger horizontal swipe switched desktops. Force Touch, haptic feedback, other touchpad models, App Exposé and three-finger drag were outside this test.
 
+## Guest Tools 0.4.0 time zone selection ([#19](https://github.com/H0yeR404/weims-vgpu/issues/19)), 2026-12-21
+
+- **Windows broker.** All 344 checks passed with default globalization and again with NLS forced. TLS tests cover authentication, capability negotiation, malformed queries and matching replies. Connecting alone sent no time zone. When the Windows ID had no IANA mapping, the reply carried a null value.
+- **macOS 26.7.2.** Apple Swift 6.4.2 passed 33 checks covering zone names, daylight saving time, fractional offsets, search and stale replies. An offscreen AppKit test with a simulated host passed 19 checks in each of Chinese, English and Japanese. It checked the default choice, offline and same-zone results, manual search, previews and window margins. The test compiled the authorization script without executing it.
+- **Installation.** The signed 0.4.0 archive satisfied the installed 0.3.2 app's signing requirement. Installing from the extracted archive kept the pairing, restored both shared folders and left `Australia/Melbourne` in effect. The same six app files were present in the install disk, update archive and DMG. The packaged broker sent the 832,000-byte archive through an in-memory test stream in one update frame. The received archive matched its advertised SHA-256.
+- **Time zone changes.** In the menu bar test, applying the Windows time zone changed `/etc/localtime` to `Asia/Shanghai` and the offset to UTC+08:00. Choosing Melbourne manually restored `Australia/Melbourne` and UTC+11:00. The guest sampled the zone every three seconds for five minutes and recorded only these two changes.
+
+The original report did not specify how macOS selected the US time zone. The test guest started in Australia. This run did not test automatic update delivery over the broker, a guest reboot or location-based time zone changes.
+
+### Review fixes tested offline, 2026-12-21
+
+Run the Foundation checks from `guest-tools` with the command in [Tests/main.swift](../guest-tools/Tests/main.swift). All 70 passed with Swift 6.4.3 on Linux. The offset tests compare the entire result set with Foundation at a fixed date. Local child processes simulate success, cancellation, timeout, a pipe left open, a late exit after closing and a failed launch. No command changes a time zone.
+
+The helper and both test programs cross-compiled for x86_64 macOS 13. [Tests/panel.swift](../guest-tools/Tests/panel.swift) includes the commands for an offscreen AppKit check in all three languages on macOS. The revised panel and administrator prompt have not run on macOS. The signed 0.4.0 files in `prebuilt` are still the earlier build described above.
+
 ## Manager 1.4.0: disks for the VM, icons for Light and Dark, 2026-12-10
 
 Manager only; the runtime is the 1.3.0 build, unchanged. Everything in 1.4.0-pre.1 (below) is in this release; what follows is what was added and tested since.

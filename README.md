@@ -129,6 +129,12 @@ Guest Tools shares the clipboard between Windows and macOS while the VM's window
 
 Copy on one side, paste on the other. Text up to 4 MiB is carried, and what a password manager marks as sensitive stays out of the clipboard history on the other side. A newer Manager updates Guest Tools in macOS by itself. To remove it, run **Uninstall Weims Guest Tools.command** from the install disk. The CLI has the same functions: `tools-enable`, `tools-install`, `tools-status`.
 
+### Set the macOS time zone
+
+In the macOS menu bar, open **Weims Guest Tools → Time Zone…** (Guest Tools 0.4.0 or later). The current macOS time zone stays in effect until you choose a different one and click **Apply**. Approve the change in macOS with an administrator account.
+
+**Use Windows time zone** reads the host's time zone once from a connected Manager that supports it. **Choose manually** also works offline. Search by city, time zone name (such as `Asia/Shanghai`) or UTC offset. Guest Tools does not change the time zone again at login or on reconnect. If macOS switches back, turn off automatic time zone selection in **System Settings → General → Date & Time**. You can leave automatic date and time on.
+
 ### Copying and pasting files
 
 Copy files or folders in Explorer, click into the VM's window and paste in Finder. Or copy in Finder, switch to Windows and paste in Explorer. **Copy and paste files between Windows and macOS** under Guest Tools switches this on and off; it is on unless you switch it off, and works while the clipboard is shared.
