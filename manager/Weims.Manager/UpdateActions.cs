@@ -31,7 +31,7 @@ public partial class MainWindow
             "current" => Text.Get("当前没有更新的兼容版本。", "No newer compatible release is available.", "互換性のある新しいリリースはありません。"),
             "available" => Text.Get("可用更新：", "Update available: ", "利用可能なアップデート：") + update?.Tag,
             "downloading" => Text.Get("正在下载并校验更新…", "Downloading and verifying update…", "アップデートをダウンロードして検証しています…"),
-            "ready" => Text.Get("更新已下载并校验。关闭所有 QEMU 虚拟机和其他管理器窗口后，点击一键更新继续安装。", "Update downloaded and verified. Close all QEMU VMs and other Manager windows, then click Update now to install.", "アップデートをダウンロードして検証しました。すべての QEMU VM とほかのマネージャーのウィンドウを閉じてから、「今すぐアップデート」をクリックしてインストールしてください。"),
+            "ready" => Text.Get("更新已下载并校验。关闭所有 QEMU 虚拟机并从系统托盘退出其他管理器后，点击一键更新继续安装。", "Update downloaded and verified. Shut down all QEMU VMs and exit other Managers from the system tray, then click Update now to install.", "アップデートをダウンロードして検証しました。すべての QEMU VM をシステム終了し、通知領域からほかのマネージャーを終了してから、「今すぐアップデート」をクリックしてインストールしてください。"),
             "cancelled" => Text.Get("已取消，可以重试。", "Cancelled. You can retry.", "キャンセルしました。再試行できます。"),
             "failed" => Text.Get("更新未完成，请检查下方错误后重试。", "Update incomplete. Review the error below and retry.", "アップデートが完了していません。下のエラーを確認して再試行してください。"),
             _ => Text.Get("点击检查更新以连接 GitHub。", "Click Check for updates to connect to GitHub.", "「アップデートを確認」をクリックすると GitHub に接続します。")
@@ -157,7 +157,7 @@ public partial class MainWindow
             if (!child.HasExited) { child.Kill(); await child.WaitForExitAsync(); }
             throw;
         }
-        Application.Current.Shutdown();
+        ExitManager();
     }
     void CancelUpdate(object sender, RoutedEventArgs e) => updateCancellation?.Cancel();
 
@@ -211,7 +211,7 @@ public partial class MainWindow
         if (!ConfirmDialog.Ask(this, Text.Get("安装更早的版本", "Install an earlier version", "以前のバージョンをインストール"), body, Text.Get("安装", "Install", "インストール"), Text.Get("取消", "Cancel", "キャンセル"), ConfirmDialog.Kind.Question)) return;
         await UpdateWork(async token =>
         {
-            if (!await ReadyToInstall()) throw new InvalidOperationException(Text.Get("请先关闭所有虚拟机和其他管理器窗口。", "Shut down all VMs and close other Manager windows first.", "先にすべての VM をシステム終了し、ほかのマネージャーのウィンドウを閉じてください。"));
+            if (!await ReadyToInstall()) throw new InvalidOperationException(Text.Get("请先关闭所有虚拟机，并从系统托盘退出其他管理器。", "Shut down all VMs and exit other Managers from the system tray first.", "先にすべての VM をシステム終了し、通知領域からほかのマネージャーを終了してください。"));
             OlderStatus.Text = Text.Get("正在下载并校验…", "Downloading and verifying…", "ダウンロードして検証しています…"); UpdateProgress.Value = 0;
             using var service = new ManagerUpdates();
             string installer = await service.Download(release, Path.Combine(vm.DataDirectory, "updates"), new Progress<double>(p => UpdateProgress.Value = p), token);

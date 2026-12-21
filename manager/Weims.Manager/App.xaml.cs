@@ -47,6 +47,7 @@ public partial class App : Application
         string language = File.Exists(languageFile) ? File.ReadAllText(languageFile).Trim() : "en";
         ApplyLanguage(language);
         var window = new MainWindow(new MainViewModel(data, repo)); MainWindow = window; window.Show();
+        window.EnableTray();
         // A reinstall puts the light icon back on the shortcuts; once the window is up, match them to the appearance.
         Dispatcher.BeginInvoke(SyncShortcutIcons, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }
@@ -104,6 +105,7 @@ public partial class App : Application
         else Backdrop.Use(wallpaper, palette["Veil"] as LinearGradientBrush, wallpaperKey);
         // The windows' icon (title bar, taskbar, Alt+Tab) is the appearance's: windows take it as {DynamicResource AppIcon}.
         Resources["AppIcon"] = AppIcon(IconFile);
+        Resources["MenuHighlightText"] = SystemParameters.HighContrast ? SystemColors.HighlightTextBrush : Resources["Ink"];
         foreach (Window window in Windows) ApplyTitleBar(window);
     }
     // BitmapFrame of the whole .ico, so that Windows picks the right size for each place.

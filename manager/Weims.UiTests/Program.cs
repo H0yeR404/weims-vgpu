@@ -21,6 +21,7 @@ internal static class Program
         var output = Path.GetFullPath(args.FirstOrDefault() ?? "ui-evidence"); Directory.CreateDirectory(output);
         var fixture = Path.Combine(output, "fixture"); Directory.CreateDirectory(fixture);
         var app = new App { CreateStartupWindow = false, ShutdownMode = ShutdownMode.OnExplicitShutdown }; app.InitializeComponent();
+        if (args.Contains("--tray")) return TrayCheck(app, output, fixture);
         try
         {
             string Touch(string name) { var p = Path.Combine(fixture, name); File.WriteAllText(p,"fixture"); return p; }
@@ -34,6 +35,8 @@ internal static class Program
             int checks=0;
             void Check(bool ok,string name) { if(!ok)throw new Exception(name); checks++; Console.WriteLine("PASS "+name); }
             Check(w.ActualWidth >= 960, "window loaded at supported size");
+            var trayMenu = (ContextMenu)w.Resources["TrayMenu"];
+            Check(((MenuItem)trayMenu.Items[0]).Header as string == "打开管理器" && ((MenuItem)trayMenu.Items[1]).Header as string == "退出", "Chinese tray actions");
             // With no VM imported the overview card says so in its title, shows no state, and keeps the line below.
             var emptyModel = new MainViewModel(Path.Combine(fixture,"empty-preferences"), null);
             emptyModel.Engine.Qemu=model.Engine.Qemu; emptyModel.Engine.RuntimeBin=fixture; emptyModel.Engine.Bios=fixture; emptyModel.Page=0;
@@ -464,6 +467,76 @@ internal static class Program
         }
         catch(Exception e) { File.WriteAllText(Path.Combine(output,"error.txt"),e.ToString()); Console.Error.WriteLine(e); app.Shutdown(); return 1; }
     }
+    // Opt in on a desktop with Explorer. CI may render WPF without a notification area.
+    struct IconIdentifier
+    {
+        public int Size;
+        public nint Window;
+        public uint Id;
+        public Guid Guid;
+    }
+    [System.Runtime.InteropServices.DllImport("shell32.dll")]
+    static extern int Shell_NotifyIconGetRect(in IconIdentifier icon, out System.Drawing.Rectangle bounds);
+
+    static int TrayCheck(App app, string output, string fixture)
+    {
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern nint SendMessage(nint hwnd, int msg, nint wParam, nint lParam);
+        static void Check(bool ok, string name)
+        {
+            if (!ok) throw new Exception(name);
+            Console.WriteLine("PASS " + name);
+        }
+        bool closed = false;
+        IconIdentifier icon = default;
+        app.Dispatcher.BeginInvoke(() =>
+        {
+            try
+            {
+                app.ApplyLanguage("zh-CN");
+                var window = new MainWindow(new MainViewModel(fixture, null), detectOnLoad: false);
+                window.Closed += (_, _) => closed = true;
+                window.Show(); Pump(); window.EnableTray();
+                Check(window.RefreshTray(), "registered the notification icon");
+                var hwnd = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+                icon = new() { Size = System.Runtime.InteropServices.Marshal.SizeOf<IconIdentifier>(), Window = hwnd, Id = 1, Guid = Guid.Empty };
+                void Notify(int code) { SendMessage(hwnd, 0x8000 + 41, 0, (1 << 16) | code); Pump(); }
+                ContextMenu Menu() => window.TrayMenu ?? throw new Exception("Tray menu did not open");
+                MenuItem Open() => (MenuItem)Menu().Items[0];
+                MenuItem Exit() => (MenuItem)Menu().Items[1];
+                window.CloseButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
+                Check(!window.IsVisible && !closed, "close button hides the window");
+                Check(Shell_NotifyIconGetRect(in icon, out _) >= 0, "Explorer can locate the tray icon while Manager is hidden");
+                Notify(0x007B);
+                Check(Menu().IsOpen && !window.IsVisible, "right click opens just the tray menu");
+                Shot(Menu(), Path.Combine(output, "tray-zh.png"));
+                Open().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Pump();
+                Check(window.IsVisible && !Menu().IsOpen, "Open restores the window");
+                window.WindowState = WindowState.Maximized; Pump();
+                SendMessage(hwnd, 0x0112, 0xF060, 0); Pump();
+                Check(!window.IsVisible && !closed, "system close hides the maximized window");
+                Notify(0x0400);
+                Check(window.IsVisible && window.WindowState == WindowState.Maximized, "left click restores maximized state");
+                window.WindowState = WindowState.Minimized; Pump(); Notify(0x0401);
+                Check(window.IsVisible && window.WindowState != WindowState.Minimized, "keyboard activation restores a minimized window");
+                app.ApplyLanguage("en"); app.ApplyTheme("dark"); Pump();
+                window.Close(); Pump(); Notify(0x007B);
+                Shot(Menu(), Path.Combine(output, "tray-en-dark.png"));
+                Check(Open().Header as string == "Open Manager" && Exit().Header as string == "Exit" && Menu().Foreground == app.Resources["Ink"], "English tray follows dark theme");
+                Menu().IsOpen = false; Pump();
+                app.ApplyLanguage("ja"); app.ApplyTheme("snow"); Pump(); Notify(0x007B);
+                Check(Open().Header as string == "マネージャーを開く" && Exit().Header as string == "終了" && Menu().Foreground == app.Resources["Ink"], "Japanese tray follows Snow");
+                Shot(Menu(), Path.Combine(output, "tray-ja-snow.png"));
+                Exit().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                app.Dispatcher.BeginInvoke(() => app.Shutdown(1), DispatcherPriority.ApplicationIdle);
+            }
+            catch (Exception e) { Console.Error.WriteLine(e); app.Shutdown(1); }
+        }, DispatcherPriority.ApplicationIdle);
+        int result = app.Run();
+        if (result == 0 && Shell_NotifyIconGetRect(in icon, out _) >= 0) { Console.Error.WriteLine("Tray icon survived exit"); return 1; }
+        if (result == 0 && closed) Console.WriteLine("PASS tray Exit shuts down Manager");
+        return closed ? result : 1;
+    }
     static int StartupCheck(string[] args)
     {
         var app = new App(); app.InitializeComponent();
@@ -485,7 +558,7 @@ internal static class Program
     }
     static IEnumerable<DependencyObject> Descendants(DependencyObject root) { for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++){var child=VisualTreeHelper.GetChild(root,i); yield return child; foreach(var item in Descendants(child))yield return item;} }
     static void Pump() => Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
-    static void Shot(Window w,string file)
+    static void Shot(FrameworkElement w,string file)
     {
         w.UpdateLayout(); var bitmap=new RenderTargetBitmap((int)w.ActualWidth,(int)w.ActualHeight,96,96,PixelFormats.Pbgra32); bitmap.Render(w);
         var encoder=new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap)); using var stream=File.Create(file); encoder.Save(stream);
