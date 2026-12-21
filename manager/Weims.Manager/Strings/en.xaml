@@ -273,6 +273,9 @@
 <sys:String x:Key="K4">To macOS in full screen only</sys:String>
 <sys:String x:Key="K5">The keys that go to macOS: the Windows keys, Alt+Tab, Alt+Esc, Ctrl+Esc, PrtSc, and volume up, volume down, mute, play/pause, previous, next and stop. PrtSc becomes the macOS screenshot shortcut ⌘⇧5; macOS acts on the volume and playback keys itself, and the volume and the players of Windows are left as they are. The brightness keys stay with Windows; Ctrl+Alt+Del and Win+L are always Windows's. While macOS has the keys, Alt+Tab does not leave the VM: click another window, or press Ctrl+Alt+Enter to leave full screen.</sys:String>
 <sys:String x:Key="K6">This runtime cannot give the system keys to the VM. Update the runtime to use this.</sys:String>
+<sys:String x:Key="TrackpadTitle">Use macOS trackpad gestures while the VM window has focus</sys:String>
+<sys:String x:Key="TrackpadDetail">Requires a Precision Touchpad and Windows 11 with gesture routing support. Configure gestures with two or more fingers in System Settings → Trackpad in macOS. One-finger pointing and clicks stay the same. Switching windows returns gestures to Windows.</sys:String>
+<sys:String x:Key="TrackpadUnavailable">Update the runtime to use trackpad gestures.</sys:String>
 <sys:String x:Key="A1">SOUND</sys:String>
 <sys:String x:Key="A2">Give the VM this PC's microphone</sys:String>
 <sys:String x:Key="A3">When on, macOS records from Windows' default recording device; when off, macOS records silence. Each app in macOS still asks for microphone access the first time it records. Where Windows has no recording device or no output device, the VM starts as usual and records silence.</sys:String>

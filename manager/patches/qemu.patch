@@ -503,18 +503,1423 @@ index 00000000..7b547aff
 +}
 +
 +type_init(usb_media_keys_register_types)
+diff --git a/hw/usb/dev-trackpad.c b/hw/usb/dev-trackpad.c
+new file mode 100644
+index 00000000..869898f0
+--- /dev/null
++++ b/hw/usb/dev-trackpad.c
+@@ -0,0 +1,303 @@
++/*
++ * A macOS multitouch USB device for the Windows reims display.
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include "hw/usb/usb.h"
++#include "hw/usb/hid.h"
++#include "qapi/error.h"
++#include "qemu/error-report.h"
++#include "qemu/lockable.h"
++#include "qemu/main-loop.h"
++#include "qemu/module.h"
++#include "qom/object.h"
++#include "desc.h"
++#include "trackpad-hid.h"
++#include <reims_vgpu.h>
++
++#define TYPE_USB_TRACKPAD "usb-weims-trackpad"
++OBJECT_DECLARE_SIMPLE_TYPE(USBTrackpad, USB_TRACKPAD)
++
++struct USBTrackpad {
++    USBDevice dev;
++    USBEndpoint *in;
++    QEMUBH *wake;
++    PadHid hid;
++    PadStream stream;
++    bool delivered;
++};
++
++/* One display thread and one trackpad per VM. Only that thread produces
++ * input. USB, including unplug and reset, runs under the BQL. */
++static QemuMutex pad_lock;
++static USBTrackpad *current;
++static USBTrackpad *listening;
++
++static const uint8_t surface_hid[] = {
++    9, USB_DT_HID, 0x11, 1, 0, 1, USB_DT_REPORT, sizeof(pad_surface_desc), 0,
++};
++static const uint8_t actuator_hid[] = {
++    9, USB_DT_HID, 0x11, 1, 0, 1, USB_DT_REPORT, sizeof(pad_actuator_desc), 0,
++};
++
++static const USBDescIface interfaces[] = {
++    /* Reserve interface zero for device management. No pairing interface. */
++    { .bInterfaceNumber = 0, .bInterfaceClass = 0xff },
++    {
++        .bInterfaceNumber = PAD_SURFACE,
++        .bInterfaceClass = USB_CLASS_HID,
++        .ndesc = 1,
++        .descs = (USBDescOther[]) { { .data = surface_hid } },
++        .bNumEndpoints = 1,
++        .eps = (USBDescEndpoint[]) {
++            { .bEndpointAddress = USB_DIR_IN | 1,
++              .bmAttributes = USB_ENDPOINT_XFER_INT,
++              .wMaxPacketSize = 64, .bInterval = 1 },
++        },
++    },
++    {
++        .bInterfaceNumber = PAD_ACTUATOR,
++        .bInterfaceClass = USB_CLASS_HID,
++        .ndesc = 1,
++        .descs = (USBDescOther[]) { { .data = actuator_hid } },
++        .bNumEndpoints = 2,
++        .eps = (USBDescEndpoint[]) {
++            { .bEndpointAddress = USB_DIR_IN | 2,
++              .bmAttributes = USB_ENDPOINT_XFER_INT,
++              .wMaxPacketSize = 64, .bInterval = 1 },
++            { .bEndpointAddress = USB_DIR_OUT | 2,
++              .bmAttributes = USB_ENDPOINT_XFER_INT,
++              .wMaxPacketSize = 64, .bInterval = 1 },
++        },
++    },
++};
++
++static const USBDescDevice device_desc = {
++    .bcdUSB = 0x0200,
++    .bMaxPacketSize0 = 64,
++    .bNumConfigurations = 1,
++    .confs = (USBDescConfig[]) {
++        {
++            .bNumInterfaces = ARRAY_SIZE(interfaces),
++            .bConfigurationValue = 1,
++            .bmAttributes = USB_CFG_ATT_ONE,
++            .bMaxPower = 50,
++            .nif = ARRAY_SIZE(interfaces),
++            .ifs = interfaces,
++        },
++    },
++};
++
++static const USBDescStrings strings = {
++    [1] = "Apple Inc.",
++    [2] = "Magic Trackpad",
++};
++
++static const USBDesc trackpad_desc = {
++    .id = {
++        .idVendor = 0x05ac,
++        .idProduct = 0x0265,
++        .bcdDevice = 0x0871,
++        .iManufacturer = 1,
++        .iProduct = 2,
++    },
++    .full = &device_desc,
++    .str = strings,
++};
++
++void weims_pad_submit(const PadFrame *frame, bool cancel)
++{
++    QEMU_LOCK_GUARD(&pad_lock);
++    if (listening) {
++        if (cancel) {
++            pad_cancel(&listening->stream, frame->ms);
++        } else {
++            pad_push(&listening->stream, frame);
++        }
++        qemu_bh_schedule(listening->wake);
++    }
++}
++
++static void trackpad_wake(void *opaque)
++{
++    USBTrackpad *s = opaque;
++
++    if (s->hid.mode && s->dev.configuration) {
++        usb_wakeup(s->in, 0);
++    }
++}
++
++/* Keep the normal pointer during firmware and boot. The macOS HID driver
++ * selects multitouch with feature 2. Never wait on the UI from the BQL. */
++static void trackpad_mode(USBTrackpad *s, bool enable)
++{
++    WITH_QEMU_LOCK_GUARD(&pad_lock) {
++        if (!!listening == enable) {
++            return;
++        }
++        listening = enable ? s : NULL;
++        memset(&s->stream, 0, sizeof(s->stream));
++    }
++    rvg_set_trackpad_handler(enable ? weims_pad_window : NULL);
++    s->delivered = false;
++    info_report("weims-trackpad: guest multitouch %s",
++                enable ? "enabled" : "disabled");
++}
++
++static void trackpad_reset(USBDevice *dev)
++{
++    USBTrackpad *s = USB_TRACKPAD(dev);
++
++    s->hid = (PadHid) { .selected = 0x99 };
++    trackpad_mode(s, false);
++}
++
++static void trackpad_control(USBDevice *dev, USBPacket *p, int request,
++                             int value, int index, int length, uint8_t *data)
++{
++    USBTrackpad *s = USB_TRACKPAD(dev);
++    int type = value >> 8;
++    uint8_t id = value;
++    const uint8_t *desc;
++    unsigned n;
++
++    if (usb_desc_handle_control(dev, p, request, value, index, length,
++                                data) >= 0) {
++        if (request == (DeviceOutRequest | USB_REQ_SET_CONFIGURATION)) {
++            trackpad_reset(dev);
++        }
++        return;
++    }
++    if (index != PAD_SURFACE && index != PAD_ACTUATOR) {
++        goto stall;
++    }
++    switch (request) {
++    case InterfaceRequest | USB_REQ_GET_DESCRIPTOR:
++        if (type == USB_DT_REPORT) {
++            desc = index == PAD_SURFACE ? pad_surface_desc : pad_actuator_desc;
++            n = index == PAD_SURFACE ? sizeof(pad_surface_desc) :
++                                       sizeof(pad_actuator_desc);
++        } else if (type == USB_DT_HID) {
++            desc = index == PAD_SURFACE ? surface_hid : actuator_hid;
++            n = desc[0];
++        } else {
++            goto stall;
++        }
++        p->actual_length = MIN(n, (unsigned)length);
++        memcpy(data, desc, p->actual_length);
++        return;
++    case HID_GET_REPORT:
++        if (type != 3) {
++            goto stall;
++        }
++        p->actual_length = pad_get_feature(&s->hid, index, id, data, length);
++        if (!p->actual_length) {
++            goto stall;
++        }
++        return;
++    case HID_SET_REPORT:
++        if (type == 2 && index == PAD_ACTUATOR && id == 0x53) {
++            return; /* No physical actuator. */
++        }
++        if (!dev->configuration || type != 3 ||
++            !pad_set_feature(&s->hid, index, id, data, length)) {
++            goto stall;
++        }
++        trackpad_mode(s, s->hid.mode != 0);
++        return;
++    case HID_GET_IDLE:
++        if (length) {
++            data[0] = s->hid.idle[index];
++            p->actual_length = 1;
++        }
++        return;
++    case HID_SET_IDLE:
++        s->hid.idle[index] = type;
++        return;
++    }
++stall:
++    p->status = USB_RET_STALL;
++}
++
++static void trackpad_data(USBDevice *dev, USBPacket *p)
++{
++    USBTrackpad *s = USB_TRACKPAD(dev);
++    PadReport report;
++
++    if (p->ep->nr == 2 && p->pid == USB_TOKEN_OUT) {
++        /* Acknowledge haptic commands locally. Never send them to Windows. */
++        usb_packet_skip(p, p->iov.size);
++        return;
++    }
++    if (p->pid != USB_TOKEN_IN || (p->ep->nr != 1 && p->ep->nr != 2)) {
++        p->status = USB_RET_STALL;
++        return;
++    }
++    WITH_QEMU_LOCK_GUARD(&pad_lock) {
++        if (p->ep->nr != 1 || !pad_pop(&s->stream, &report)) {
++            p->status = USB_RET_NAK;
++            return;
++        }
++    }
++    usb_packet_copy(p, report.bytes, MIN(report.len, p->iov.size));
++    if (!s->delivered && report.bytes[7] && p->actual_length == report.len) {
++        s->delivered = true;
++        info_report("weims-trackpad: guest read first contact report");
++    }
++}
++
++static void trackpad_realize(USBDevice *dev, Error **errp)
++{
++    USBTrackpad *s = USB_TRACKPAD(dev);
++
++    if (current) {
++        error_setg(errp, "only one " TYPE_USB_TRACKPAD " is supported");
++        return;
++    }
++    current = s;
++    s->wake = qemu_bh_new(trackpad_wake, s);
++    dev->usb_desc = &trackpad_desc;
++    usb_desc_init(dev);
++    s->in = usb_ep_get(dev, USB_TOKEN_IN, 1);
++    trackpad_reset(dev);
++}
++
++static void trackpad_unrealize(USBDevice *dev)
++{
++    USBTrackpad *s = USB_TRACKPAD(dev);
++
++    trackpad_reset(dev);
++    qemu_bh_delete(s->wake);
++    current = NULL;
++}
++
++static void trackpad_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    USBDeviceClass *uc = USB_DEVICE_CLASS(klass);
++
++    uc->product_desc = "Weims USB Trackpad";
++    uc->realize = trackpad_realize;
++    uc->unrealize = trackpad_unrealize;
++    uc->handle_reset = trackpad_reset;
++    uc->handle_control = trackpad_control;
++    uc->handle_data = trackpad_data;
++    uc->handle_attach = usb_desc_attach;
++    dc->desc = "Weims USB multitouch trackpad";
++    set_bit(DEVICE_CATEGORY_INPUT, dc->categories);
++}
++
++static const TypeInfo trackpad_info = {
++    .name = TYPE_USB_TRACKPAD,
++    .parent = TYPE_USB_DEVICE,
++    .instance_size = sizeof(USBTrackpad),
++    .class_init = trackpad_class_init,
++};
++
++static void trackpad_register_types(void)
++{
++    qemu_mutex_init(&pad_lock);
++    type_register_static(&trackpad_info);
++}
++
++type_init(trackpad_register_types)
 diff --git a/hw/usb/meson.build b/hw/usb/meson.build
-index 35c38370..0923bb14 100644
+index 35c38370..01f3e136 100644
 --- a/hw/usb/meson.build
 +++ b/hw/usb/meson.build
-@@ -39,6 +39,7 @@ system_ss.add(when: 'CONFIG_USB_HUB', if_true: files('dev-hub.c'))
+@@ -39,6 +39,13 @@ system_ss.add(when: 'CONFIG_USB_HUB', if_true: files('dev-hub.c'))
  system_ss.add(when: 'CONFIG_USB_HID', if_true: files('dev-hid.c'))
  system_ss.add(when: 'CONFIG_USB_TABLET_WACOM', if_true: files('dev-wacom.c'))
  system_ss.add(when: 'CONFIG_USB_TABLET_VMAPPLE', if_true: files('dev-vmapple-tablet.c'))
 +system_ss.add(when: 'CONFIG_USB_MEDIA_KEYS', if_true: files('dev-media-keys.c'))
++if host_os == 'windows' and reims_vgpu.found()
++  system_ss.add(when: ['CONFIG_USB_HID', 'CONFIG_REIMS_GRAPHICS_PCI', reims_vgpu],
++                if_true: [files('dev-trackpad.c', 'trackpad-win32.c'),
++                          cc.find_library('comctl32'), cc.find_library('hid'),
++                          cc.find_library('runtimeobject')])
++endif
  system_ss.add(when: 'CONFIG_USB_STORAGE_CORE', if_true: files('dev-storage.c'))
  system_ss.add(when: 'CONFIG_USB_STORAGE_BOT', if_true: files('dev-storage-bot.c'))
  system_ss.add(when: 'CONFIG_USB_STORAGE_CLASSIC', if_true: files('dev-storage-classic.c'))
+diff --git a/hw/usb/trackpad-hid.h b/hw/usb/trackpad-hid.h
+new file mode 100644
+index 00000000..c928c533
+--- /dev/null
++++ b/hw/usb/trackpad-hid.h
+@@ -0,0 +1,161 @@
++/*
++ * Control and interrupt reports for a USB Magic Trackpad 2.
++ * No host device identity, pairing data or physical actuator commands cross
++ * the USB boundary. See hid-magicmouse.c and bt2usb's USB protocol notes.
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#ifndef HW_USB_TRACKPAD_HID_H
++#define HW_USB_TRACKPAD_HID_H
++
++#include "trackpad.h"
++
++enum { PAD_SURFACE = 1, PAD_ACTUATOR = 2 };
++
++/* A relative mouse, digitizer and vendor multitouch collection. The mouse
++ * report carries the extended contact data after the guest selects mode 1. */
++static const uint8_t pad_surface_desc[] = {
++    0x05, 1, 0x09, 2, 0xa1, 1, 0x09, 1, 0xa1, 0, 0x85, 2,
++    0x05, 9, 0x19, 1, 0x29, 3, 0x15, 0, 0x25, 1,
++    0x75, 1, 0x95, 3, 0x81, 2, 0x75, 5, 0x95, 1, 0x81, 1,
++    0x05, 1, 0x09, 0x30, 0x09, 0x31, 0x15, 0x81, 0x25, 0x7f,
++    0x75, 8, 0x95, 2, 0x81, 6, 0x95, 4, 0x81, 1, 0xc0, 0xc0,
++    0x05, 0x0d, 0x09, 5, 0xa1, 1, 0x85, 0x3f, 0x06, 0, 0xff,
++    0x09, 0x0c, 0x15, 0, 0x26, 0xff, 0, 0x75, 8, 0x95, 16, 0x81, 0x22, 0xc0,
++    0x06, 0, 0xff, 0x09, 0x0c, 0xa1, 1, 0x85, 0x44, 0x09, 0x0c,
++    0x15, 0, 0x26, 0xff, 0, 0x75, 8, 0x96, 0x6b, 5, 0x81, 0, 0xc0,
++};
++
++static const uint8_t pad_actuator_desc[] = {
++    0x06, 0, 0xff, 0x09, 0x0d, 0xa1, 1, 0x15, 0, 0x26, 0xff, 0,
++    0x75, 8, 0x85, 0x3f, 0x09, 0x0d, 0x95, 15, 0x81, 2,
++    0x85, 0x53, 0x09, 0x0d, 0x95, 63, 0x91, 2, 0xc0,
++};
++
++/* Compound feature DB: version, then little-endian length (including
++ * the sub-report ID), ID and data. D9 describes the sensor geometry. */
++static const uint8_t pad_properties[] = {
++    1,
++    2, 0, 0xd1, 0x81,
++    15, 0, 0xd3, 1, 22, 30, 5, 21, 0, 20, 30, 98, 5, 0, 0, 1, 0,
++    16, 0, 0xd0, 2, 1, 0, 20, 1, 0, 30, 0, 2, 20, 2, 1, 14, 2, 0,
++    7, 0, 0xa1, 0, 0, 5, 0, 250, 1,
++    17, 0, 0xd9, 0xf0, 0x3c, 0, 0, 0x20, 0x2b, 0, 0,
++    0x44, 0xe3, 0x52, 0xff, 0xbd, 0x1e, 0xe4, 0x26,
++    5, 0, 0x7f, 0, 0, 0, 0,
++};
++
++typedef struct PadHid {
++    uint8_t selected, mode, config[2];
++    uint8_t actuator[4][63], sizes[4];
++    uint8_t idle[3];
++} PadHid;
++
++/* The selector response reports only the payload length. GET_REPORT
++ * itself always starts with the report ID, including on a short read. */
++static inline unsigned pad_property(uint8_t id, const uint8_t **src)
++{
++    if (id == 0xdb) {
++        *src = pad_properties;
++        return sizeof(pad_properties);
++    }
++    for (unsigned n = 1; n < sizeof(pad_properties);) {
++        unsigned size = pad_properties[n] | (pad_properties[n + 1] << 8);
++        if (pad_properties[n + 2] == id) {
++            *src = &pad_properties[n + 3];
++            return size - 1;
++        }
++        n += 2 + size;
++    }
++    return 0;
++}
++
++static inline unsigned pad_get_feature(const PadHid *h, int iface, uint8_t id,
++                                       uint8_t *data, unsigned len)
++{
++    uint8_t reply[4] = { 1 };
++    const uint8_t *src = reply;
++    unsigned n = 0;
++
++    if (!len) {
++        return 0;
++    }
++    if (iface == PAD_ACTUATOR && id >= 0x21 && id <= 0x24) {
++        src = h->actuator[id - 0x21];
++        n = h->sizes[id - 0x21];
++    } else if (iface == PAD_SURFACE) {
++        switch (id) {
++        case 0:
++            n = 1;
++            break;
++        case 1: {
++            const uint8_t *ignored;
++            unsigned bytes = h->selected == 0x99 ? sizeof(h->config) :
++                             pad_property(h->selected, &ignored);
++            reply[0] = h->selected;
++            reply[2] = bytes;
++            reply[3] = bytes >> 8;
++            n = sizeof(reply);
++            break;
++        }
++        case 2:
++            src = &h->mode;
++            n = 1;
++            break;
++        case 0x99:
++            src = h->config;
++            n = sizeof(h->config);
++            break;
++        default:
++            n = pad_property(id, &src);
++        }
++    }
++    if (!n) {
++        return 0;
++    }
++    n = n < len - 1 ? n : len - 1;
++    data[0] = id;
++    memcpy(data + 1, src, n);
++    return n + 1;
++}
++
++static inline bool pad_set_feature(PadHid *h, int iface, uint8_t id,
++                                   const uint8_t *data, unsigned len)
++{
++    if (len < 2 || *data != id) {
++        return false;
++    }
++    data++;
++    len--;
++    if (iface == PAD_ACTUATOR && id >= 0x21 && id <= 0x24) {
++        if (len > sizeof(h->actuator[0])) {
++            return false;
++        }
++        memcpy(h->actuator[id - 0x21], data, len);
++        h->sizes[id - 0x21] = len;
++        return true;
++    }
++    if (iface != PAD_SURFACE) {
++        return false;
++    }
++    switch (id) {
++    case 1:
++        h->selected = *data;
++        return true;
++    case 2:
++        if (*data > 1) {
++            return false;
++        }
++        h->mode = *data;
++        return true;
++    case 0x99:
++        if (len != sizeof(h->config)) {
++            return false;
++        }
++        memcpy(h->config, data, len);
++        return true;
++    default:
++        return false;
++    }
++}
++
++#endif
+diff --git a/hw/usb/trackpad-ptp.h b/hw/usb/trackpad-ptp.h
+new file mode 100644
+index 00000000..ddd470fa
+--- /dev/null
++++ b/hw/usb/trackpad-ptp.h
+@@ -0,0 +1,265 @@
++/*
++ * Windows Precision Touchpad HID decoder. Use the report descriptor, not
++ * offsets for a particular vendor. Both parallel and hybrid scans are legal.
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#ifndef HW_USB_TRACKPAD_PTP_H
++#define HW_USB_TRACKPAD_PTP_H
++
++#include <windows.h>
++#include <hidsdi.h>
++#include "trackpad.h"
++
++typedef struct PadAxis {
++    LONG min, max;
++    USHORT bits;
++} PadAxis;
++
++typedef struct PadDevice {
++    HANDLE handle;
++    PHIDP_PREPARSED_DATA descriptor;
++    USHORT link[PAD_FINGERS];
++    unsigned slots, length;
++    UCHAR report;
++    PadAxis x, y, pressure;
++} PadDevice;
++
++typedef struct PadScan {
++    ULONG time;
++    unsigned remaining;
++    PadFrame frame;
++} PadScan;
++
++/* One-finger pointing and clicks stay on the existing USB tablet. Once a
++ * second tip arrives, forward the whole gesture through the final lift. */
++typedef struct PadRoute {
++    bool active, ended;
++    uint32_t lift;
++    unsigned blocked;
++} PadRoute;
++
++static inline bool pad_route_frame(PadRoute *r, const PadFrame *f)
++{
++    if (!r->active && f->count < 2) {
++        if (f->count == 1) {
++            r->ended = false; /* A new single-finger click is independent. */
++        }
++        return false;
++    }
++    r->active = f->count != 0;
++    r->ended = !r->active;
++    r->lift = f->ms;
++    return true;
++}
++
++/* The system may post a tap after the last lift. Exclude only mouse
++ * messages from this touchpad and pair each blocked down with its up. */
++static inline bool pad_route_mouse(PadRoute *r, bool touchpad, UINT message,
++                                   uint32_t ms)
++{
++    unsigned button;
++    bool down;
++
++    if (!touchpad) {
++        return false;
++    }
++    if (r->ended && ms - r->lift >= 180) {
++        r->ended = false;
++    }
++    switch (message) {
++    case WM_MOUSEMOVE:
++        return r->active;
++    case WM_MOUSEWHEEL:
++    case WM_MOUSEHWHEEL:
++        return r->active || r->ended;
++    case WM_LBUTTONDOWN:
++    case WM_LBUTTONDBLCLK:
++    case WM_LBUTTONUP:
++        button = 1;
++        down = message != WM_LBUTTONUP;
++        break;
++    case WM_RBUTTONDOWN:
++    case WM_RBUTTONDBLCLK:
++    case WM_RBUTTONUP:
++        button = 2;
++        down = message != WM_RBUTTONUP;
++        break;
++    case WM_MBUTTONDOWN:
++    case WM_MBUTTONDBLCLK:
++    case WM_MBUTTONUP:
++        button = 4;
++        down = message != WM_MBUTTONUP;
++        break;
++    default:
++        return false;
++    }
++    if (down && (r->active || r->ended)) {
++        r->blocked |= button;
++        return true;
++    }
++    bool blocked = !down && (r->blocked & button);
++    r->blocked &= ~button;
++    return blocked;
++}
++
++static inline bool pad_describe(PadDevice *d, const HIDP_VALUE_CAPS *v,
++                                unsigned count)
++{
++    bool has_count = false, has_time = false;
++
++    /* Contact Count selects the report on composite devices. */
++    for (unsigned i = 0; i < count; i++) {
++        if (v[i].UsagePage == 13 && !v[i].IsRange &&
++            v[i].NotRange.Usage == 0x54) {
++            d->report = v[i].ReportID;
++            has_count = true;
++            break;
++        }
++    }
++    for (unsigned i = 0; i < count; i++) {
++        const HIDP_VALUE_CAPS *cap = &v[i];
++        PadAxis axis = { cap->LogicalMin, cap->LogicalMax, cap->BitSize };
++        USAGE usage = cap->NotRange.Usage;
++
++        if (cap->ReportID != d->report || cap->IsRange) {
++            continue;
++        }
++        if (cap->UsagePage == 13 && usage == 0x56) {
++            has_time = true;
++        } else if (cap->UsagePage == 13 && usage == 0x51) {
++            if (!cap->LinkCollection || d->slots >= PAD_FINGERS) {
++                return false;
++            }
++            for (unsigned j = 0; j < d->slots; j++) {
++                if (d->link[j] == cap->LinkCollection) {
++                    return false;
++                }
++            }
++            /* HID parser caps need not be ordered by collection. */
++            unsigned j = d->slots++;
++            while (j && d->link[j - 1] > cap->LinkCollection) {
++                d->link[j] = d->link[j - 1];
++                j--;
++            }
++            d->link[j] = cap->LinkCollection;
++        } else if (cap->UsagePage == 1 && usage == 0x30) {
++            d->x = axis;
++        } else if (cap->UsagePage == 1 && usage == 0x31) {
++            d->y = axis;
++        } else if (cap->UsagePage == 13 && usage == 0x30) {
++            d->pressure = axis;
++        }
++    }
++    return has_count && has_time && d->slots && d->x.max > d->x.min &&
++           d->y.max > d->y.min;
++}
++
++static inline int pad_scale(PadAxis axis, ULONG value, int low, int high)
++{
++    int64_t pos = value;
++    int64_t range = (int64_t)axis.max - axis.min;
++
++    if (axis.min < 0 && axis.bits && axis.bits <= 32 &&
++        (value & (1u << (axis.bits - 1)))) {
++        pos -= INT64_C(1) << axis.bits;
++    }
++    if (pos <= axis.min || range <= 0) {
++        return low;
++    }
++    if (pos >= axis.max) {
++        return high;
++    }
++    return low + ((pos - axis.min) * (high - low) + range / 2) / range;
++}
++
++static inline bool pad_value(const PadDevice *d, char *bytes, USAGE page,
++                             USHORT link, USAGE usage, ULONG *value)
++{
++    return HidP_GetUsageValue(HidP_Input, page, link, usage, value,
++                              d->descriptor, bytes, d->length) ==
++           HIDP_STATUS_SUCCESS;
++}
++
++static inline bool pad_contact(const PadDevice *d, char *bytes, USHORT link,
++                               PadFrame *frame)
++{
++    USAGE usages[16];
++    ULONG n = 16, id, x, y, force;
++    bool tip = false, confidence = false;
++
++    if (HidP_GetUsages(HidP_Input, 13, link, usages, &n, d->descriptor,
++                       bytes, d->length) != HIDP_STATUS_SUCCESS) {
++        return false;
++    }
++    for (ULONG i = 0; i < n; i++) {
++        tip |= usages[i] == 0x42;
++        confidence |= usages[i] == 0x47;
++    }
++    /* A lift and a palm both remove the contact from the active set. */
++    if (!tip || !confidence) {
++        return true;
++    }
++    if (!pad_value(d, bytes, 13, link, 0x51, &id) ||
++        !pad_value(d, bytes, 1, link, 0x30, &x) ||
++        !pad_value(d, bytes, 1, link, 0x31, &y)) {
++        return false;
++    }
++    for (unsigned i = 0; i < frame->count; i++) {
++        if (frame->tip[i].id == id) {
++            return false;
++        }
++    }
++    PadContact *c = &frame->tip[frame->count++];
++    c->id = id;
++    c->x = pad_scale(d->x, x, -3678, 3934);
++    c->y = pad_scale(d->y, y, -2478, 2587);
++    if (d->pressure.max > d->pressure.min &&
++        pad_value(d, bytes, 13, link, 0x30, &force)) {
++        c->pressure = pad_scale(d->pressure, force, 1, 255);
++    } else {
++        /* The USB driver uses contact pressure to recognize a click, even
++         * when the report header also carries the button. On mechanical
++         * pads raise it only while the actual switch is down. Keep a tap
++         * at resting pressure so macOS applies its own tap preferences. */
++        c->pressure = frame->button ? 120 : 16;
++    }
++    return true;
++}
++
++typedef enum PadResult { PAD_BAD, PAD_MORE, PAD_READY } PadResult;
++
++static inline PadResult pad_decode(const PadDevice *d, PadScan *s, char *bytes,
++                                   uint32_t ms)
++{
++    ULONG count, scan;
++
++    if ((uint8_t)bytes[0] != d->report) {
++        return PAD_MORE;
++    }
++    if (!pad_value(d, bytes, 13, 0, 0x54, &count) || count > PAD_FINGERS ||
++        !pad_value(d, bytes, 13, 0, 0x56, &scan)) {
++        return PAD_BAD;
++    }
++    /* Count is the entire scan, including lifted tips. In hybrid mode
++     * continuation reports have count zero and an identical scan time. */
++    if (count || !s->remaining || scan != s->time) {
++        USAGE buttons[8];
++        ULONG n = 8;
++
++        *s = (PadScan) { .time = scan, .remaining = count, .frame.ms = ms };
++        if (HidP_GetUsages(HidP_Input, 9, 0, buttons, &n, d->descriptor,
++                           bytes, d->length) == HIDP_STATUS_SUCCESS) {
++            for (ULONG i = 0; i < n; i++) {
++                s->frame.button |= buttons[i] == 1;
++            }
++        }
++    }
++    for (unsigned i = 0; i < d->slots && s->remaining; i++, s->remaining--) {
++        if (!pad_contact(d, bytes, d->link[i], &s->frame)) {
++            return PAD_BAD;
++        }
++    }
++    return s->remaining ? PAD_MORE : PAD_READY;
++}
++
++#endif
+diff --git a/hw/usb/trackpad-win32.c b/hw/usb/trackpad-win32.c
+new file mode 100644
+index 00000000..f1297581
+--- /dev/null
++++ b/hw/usb/trackpad-win32.c
+@@ -0,0 +1,398 @@
++/*
++ * Foreground Precision Touchpad input for the reims display window.
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include "trackpad.h"
++#include <commctrl.h>
++#include <hidsdi.h>
++#include <roapi.h>
++#include <winstring.h>
++#include "trackpad-ptp.h"
++#include "qemu/error-report.h"
++
++/* The MinGW SDK predates the WinRT v19 touchpad interfaces. Use their
++ * published ABI prefix (windows.ui.input.h), and probe at run time. Raw
++ * HID supplies the contacts, including taps and stationary fingers. The
++ * controller only routes system actions away from the Windows shell. */
++typedef struct PadFactory {
++    IInspectableVtbl base;
++    HRESULT (WINAPI *supported)(IInspectable *, boolean *);
++    HRESULT (WINAPI *create)(IInspectable *, IInspectable **);
++} PadFactory;
++
++typedef struct PadController {
++    IInspectableVtbl base;
++    HRESULT (WINAPI *get_enabled)(IInspectable *, boolean *);
++    HRESULT (WINAPI *put_enabled)(IInspectable *, boolean);
++    HRESULT (WINAPI *get_gestures)(IInspectable *, int *);
++    HRESULT (WINAPI *put_gestures)(IInspectable *, int);
++} PadController;
++
++typedef BOOL (WINAPI *RegisterThread)(BOOL);
++
++typedef struct PadInput {
++    HWND window;
++    IInspectable *controller;
++    RegisterThread capable;
++    PadDevice device;
++    PadScan scan;
++    PadRoute route;
++} PadInput;
++
++/* SDL's UI thread owns all the windows. Only the focused one can listen. */
++static PadInput input;
++
++static IInspectable *pad_controller(void)
++{
++    static const IID iid = {
++        0x207ef171, 0x1a73, 0x51cd,
++        { 0xa6, 0x94, 0x88, 0x40, 0xe0, 0x9d, 0xba, 0xfa }
++    };
++    static const WCHAR name[] = L"Windows.UI.Input.TouchpadGesturesController";
++    HSTRING str;
++    IInspectable *factory = NULL, *controller = NULL;
++    boolean supported = false;
++    HRESULT hr;
++
++    if (FAILED(WindowsCreateString(name, ARRAY_SIZE(name) - 1, &str))) {
++        return NULL;
++    }
++    hr = RoGetActivationFactory(str, &iid, (void **)&factory);
++    WindowsDeleteString(str);
++    if (FAILED(hr)) {
++        return NULL;
++    }
++    const PadFactory *v = (const PadFactory *)factory->lpVtbl;
++    if (SUCCEEDED(v->supported(factory, &supported)) && supported &&
++        SUCCEEDED(v->create(factory, &controller))) {
++        const PadController *c = (const PadController *)controller->lpVtbl;
++        /* Three, four and five finger manipulations and actions. */
++        if (FAILED(c->put_gestures(controller, 0x3f))) {
++            c->base.Release(controller);
++            controller = NULL;
++        }
++    }
++    v->base.Release(factory);
++    return controller;
++}
++
++static void pad_release_input(void)
++{
++    PadFrame end = { .ms = GetTickCount() };
++
++    weims_pad_submit(&end, true);
++    input.scan = (PadScan) { 0 };
++    input.route = (PadRoute) { 0 };
++}
++
++static void pad_stop(HWND window)
++{
++    RAWINPUTDEVICE remove = { 13, 5, RIDEV_REMOVE, NULL };
++
++    if (window != input.window || !window) {
++        return;
++    }
++    input.window = NULL;
++    pad_release_input();
++    RegisterRawInputDevices(&remove, 1, sizeof(remove));
++    g_free(input.device.descriptor);
++    input.device = (PadDevice) { 0 };
++    if (input.controller) {
++        IInspectable *c = input.controller;
++        const PadController *v = (const PadController *)c->lpVtbl;
++        input.controller = NULL;
++        v->put_enabled(c, false);
++        v->base.Release(c);
++        input.capable(FALSE);
++        RoUninitialize();
++    }
++}
++
++static bool pad_focus(HWND window)
++{
++    return GetForegroundWindow() == window && GetFocus() == window &&
++           !IsIconic(window) && IsWindowVisible(window);
++}
++
++static void pad_start(HWND window)
++{
++    /* With no INPUTSINK, Windows itself restricts delivery to the
++     * foreground process. The HWND check below narrows this to the VM. */
++    RAWINPUTDEVICE raw = { 13, 5, RIDEV_DEVNOTIFY, window };
++
++    if (!pad_focus(window) || input.window == window) {
++        return;
++    }
++    pad_stop(input.window);
++    if (RegisterRawInputDevices(&raw, 1, sizeof(raw))) {
++        input.window = window;
++    }
++}
++
++/* Arm only after decoding a real foreground scan. Devices with legacy
++ * mouse-only drivers, or hosts missing either API, keep normal scrolling. */
++static bool pad_arm(void)
++{
++    HRESULT hr = RoInitialize(RO_INIT_SINGLETHREADED);
++    HMODULE user = GetModuleHandleW(L"user32.dll");
++    IInspectable *c;
++    RegisterThread capable;
++
++    if (hr == RPC_E_CHANGED_MODE) {
++        hr = RoInitialize(RO_INIT_MULTITHREADED);
++    }
++    if (FAILED(hr)) {
++        return false;
++    }
++    c = pad_controller();
++    if (!c) {
++        RoUninitialize();
++        return false;
++    }
++    /* On early Windows 11 builds this was exported by ordinal only. */
++    capable = (RegisterThread)GetProcAddress(user, "RegisterTouchpadCapableThread");
++    if (!capable) {
++        capable = (RegisterThread)GetProcAddress(user, MAKEINTRESOURCEA(2688));
++    }
++    if (capable && capable(TRUE)) {
++        const PadController *v = (const PadController *)c->lpVtbl;
++        if (SUCCEEDED(v->put_enabled(c, true))) {
++            input.capable = capable;
++            input.controller = c;
++            return true;
++        }
++        capable(FALSE);
++    }
++    c->lpVtbl->Release(c);
++    RoUninitialize();
++    return false;
++}
++
++static bool pad_is_device(HANDLE handle)
++{
++    RID_DEVICE_INFO info = { .cbSize = sizeof(info) };
++    UINT size = sizeof(info);
++
++    return GetRawInputDeviceInfoW(handle, RIDI_DEVICEINFO, &info, &size) !=
++           UINT_MAX && info.dwType == RIM_TYPEHID &&
++           info.hid.usUsagePage == 13 && info.hid.usUsage == 5;
++}
++
++/* The RAWINPUTHEADER can omit hDevice on Precision Touchpads. In that
++ * case use a unique touchpad, never an arbitrary HID of a matching size. */
++static HANDLE pad_single_device(void)
++{
++    UINT n = 0;
++    HANDLE found = NULL;
++
++    if (GetRawInputDeviceList(NULL, &n, sizeof(RAWINPUTDEVICELIST)) != 0 ||
++        !n || n > 4096) {
++        return NULL;
++    }
++    g_autofree RAWINPUTDEVICELIST *devices = g_new(RAWINPUTDEVICELIST, n);
++    UINT count = GetRawInputDeviceList(devices, &n, sizeof(*devices));
++    if (count == UINT_MAX) {
++        return NULL;
++    }
++    for (UINT i = 0; i < count; i++) {
++        if (devices[i].dwType == RIM_TYPEHID && pad_is_device(devices[i].hDevice)) {
++            if (found) {
++                return NULL;
++            }
++            found = devices[i].hDevice;
++        }
++    }
++    return found;
++}
++
++static bool pad_device(PadDevice *d, HANDLE handle)
++{
++    UINT size = 0;
++    HIDP_CAPS caps;
++    USHORT count;
++
++    if (!handle || !pad_is_device(handle) ||
++        GetRawInputDeviceInfoW(handle, RIDI_PREPARSEDDATA, NULL, &size) != 0 ||
++        !size || size > 1024 * 1024) {
++        return false;
++    }
++    g_autofree void *descriptor = g_malloc(size);
++    if (GetRawInputDeviceInfoW(handle, RIDI_PREPARSEDDATA, descriptor, &size) ==
++        UINT_MAX || HidP_GetCaps(descriptor, &caps) != HIDP_STATUS_SUCCESS ||
++        !caps.InputReportByteLength || !caps.NumberInputValueCaps) {
++        return false;
++    }
++    count = caps.NumberInputValueCaps;
++    g_autofree HIDP_VALUE_CAPS *values = g_new(HIDP_VALUE_CAPS, count);
++    PadDevice candidate = { .handle = handle,
++                            .length = caps.InputReportByteLength };
++    if (HidP_GetValueCaps(HidP_Input, values, &count, descriptor) !=
++        HIDP_STATUS_SUCCESS || !pad_describe(&candidate, values, count)) {
++        return false;
++    }
++    g_free(d->descriptor);
++    *d = candidate;
++    d->descriptor = g_steal_pointer(&descriptor);
++    return true;
++}
++
++static void pad_raw(HWND window, HRAWINPUT packet)
++{
++    const unsigned header = offsetof(RAWINPUT, data.hid.bRawData);
++    UINT size = 0, available, got;
++    HANDLE device;
++
++    if (GetRawInputData(packet, RID_INPUT, NULL, &size, sizeof(RAWINPUTHEADER))
++        != 0 || size < header || size > 64 * 1024) {
++        return;
++    }
++    g_autofree RAWINPUT *raw = g_malloc(size);
++    available = size;
++    got = GetRawInputData(packet, RID_INPUT, raw, &available,
++                          sizeof(RAWINPUTHEADER));
++    if (got != size || raw->header.dwType != RIM_TYPEHID ||
++        raw->header.dwSize < header || raw->header.dwSize > got) {
++        return;
++    }
++    RAWHID *hid = &raw->data.hid;
++    if (!hid->dwCount || !hid->dwSizeHid ||
++        hid->dwCount > (raw->header.dwSize - header) / hid->dwSizeHid) {
++        return;
++    }
++    device = raw->header.hDevice;
++    if (!device) {
++        device = input.device.handle ? input.device.handle : pad_single_device();
++    }
++    if (!device) {
++        return;
++    }
++    if (device != input.device.handle) {
++        if (!pad_device(&input.device, device)) {
++            return;
++        }
++        if (input.route.active || input.route.ended || input.scan.remaining) {
++            pad_release_input();
++        }
++    }
++    if (hid->dwSizeHid != input.device.length) {
++        pad_stop(window);
++        return;
++    }
++    for (DWORD i = 0; i < hid->dwCount; i++) {
++        char *bytes = (char *)hid->bRawData + i * hid->dwSizeHid;
++        PadResult result = pad_decode(&input.device, &input.scan, bytes,
++                                      GetMessageTime());
++
++        if (result == PAD_BAD) {
++            /* A malformed scan must not strand fingers in the guest or
++             * swallow Windows scrolling. Retry at the next focus change. */
++            pad_stop(window);
++            return;
++        }
++        if (result == PAD_READY) {
++            if (!input.controller && !pad_arm()) {
++                warn_report_once("weims-trackpad: Windows gesture routing "
++                                 "unavailable, keeping mouse input");
++                pad_stop(window);
++                return;
++            }
++            if (window != input.window || !pad_focus(window)) {
++                pad_stop(window);
++                return;
++            }
++            if (pad_route_frame(&input.route, &input.scan.frame)) {
++                weims_pad_submit(&input.scan.frame, false);
++            }
++        }
++    }
++}
++
++static bool pad_duplicate(UINT message, WPARAM wparam)
++{
++    INPUT_MESSAGE_SOURCE source;
++    POINTER_INPUT_TYPE type;
++
++    if (message == WM_POINTERDOWN || message == WM_POINTERUPDATE ||
++        message == WM_POINTERUP || message == WM_POINTERWHEEL ||
++        message == WM_POINTERHWHEEL) {
++        /* Do not pass a handled touchpad gesture to DefWindowProc: it
++         * would synthesize a second scroll or Ctrl+wheel for the guest.
++         * The enum values are hidden by QEMU's Windows 8 SDK target. */
++        return GetPointerType(GET_POINTERID_WPARAM(wparam), &type) &&
++               type == 5; /* PT_TOUCHPAD */
++    }
++    return GetCurrentInputMessageSource(&source) &&
++           pad_route_mouse(&input.route, source.deviceType == 0x10,
++                           message, GetMessageTime()); /* IMDT_TOUCHPAD */
++}
++
++static LRESULT CALLBACK pad_proc(HWND window, UINT msg, WPARAM w, LPARAM l,
++                                 UINT_PTR id, DWORD_PTR ref)
++{
++    switch (msg) {
++    case WM_SETFOCUS:
++    case WM_EXITSIZEMOVE:
++    case WM_EXITMENULOOP:
++        pad_start(window);
++        break;
++    case WM_KILLFOCUS:
++    case WM_ENTERSIZEMOVE:
++    case WM_ENTERMENULOOP:
++    case WM_DESTROY:
++        pad_stop(window);
++        break;
++    case WM_ACTIVATE:
++        if (LOWORD(w) == WA_INACTIVE) {
++            pad_stop(window);
++        }
++        break;
++    case WM_WINDOWPOSCHANGED:
++        if (((WINDOWPOS *)l)->flags & SWP_HIDEWINDOW || IsIconic(window)) {
++            pad_stop(window);
++        } else if (((WINDOWPOS *)l)->flags & SWP_SHOWWINDOW) {
++            pad_start(window);
++        }
++        break;
++    case WM_CANCELMODE:
++        if (input.window == window) {
++            pad_release_input();
++        }
++        break;
++    case WM_INPUT_DEVICE_CHANGE:
++        if (input.window == window && w == GIDC_REMOVAL &&
++            (HANDLE)l == input.device.handle) {
++            pad_stop(window);
++            pad_start(window);
++        }
++        break;
++    case WM_INPUT:
++        if (input.window == window && GET_RAWINPUT_CODE_WPARAM(w) == RIM_INPUT &&
++            pad_focus(window)) {
++            pad_raw(window, (HRAWINPUT)l);
++        }
++        /* Keep the normal Win32 cleanup for foreground raw input. */
++        break;
++    default:
++        if (((msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) ||
++             (msg >= WM_POINTERUPDATE && msg <= WM_POINTERHWHEEL)) &&
++            input.window == window && input.controller && pad_focus(window) &&
++            pad_duplicate(msg, w)) {
++            return 0;
++        }
++        break;
++    }
++    return DefSubclassProc(window, msg, w, l);
++}
++
++void weims_pad_window(void *hwnd, bool attach)
++{
++    if (attach) {
++        if (SetWindowSubclass(hwnd, pad_proc, 1, 0)) {
++            pad_start(hwnd);
++        }
++    } else {
++        pad_stop(hwnd);
++        RemoveWindowSubclass(hwnd, pad_proc, 1);
++    }
++}
+diff --git a/hw/usb/trackpad.h b/hw/usb/trackpad.h
+new file mode 100644
+index 00000000..d1487909
+--- /dev/null
++++ b/hw/usb/trackpad.h
+@@ -0,0 +1,242 @@
++/*
++ * Windows Precision Touchpad frames and the USB multitouch wire format.
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#ifndef HW_USB_TRACKPAD_H
++#define HW_USB_TRACKPAD_H
++
++#include <stdbool.h>
++#include <stdint.h>
++#include <string.h>
++
++/* A Precision Touchpad reports at most five contacts. */
++#define PAD_FINGERS 5
++#define PAD_REPORTS 64
++#define PAD_HEADER 12
++#define PAD_POINT 9
++
++typedef struct PadContact {
++    uint32_t id;
++    int16_t x, y;
++    uint8_t pressure;
++} PadContact;
++
++typedef struct PadFrame {
++    PadContact tip[PAD_FINGERS];
++    unsigned count;
++    bool button;
++    uint32_t ms;
++} PadFrame;
++
++typedef struct PadReport {
++    uint8_t bytes[PAD_HEADER + PAD_FINGERS * PAD_POINT];
++    unsigned len;
++} PadReport;
++
++typedef struct PadStream {
++    PadContact slot[PAD_FINGERS];
++    uint8_t finger[PAD_FINGERS];
++    unsigned active;
++    PadReport reports[PAD_REPORTS];
++    unsigned head, count;
++    uint32_t timestamp;
++} PadStream;
++
++/* A USB report starts with a mouse header and the embedded 0x31 report.
++ * The low 3 bits of the 24-bit clock are flags. Preserve order even when
++ * one HID scan produces several lifecycle transitions. */
++static inline PadReport *pad_begin(PadStream *s, uint32_t ms, bool button)
++{
++    PadReport *r = &s->reports[(s->head + s->count++) % PAD_REPORTS];
++    uint32_t t = ms;
++
++    if ((int32_t)(t - s->timestamp) <= 0 && s->timestamp - t < 1000) {
++        t = s->timestamp + 1;
++    }
++    s->timestamp = t;
++    *r = (PadReport) { .len = PAD_HEADER };
++    r->bytes[0] = 2;
++    r->bytes[1] = button;
++    r->bytes[8] = 0x31;
++    r->bytes[9] = (t << 3) | 4;
++    r->bytes[10] = t >> 5;
++    r->bytes[11] = t >> 13;
++    return r;
++}
++
++enum {
++    PAD_START = 0x60,
++    PAD_DOWN = 0x80,
++    PAD_END = 0xe0,
++};
++
++/* Bits 2..4 of the fourth contact byte identify the finger. Zero means
++ * undefined, and is distinct from the contact ID in the last byte.
++ * Windows reports only IDs. Keep roles stable for the life of a tip.
++ * With four tips, a clearly lower one is likely the thumb (spread/pinch).
++ * Five tips always include a thumb. Host Y increases towards the user. */
++enum {
++    PAD_THUMB = 1, PAD_INDEX, PAD_MIDDLE, PAD_RING, PAD_LITTLE,
++};
++
++static inline void pad_fingers(PadStream *s, unsigned keep)
++{
++    unsigned used = 0, count = 0, lowest = 0;
++    int bottom = INT16_MIN, second = INT16_MIN;
++
++    for (unsigned i = 0; i < PAD_FINGERS; i++) {
++        if (!(s->active & (1u << i))) {
++            continue;
++        }
++        if (keep & (1u << i)) {
++            used |= 1u << s->finger[i];
++        }
++        count++;
++        if (s->slot[i].y > bottom) {
++            second = bottom;
++            bottom = s->slot[i].y;
++            lowest = i;
++        } else if (s->slot[i].y > second) {
++            second = s->slot[i].y;
++        }
++    }
++    if (!(used & (1u << PAD_THUMB)) &&
++        (count == 5 || (count == 4 && bottom - second >= 400))) {
++        if (keep & (1u << lowest)) {
++            used &= ~(1u << s->finger[lowest]);
++        }
++        s->finger[lowest] = PAD_THUMB;
++        keep |= 1u << lowest;
++    }
++    for (unsigned i = 0; i < PAD_FINGERS; i++) {
++        if ((s->active & ~keep) & (1u << i)) {
++            for (unsigned f = PAD_INDEX; f <= PAD_LITTLE; f++) {
++                if (!(used & (1u << f))) {
++                    s->finger[i] = f;
++                    used |= 1u << f;
++                    break;
++                }
++            }
++        }
++    }
++}
++
++static inline void pad_point(PadReport *r, const PadContact *c,
++                             unsigned slot, uint8_t finger, uint8_t phase)
++{
++    uint8_t *p = r->bytes + r->len;
++    /* Two signed 13-bit coordinates, low bit first. USB Y points up. */
++    uint32_t xy = (c->x & 0x1fff) | ((-c->y & 0x1fff) << 13);
++
++    p[0] = xy;
++    p[1] = xy >> 8;
++    p[2] = xy >> 16;
++    p[3] = (xy >> 24) | (finger << 2) | phase;
++    if (phase != PAD_END) {
++        p[4] = 80;
++        p[5] = 64;
++        p[6] = 20;
++        p[7] = c->pressure;
++    }
++    p[8] = 0x80 | (slot + 1);
++    r->bytes[7] = 1;
++    r->len += PAD_POINT;
++}
++
++/* On loss of focus discard queued motion as well as releasing every tip.
++ * A neutral frame also clears a button or tip already read by the guest. */
++static inline void pad_cancel(PadStream *s, uint32_t ms)
++{
++    s->head = s->count = 0;
++    if (s->active) {
++        PadReport *r = pad_begin(s, ms, false);
++        for (unsigned i = 0; i < PAD_FINGERS; i++) {
++            if (s->active & (1u << i)) {
++                pad_point(r, &s->slot[i], i, s->finger[i], PAD_END);
++            }
++        }
++    }
++    pad_begin(s, ms, false);
++    s->active = 0;
++}
++
++/* Windows can reorder the HID collections and reuse an ID after lift.
++ * Keep each surviving ID in the same USB slot. Send releases before
++ * recycling slots, including a complete five-finger replacement. */
++static inline void pad_push(PadStream *s, const PadFrame *f)
++{
++    unsigned keep = 0, used = 0;
++    PadReport *r;
++
++    if (f->count > PAD_FINGERS || s->count > PAD_REPORTS - 2) {
++        pad_cancel(s, f->ms);
++        if (f->count > PAD_FINGERS) {
++            return;
++        }
++    }
++    for (unsigned i = 0; i < PAD_FINGERS; i++) {
++        if (!(s->active & (1u << i))) {
++            continue;
++        }
++        for (unsigned j = 0; j < f->count; j++) {
++            if (f->tip[j].id == s->slot[i].id) {
++                s->slot[i] = f->tip[j];
++                keep |= 1u << i;
++                used |= 1u << j;
++                break;
++            }
++        }
++    }
++    if (keep != s->active) {
++        r = pad_begin(s, f->ms, f->button && keep);
++        for (unsigned i = 0; i < PAD_FINGERS; i++) {
++            if (s->active & (1u << i)) {
++                pad_point(r, &s->slot[i], i, s->finger[i],
++                          keep & (1u << i) ? PAD_DOWN : PAD_END);
++            }
++        }
++        s->active = keep;
++        if (keep && used == (1u << f->count) - 1) {
++            return;
++        }
++    }
++    r = pad_begin(s, f->ms, f->button && f->count);
++    for (unsigned j = 0; j < f->count; j++) {
++        if (used & (1u << j)) {
++            continue;
++        }
++        for (unsigned i = 0; i < PAD_FINGERS; i++) {
++            if (!(s->active & (1u << i))) {
++                s->slot[i] = f->tip[j];
++                s->active |= 1u << i;
++                break;
++            }
++        }
++    }
++    if (keep != s->active) {
++        pad_fingers(s, keep);
++    }
++    for (unsigned i = 0; i < PAD_FINGERS; i++) {
++        if (s->active & (1u << i)) {
++            pad_point(r, &s->slot[i], i, s->finger[i],
++                      keep & (1u << i) ? PAD_DOWN : PAD_START);
++        }
++    }
++}
++
++static inline bool pad_pop(PadStream *s, PadReport *report)
++{
++    if (!s->count) {
++        return false;
++    }
++    *report = s->reports[s->head];
++    s->head = (s->head + 1) % PAD_REPORTS;
++    s->count--;
++    return true;
++}
++
++/* The UI thread never owns a pointer to the QEMU object. */
++void weims_pad_window(void *hwnd, bool attach);
++void weims_pad_submit(const PadFrame *frame, bool cancel);
++
++#endif
 diff --git a/include/hw/input/hid.h b/include/hw/input/hid.h
 index 6a9d7bf4..b5ae01a4 100644
 --- a/include/hw/input/hid.h

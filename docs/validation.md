@@ -1,5 +1,32 @@
 # Validation scope
 
+## Trackpad gestures in the test runtime, 2026-12-21
+
+This test uses a separate build of the pinned runtime and an isolated Manager profile. The per-VM setting `trackpad_gestures` defaults to true for new and existing VMs without a saved preference. An explicit false survives a save and reload. Manager adds `usb-weims-trackpad` on USB 2 port 8 only when the runtime advertises `trackpad-gestures`. The other seven ports, tablet, keyboard and media keys remain available. Older runtimes leave the switch unchecked and unavailable without changing the saved preference.
+
+### Reproducing the input checks
+
+With the patches in `sources.json` applied and `WEIMS_MSYS2` set to an installation with CLANG64, run the following from the repository root. The second command needs a Windows Precision Touchpad. It uses the device's report layout to build test frames in memory. Neither command opens a window, starts a VM or injects input.
+
+```powershell
+pwsh -File .\manager\test-trackpad.ps1
+pwsh -File .\manager\test-trackpad.ps1 -Descriptor
+```
+
+The native checks cover feature report lengths and mode changes, stable finger types and IDs, reordered or replaced contacts, lifts, focus cancellation, queue overflow, duplicate click and wheel filtering, and one-finger pointing. The descriptor run adds parallel and hybrid HID reports, palm rejection, duplicate contact IDs, and the button and pressure transitions of a mechanical clickpad. The five-slot, 29-byte device tested here passed 536 assertions including the 356 device-independent ones.
+
+### Results
+
+The isolated build passed 205 Core, 162 WPF, 337 Broker, 151 simulated USB, 43 update and 9 update handoff checks. These include the default switch, saving an opt-out, turning gestures back on, and preserving preferences with older runtimes. The window library passed 182 tests. The existing C interface test for the frame counter also passed. Both runtime patches applied to clean indexes for the pinned commits and matched the compiled sources. The packaging check found the device in the new QEMU build and rejected the previous build. No live USB passthrough or installer tests were run.
+
+On Windows 11, a foreground window linked to the runtime's input handler received two through five contacts. Its 1,421 forwarded frames ended with 16 releases and no contacts left down. All four focus losses left no active contacts. No frames were forwarded out of focus. Three- and four-finger gestures did not also invoke the Windows shell.
+
+On a new copy-on-write test disk, macOS 26.7.2 enabled multitouch and read the first complete USB contact report. The first build left every finger type undefined. An AppKit view received up to four touches, yet counted no precise scroll, zoom or rotation events. The new regression test for two distinct finger types fails against that first build. The second build assigns finger types while preserving contact identity. The firmware, OpenCore and Mac model were kept the same for comparison.
+
+On the second test overlay, the same AppKit view saw up to five active touches and counted 362 vertical scroll events, 308 horizontal scroll events, 1,304 momentum events, 69 magnification events and 2 rotation events. These are event counts. One gesture can generate many events. A three-finger upward swipe opened Mission Control. Spreading a thumb and three fingers showed the desktop. The test window counted no smart zoom, secondary click or discrete swipe events in this run. In Safari, a two-finger double tap zoomed the page and a horizontal swipe went back. In Finder, a two-finger tap opened the context menu but a physical two-finger click did not.
+
+A foreground check on Windows detected six two-finger button presses and six releases. This clickpad reports a mechanical button and no pressure axis. The third build maps a closed switch to normal click pressure and restores resting pressure on release. On the third overlay, pressing with two fingers opened Finder's context menu exactly once on button down. Tapping, scrolling and Mission Control still worked. A two-finger swipe from the right edge opened Notification Center, and a three-finger horizontal swipe switched desktops. Force Touch, haptic feedback, other touchpad models, App Exposé and three-finger drag were outside this test.
+
 ## Manager 1.4.0: disks for the VM, icons for Light and Dark, 2026-12-10
 
 Manager only; the runtime is the 1.3.0 build, unchanged. Everything in 1.4.0-pre.1 (below) is in this release; what follows is what was added and tested since.

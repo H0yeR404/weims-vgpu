@@ -273,6 +273,9 @@
 <sys:String x:Key="K4">全画面表示の間だけ macOS に渡す</sys:String>
 <sys:String x:Key="K5">macOS に渡すキー：Windows キー、Alt+Tab、Alt+Esc、Ctrl+Esc、PrtSc と、音量アップ、音量ダウン、ミュート、再生/一時停止、前の曲、次の曲、停止です。PrtSc は macOS のスクリーンショットのショートカット ⌘⇧5 になります。音量キーと再生キーは macOS 自身が処理し、Windows の音量とプレーヤーは変わりません。輝度キーは Windows に残り、Ctrl+Alt+Del と Win+L は常に Windows のものです。macOS がキーを受け取っている間、Alt+Tab では VM から離れられません。ほかのウィンドウをクリックするか、Ctrl+Alt+Enter を押して全画面表示を解除してください。</sys:String>
 <sys:String x:Key="K6">このランタイムではシステムキーを VM に渡せません。使うにはランタイムをアップデートしてください。</sys:String>
+<sys:String x:Key="TrackpadTitle">VM ウインドウがアクティブな間は macOS のトラックパッドジェスチャを使う</sys:String>
+<sys:String x:Key="TrackpadDetail">ジェスチャの転送に対応する Windows 11 と高精度タッチパッドが必要です。2 本指以上のジェスチャは macOS の「システム設定 → トラックパッド」で変更できます。1 本指での移動やクリックは変わりません。別のウインドウに切り替えると Windows の操作に戻ります。</sys:String>
+<sys:String x:Key="TrackpadUnavailable">トラックパッドジェスチャを使うにはランタイムをアップデートしてください。</sys:String>
 <sys:String x:Key="A1">サウンド</sys:String>
 <sys:String x:Key="A2">この PC のマイクを VM に渡す</sys:String>
 <sys:String x:Key="A3">オンにすると macOS は Windows の既定の録音デバイスから録音し、オフのときは無音を録音します。なお、macOS の各アプリは、初めて録音するときにそれぞれマイクへのアクセスを求めます。Windows に録音デバイスや出力デバイスがない場合も、VM は通常どおり起動し、無音を録音します。</sys:String>

@@ -22,6 +22,14 @@ macOS takes a VM for an iMac (27-inch, 2020) or, with the runtime of this versio
 
 While a VM runs, **Overview → Live performance** shows once a second what it takes of this PC: CPU against the VM's processors, GPU as Task Manager shows it for QEMU, the memory QEMU holds, and the frames the VM's window shows a second. The frame rate needs the runtime of this version, and stays low while nothing on screen changes.
 
+### macOS trackpad gestures (test build)
+
+Gestures are on by default for new VMs and for existing VMs with no saved preference. Manager keeps any explicit choice. You need a Windows Precision Touchpad, a Windows 11 build with gesture routing and a runtime with `trackpad-gestures`. Older runtimes keep the original pointer behavior.
+
+To change the setting for a VM, shut it down, open **Display & Input**, change **Use macOS trackpad gestures while the VM window has focus** and click **Save display settings**.
+
+Start the VM, click inside it and choose gestures under **System Settings → Trackpad** in macOS. Try a two-finger pinch in Safari or a swipe up for Mission Control. macOS receives two to five contacts, up to the limit of the touchpad. Single-finger movement and clicks keep their usual behavior. Switching windows returns gestures to Windows. Guest Tools is optional. The runtime does not simulate a force click or haptic feedback.
+
 ### Command line (included with installer and portable ZIP)
 
 Run in Windows PowerShell from the application's installation/extraction directory. `create` prepares the same components automatically; omit `--recovery` to download from Apple.

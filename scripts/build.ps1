@@ -57,11 +57,18 @@ Copy-Item -LiteralPath "$Source\firmware\prebuilt\ReimsGraphics.rom" "$stage\boo
 # frame-count is window.patch's and qemu.patch's count of the frames the windows presented (the device's x-frames).
 # usb-redir is QEMU's device of that name, which the pinned upstream's installer builds in and checks for
 # (install-ctl.sh, from e993fd6); an older runtime may lack it, and Manager then offers no USB device (UsbPorts).
+# trackpad-gestures needs both the reims window callback and the USB device in qemu.patch.
 $exe = Get-Item "$stage\qemu-system-x86_64.exe"
+# AssembleOnly can reuse an older binary. QEMU also exits 0 for an unknown
+# device with ,help, so require a positive match in its device list.
+& $exe.FullName -device help *> "$Logs\qemu-devices.log"
+if ($LASTEXITCODE -ne 0 -or !(Select-String -LiteralPath "$Logs\qemu-devices.log" -Pattern '^name "usb-weims-trackpad"' -Quiet)) {
+    throw "Runtime lacks usb-weims-trackpad. Rebuild QEMU before assembling the runtime."
+}
 [ordered]@{
     format = 1
     source = "reims-vgpu " + (git -C $Source rev-parse HEAD)
-    capabilities = @('free-pointer', 'full-screen', 'super-key', 'system-keys', 'media-keys', 'mac-models', 'stop-request', 'frame-count', 'usb-redir')
+    capabilities = @('free-pointer', 'full-screen', 'super-key', 'system-keys', 'media-keys', 'mac-models', 'stop-request', 'frame-count', 'usb-redir', 'trackpad-gestures')
     qemu_bytes = $exe.Length
     qemu_sha256 = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
 } | ConvertTo-Json | Set-Content "$stage\weims-runtime.json" -Encoding utf8NoBOM

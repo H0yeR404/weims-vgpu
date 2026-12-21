@@ -67,6 +67,12 @@ public partial class MainWindow : Window
     void UpdateCapability()
     {
         FreePointer.IsEnabled = vm.Engine.SupportsFreePointer;
+        // An old runtime shows an unchecked switch without writing false into the VM's preferences.
+        bool trackpad = vm.Engine.SupportsTrackpadGestures;
+        TrackpadGestures.IsEnabled = trackpad;
+        if (trackpad) TrackpadGestures.SetBinding(CheckBox.IsCheckedProperty, "Selected.TrackpadGestures");
+        else TrackpadGestures.ClearValue(CheckBox.IsCheckedProperty);
+        TrackpadHint.SetResourceReference(TextBlock.TextProperty, trackpad ? "TrackpadDetail" : "TrackpadUnavailable");
         SystemKeys.IsEnabled = vm.Engine.SupportsSystemKeys;
         SystemKeysHint.SetResourceReference(TextBlock.TextProperty, SystemKeys.IsEnabled ? "K5" : "K6");
         FullScreenButton.Visibility = vm.Engine.SupportsFullScreen ? Visibility.Visible : Visibility.Collapsed;
