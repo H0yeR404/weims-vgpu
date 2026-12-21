@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Weims Guest Tools: the macOS side of clipboard sharing, file copy and paste, and shared folders with the Windows host.
+// Weims Guest Tools: clipboard sharing, file copy and paste, shared folders and time zone selection.
 //
-// It runs as the logged-in user, needs no root and installs nothing into the system. It connects to
-// the host's broker at 10.0.2.2 (QEMU's user-mode network maps that to the host's loopback), checks
+// It runs as the logged-in user. Only applying a time zone asks macOS for administrator approval.
+// It connects to the host's broker at 10.0.2.2 (QEMU's user-mode network maps that to host loopback), checks
 // the broker's certificate against the fingerprint remembered at pairing, and shows its token.
 import DiskArbitration
 import IOKit
@@ -11,9 +11,9 @@ import CryptoKit
 import Foundation
 import Network
 
-let helperVersion = "0.3.2"
+let helperVersion = "0.4.0"
 let protocolVersion = 1
-let helperCapabilities = ["clipboard-text", "self-update", "shares", "files"]
+let helperCapabilities = ["clipboard-text", "self-update", "shares", "files", "time-zone"]
 let hostAddress = "10.0.2.2"
 let portBase: UInt16 = 46400
 let portCount: UInt16 = 64
@@ -23,8 +23,10 @@ let reloadNotification = Notification.Name("io.weims.guest-tools.reload")
 let concealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
 let transientType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
 
-func L(_ english: String, _ chinese: String) -> String {
-    (Locale.preferredLanguages.first ?? "en").hasPrefix("zh") ? chinese : english
+func L(_ english: String, _ chinese: String, _ japanese: String? = nil) -> String {
+    let language = Locale.preferredLanguages.first ?? "en"
+    if language.hasPrefix("ja"), let japanese = japanese { return japanese }
+    return language.hasPrefix("zh") ? chinese : english
 }
 
 // MARK: - Log
@@ -322,6 +324,7 @@ final class Client {
     private var lastReceived = Date()
     /// What both ends of the current connection can do, from the broker's hello.
     private var common = Set<String>()
+    private let timeZoneRequest = WindowsTimeZoneRequest()
     /// Files copied in Windows that wait for the transfer share to be mounted: its name, and the places in it.
     private var waitingFiles: (share: String, items: [String])?
     /// The files that were on the pasteboard when the host was last told of them, and the copy of them to the host, if one runs.
@@ -374,6 +377,7 @@ final class Client {
     }
 
     private func drop() {
+        timeZoneRequest.disconnect()
         let old = link
         link = nil
         old?.onClosed = nil
@@ -481,6 +485,7 @@ final class Client {
     }
 
     private func closed(_ reason: String) {
+        timeZoneRequest.disconnect()
         let wasSession = phase == .session
         link = nil
         phase = .hello
@@ -821,6 +826,19 @@ final class Client {
         }
     }
 
+    // MARK: Time zone
+
+    func requestWindowsTimeZone(_ reply: @escaping (GuestTimeZone?) -> Void) {
+        guard phase == .session, let link = link, common.contains("time-zone") else { reply(nil); return }
+        let id = timeZoneRequest.begin(reply)
+        link.send(["type": "time_zone_request", "id": id])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            self?.timeZoneRequest.receive(id: id, name: nil)
+        }
+    }
+
+    func cancelTimeZoneRequest() { timeZoneRequest.cancel() }
+
     // MARK: Frames
 
     private func handle(_ frame: Frame, on link: Link) {
@@ -859,6 +877,9 @@ final class Client {
 
     private func session(_ frame: Frame, on link: Link) {
         switch frame.type {
+        case "time_zone":
+            guard common.contains("time-zone"), frame.body.isEmpty else { return }
+            timeZoneRequest.receive(id: frame.header["id"] as? String, name: frame.header["iana"] as? String)
         case "focus":
             active = frame.header["active"] as? Bool ?? false
             Log.write("VM window in the foreground on the host: \(active)")
@@ -1030,6 +1051,7 @@ final class Client {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let client = Client()
+    private lazy var timeZonePanel = TimeZonePanel(client: client)
     var item: NSStatusItem!
     let statusLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     /// Shown while a shared folder could not be mounted and File Sharing is off; opens the Sharing settings.
@@ -1045,6 +1067,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fileSharingLine.isHidden = true
         menu.addItem(fileSharingLine)
         menu.addItem(.separator())
+        menu.addItem(withTitle: L("Time Zone…", "时区…", "時間帯…"), action: #selector(chooseTimeZone), keyEquivalent: "").target = self
         menu.addItem(withTitle: L("Pair with Host…", "与宿主配对…"), action: #selector(pair), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: L("Quit Weims Guest Tools", "退出 Weims Guest Tools"), action: #selector(quit), keyEquivalent: "q").target = self
@@ -1116,6 +1139,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     let panel = PairingPanel()
 
+    @objc func chooseTimeZone() { timeZonePanel.show() }
+
     @objc func pair() {
         let cancel = L("Cancel", "取消")
         panel.onClose = { [weak self] in self?.client.cancelPairing() }
@@ -1143,7 +1168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let url = URL(string: "x-apple.systempreferences:com.apple.Sharing-Settings.extension") { NSWorkspace.shared.open(url) }
     }
 
-    /// One menu entry for each mounted shared folder, between the status lines and the pairing entry.
+    /// One menu entry for each mounted shared folder, between the status lines and the time zone entry.
     private func showFolders(_ mounts: [SharedFolders.Mounted]) {
         guard let menu = item.menu else { return }
         for old in folderItems { menu.removeItem(old) }

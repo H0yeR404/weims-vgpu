@@ -1,5 +1,14 @@
 # Validation scope
 
+## Guest Tools 0.4.0 time zone selection ([#19](https://github.com/H0yeR404/weims-vgpu/issues/19)), 2026-12-21
+
+- **Windows broker.** All 344 checks passed with default globalization and again with NLS forced. TLS tests cover authentication, capability negotiation, malformed queries and matching replies. Connecting alone sent no time zone. When the Windows ID had no IANA mapping, the reply carried a null value.
+- **macOS 26.7.2.** Apple Swift 6.4.2 passed 33 checks covering zone names, daylight saving time, fractional offsets, search and stale replies. An offscreen AppKit test with a simulated host passed 19 checks in each of Chinese, English and Japanese. It checked the default choice, offline and same-zone results, manual search, previews and window margins. The test compiled the authorization script without executing it.
+- **Installation.** The signed 0.4.0 archive satisfied the installed 0.3.2 app's signing requirement. Installing from the extracted archive kept the pairing, restored both shared folders and left `Australia/Melbourne` in effect. The same six app files were present in the install disk, update archive and DMG. The packaged broker sent the 832,000-byte archive through an in-memory test stream in one update frame. The received archive matched its advertised SHA-256.
+- **Time zone changes.** In the menu bar test, applying the Windows time zone changed `/etc/localtime` to `Asia/Shanghai` and the offset to UTC+08:00. Choosing Melbourne manually restored `Australia/Melbourne` and UTC+11:00. The guest sampled the zone every three seconds for five minutes and recorded only these two changes.
+
+The original report did not specify how macOS selected the US time zone. The test guest started in Australia. This run did not test automatic update delivery over the broker, a guest reboot or location-based time zone changes.
+
 ## Manager 1.4.0: disks for the VM, icons for Light and Dark, 2026-12-10
 
 Manager only; the runtime is the 1.3.0 build, unchanged. Everything in 1.4.0-pre.1 (below) is in this release; what follows is what was added and tested since.
