@@ -112,6 +112,13 @@ public partial class MainWindow
             File.WriteAllText(Path.Combine(vm.DataDirectory, "language.txt"), language);
             ((App)Application.Current).ApplyLanguage(language);
             foreach (var machine in vm.Machines) machine.RefreshLanguage();
+            vm.Monitor.RefreshLanguage();
+            if (olderLoaded)
+            {
+                int choice = OlderPicker.SelectedIndex;
+                ShowOlder(olderReleases);
+                OlderPicker.SelectedIndex = choice;
+            }
             foreach (var item in new[] { (VmNameText, "Name", "S21"), (VmSummaryText, "Summary", "S22"), (VmRecoveryText, "Recovery", "S64") })
             {
                 var binding = new System.Windows.Data.Binding("Selected." + item.Item2) { TargetNullValue = FindResource(item.Item3) };

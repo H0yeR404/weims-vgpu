@@ -31,8 +31,8 @@
 <sys:String x:Key="FullScreenHint">在虚拟机窗口里按 Ctrl+Alt+Enter 也可以切换。全屏时把鼠标停在屏幕顶部中间，会出现工具条。</sys:String>
 <sys:String x:Key="S26">开始使用</sys:String>
 <sys:String x:Key="S27">创建虚拟机</sys:String>
-<sys:String x:Key="S28">从恢复镜像安装 macOS</sys:String>
-<sys:String x:Key="S29">选择 BaseSystem.dmg 或 .img，准备系统盘与启动环境。</sys:String>
+<sys:String x:Key="S28">macOS 26 及更早版本 · Intel（x86-64）</sys:String>
+<sys:String x:Key="S29">从 Apple 下载 Big Sur 至 Tahoe 的恢复镜像，或选择本地 BaseSystem.dmg / .img。</sys:String>
 <sys:String x:Key="S30">显示窗口独立运行</sys:String>
 <sys:String x:Key="S31">关闭此管理器不会关闭虚拟机。请在 macOS 中正常关机；分辨率、硬件与输入模式会在下次启动时生效。</sys:String>
 <sys:String x:Key="S32">启动兼容配置已内置</sys:String>
@@ -42,7 +42,7 @@
 <sys:String x:Key="S36">CPU 核心数</sys:String>
 <sys:String x:Key="S37">内存（MiB）</sys:String>
 <sys:String x:Key="S38">网络 · NAT</sys:String>
-<sys:String x:Key="S39">虚拟机共享宿主网络，恢复安装需要联网。</sys:String>
+<sys:String x:Key="S39">通过主机联网。关闭后 Guest Tools 连接和 SSH 转发暂停。在线恢复需要网络。</sys:String>
 <sys:String x:Key="S40">SSH 转发端口 → 客户机 22</sys:String>
 <sys:String x:Key="S42">端口仅绑定 127.0.0.1；不同虚拟机请使用不同端口。</sys:String>
 <sys:String x:Key="S43">系统磁盘</sys:String>
@@ -66,7 +66,7 @@
 <sys:String x:Key="S61">1. 选择 BaseSystem.dmg / .img 与新目录。
 2. 提供已经配置好新图形通道的 OpenCore、OVMF 固件及 ROM。
 3. 创建系统盘，再在独立窗口中进入恢复环境安装。</sys:String>
-<sys:String x:Key="S62">打开安装向导</sys:String>
+<sys:String x:Key="S62">Intel 恢复</sys:String>
 <sys:String x:Key="S63">当前虚拟机的安装介质</sys:String>
 <sys:String x:Key="S64">未选择虚拟机</sys:String>
 <sys:String x:Key="S65">下次启动时挂载恢复镜像（只读）</sys:String>
@@ -98,9 +98,9 @@
 <sys:String x:Key="S91">强制停止 QEMU…</sys:String>
 <sys:String x:Key="S92">优先在 macOS 内关机。强制停止可能丢失未保存的数据。</sys:String>
 <sys:String x:Key="S93">刷新</sys:String>
-<sys:String x:Key="S94">Weims · 恢复安装向导</sys:String>
-<sys:String x:Key="S95">创建你的 Mac 工作空间</sys:String>
-<sys:String x:Key="S96">选择存储位置，其余下载与引导文件由软件准备</sys:String>
+<sys:String x:Key="S94">Weims · Intel 恢复安装</sys:String>
+<sys:String x:Key="S95">安装 macOS · Intel</sys:String>
+<sys:String x:Key="S96">适用于 macOS 11–15 和 26。选择在线恢复镜像或本地文件。</sys:String>
 <sys:String x:Key="S97">01  恢复镜像与存储</sys:String>
 <sys:String x:Key="S98">名称（英文字母、数字、下划线、短横线）</sys:String>
 <sys:String x:Key="S99">或选择本地 BaseSystem.dmg / .img（关闭自动下载）</sys:String>
@@ -199,12 +199,12 @@
 <sys:String x:Key="S193">{Path.GetFileName(exe)} 退出码 {process.ExitCode}\n</sys:String>
 <sys:String x:Key="S194">窗口大小</sys:String>
 <sys:String x:Key="S195">macOS 跟随窗口：调整窗口大小，macOS 的分辨率随之改变。上面的分辨率是窗口打开时的大小。</sys:String>
-<sys:String x:Key="S198">从 Apple 自动下载 macOS Tahoe 恢复镜像</sys:String>
+<sys:String x:Key="S198">从 Apple 下载所选版本的恢复镜像</sys:String>
 <sys:String x:Key="S199">自动准备运行环境、OpenCore、固件与图形驱动，无需安装 Python、MSYS2 或 WSL。此过程需要联网。</sys:String>
 <sys:String x:Key="S200">高级选项 · 自备引导文件</sys:String>
 <sys:String x:Key="S201">使用自备引导文件与端口，替代自动准备</sys:String>
 <sys:String x:Key="S202">准备完成后，在独立恢复窗口中安装 macOS。</sys:String>
-<sys:String x:Key="S203">1.5.0 · 请为重要数据保留备份。</sys:String>
+<sys:String x:Key="S203">2.0.0-preview.1 · 请为重要数据保留备份。</sys:String>
  <sys:String x:Key="UpdateTitle">软件更新</sys:String>
  <sys:String x:Key="UpdateCheck">检查更新</sys:String>
  <sys:String x:Key="UpdateAuto">自动检查更新</sys:String>
@@ -217,11 +217,11 @@
  <sys:String x:Key="UpdateInstall">一键更新</sys:String>
  <sys:String x:Key="UpdateNotes">更新说明</sys:String>
  <sys:String x:Key="UpdateHelp">从官方 GitHub 仓库下载并校验 SHA256 后安装。安装前请关闭所有虚拟机；管理器将重新启动。免安装版会安装到当前用户的 Weims Manager 文件夹；虚拟机磁盘和运行环境路径保留。</sys:String>
- <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.5.0
+ <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 2.0.0-preview.1
 
-• 虚拟机窗口聚焦时，可以用 Windows 精确式触控板在 macOS 中滚动、缩放和切换桌面。需要支持手势的运行组件，已关闭手势的虚拟机会保留原设置。
-• 在 macOS 菜单栏打开 Weims Guest Tools → 时区…，可以采用 Windows 时区，也可以按城市或 UTC 偏移查找。只有点击“应用”并授权后才会更改时区。
-• Guest Tools 0.4.1 修正了 UTC 偏移匹配。等待授权时可以关闭窗口，等待两分钟后自动超时。</sys:String>
+• 同一列表管理 Intel 和 ARM64。Intel 保留 OpenCore 与 WHPX，支持六个恢复版本。
+• macOS 27 通过 IPSW 恢复。优先使用 Rootstock 和 Metal，回退到 TCG 时声音关闭。
+• ARM64 Guest Tools 支持配对、共享文件夹、剪贴板和标题栏防吸附。请在副本上试用。</sys:String>
  <sys:String x:Key="RuntimeWelcome">把环境准备交给 Weims</sys:String>
  <sys:String x:Key="RuntimeAutomatic">自动准备并校验所需组件，保存全部路径。优先使用随附的运行组件，缺少的依赖项会按需下载。</sys:String>
  <sys:String x:Key="RuntimeComponents">虚拟机运行组件</sys:String>
@@ -301,4 +301,41 @@
 <sys:String x:Key="UpdateOlderHint">需要时可以换回更早的版本：虚拟机、磁盘和设置不变。列表按上面的频道列出 GitHub 上比现在旧的版本，安装包同样校验 SHA256。先关闭虚拟机并交回 USB 设备。从预览版换回正式版时，会卸载 Weims Manager Preview，更新频道改为正式版。</sys:String>
 <sys:String x:Key="UpdateOlderList">列出更早的版本</sys:String>
 <sys:String x:Key="UpdateOlderInstall">安装此版本</sys:String>
+<sys:String x:Key="ArmTitle">macOS 27 · Apple Silicon（ARM64）</sys:String>
+<sys:String x:Key="ArmManage">IPSW 恢复</sys:String>
+<sys:String x:Key="ArmHint">选择在线版本或本地 IPSW。优先使用 Rootstock，条件不满足时使用较慢的 TCG。</sys:String>
+<sys:String x:Key="ArmIpsw">IPSW 文件、版本号或 latest</sys:String>
+<sys:String x:Key="ArmDisk">磁盘 (GiB)</sys:String>
+<sys:String x:Key="ArmMemory">内存 (GiB)</sys:String>
+<sys:String x:Key="ArmCpus">CPU 核心</sys:String>
+<sys:String x:Key="ArmNetwork">允许虚拟机联网</sys:String>
+<sys:String x:Key="ArmCreateInfo">版本号和 latest 可能下载数十 GB。恢复会连接 Apple 验证签名，完成后不会启动虚拟机。</sys:String>
+<sys:String x:Key="ArmToolsHint">连接 Guest Tools 需开启网络和集成。登录后可在 W 菜单中开启标题栏防吸附。</sys:String>
+<sys:String x:Key="ArmToolsConfirm">插入只读安装盘吗？网络与集成均开启时可自动配对，否则使用离线 Files 盘。请先弹出旧盘。</sys:String>
+<sys:String x:Key="ArmToolsSend">放入光盘</sys:String>
+<sys:String x:Key="ArmToolsSending">正在核对 ARM64 安装包并放入光盘。</sys:String>
+<sys:String x:Key="ArmToolsSent">光盘已放入。把 Files 中的 ZIP 复制到下载文件夹，解压并打开 Install Weims Guest Tools。弹出 Files 后，在菜单栏的 W 中点“拖动标题栏时绕过吸附”。</sys:String>
+<sys:String x:Key="ArmToolsFailed">未能放入光盘。请确认安装包完整、虚拟机仍在运行且旧的 Files 光盘已弹出，然后刷新。</sys:String>
+<sys:String x:Key="ArmRefreshHint">点击“刷新”查看此配置下的 ARM64 虚拟机。</sys:String>
+<sys:String x:Key="ArmMissing">请选择包含 reims-ctl 和 ARM64 QEMU 的 Weims 运行组件。</sys:String>
+<sys:String x:Key="ArmNone">此配置中没有 ARM64 虚拟机。</sys:String>
+<sys:String x:Key="ArmStarting">首次启动可能下载固件。macOS 创建数据卷后会自动重启，遇到早期错误时还可能自动重试。关闭此对话框后，已开始的启动流程会继续在后台运行。</sys:String>
+<sys:String x:Key="ArmRunning">正在处理，请保持窗口打开。</sys:String>
+<sys:String x:Key="ArmFailed">操作未完成。请检查运行组件、磁盘空间和虚拟机状态。</sys:String>
+<sys:String x:Key="ArmCreated">恢复完成。关闭此窗口后可在主列表中配置和启动。</sys:String>
+<sys:String x:Key="ArmStopping">正在等待 macOS 关机。请在虚拟机内处理未保存的文档。</sys:String>
+<sys:String x:Key="ArmStale">状态已变化或有其他虚拟机在运行。请刷新后重试。</sys:String>
+<sys:String x:Key="ArmInvalid">请检查名称、镜像、磁盘大小（32 至 2840 GiB）及 CPU 和内存设置。</sys:String>
+<sys:String x:Key="ArmRestoreStep">正在恢复，当前步骤进度</sys:String>
+<sys:String x:Key="IntelVersion">macOS 版本</sys:String>
+<sys:String x:Key="ArmSsh">端口设为 0 可关闭 SSH 转发。</sys:String>
+<sys:String x:Key="ArmPairSent">请在 10 分钟内打开 Weims Guest Tools 安装盘，双击 Install Weims Guest Tools。</sys:String>
+<sys:String x:Key="ArmSoundOn">启用虚拟音频设备</sys:String>
+<sys:String x:Key="ArmSoundInfo">Rootstock 使用 virtio-sound。TCG 模式下声音和麦克风均关闭。</sys:String>
+<sys:String x:Key="ArmFallback">Rootstock 不可用，已改用较慢的 TCG。请检查 WHP、监视器校验和运行日志。</sys:String>
+<sys:String x:Key="ArmStarted">已启动 ARM64 虚拟机</sys:String>
+<sys:String x:Key="ArmUsbHint">ARM64 仅支持 USB 设备直通。不能直接挂载物理盘。移除存储设备前请先在 macOS 中推出。</sys:String>
+<sys:String x:Key="ArmServices">开启网络和集成后，登录 macOS 并安装 Guest Tools。授权后可从 W 菜单开启标题栏防吸附。剪贴板仅在本机窗口位于前台时共享。</sys:String>
+<sys:String x:Key="UsbAsDisk">作为磁盘</sys:String>
+<sys:String x:Key="UsbAsDevice">作为 USB 设备</sys:String>
 </ResourceDictionary>

@@ -22,6 +22,13 @@ public sealed class VmConfig : Observable, IDataErrorInfo
     public string ConfigPath { get; }
     public string DirectoryPath => Path.GetDirectoryName(Path.GetDirectoryName(ConfigPath))!;
     public string RuntimePath => Path.Combine(Path.GetDirectoryName(ConfigPath)!, "runtime.json");
+    public Arm64Control.Guest? ArmSource { get; internal set; }
+    public bool IsArm64 => Data["architecture"]?.GetValue<string>() == "arm64";
+    public bool IsIntel => !IsArm64;
+    public string LibraryLabel => $"{Name}  ·  {Architecture}";
+    public string Architecture => IsArm64 ? "ARM64" : "Intel";
+    public bool NetworkEnabled { get => Data["network_enabled"]?.GetValue<bool>() ?? true; set => Write("network_enabled", value); }
+    public bool AudioEnabled { get => Data["audio_enabled"]?.GetValue<bool>() ?? true; set => Write("audio_enabled", value); }
     public string Name => Data["display_name"]?.GetValue<string>() ?? Path.GetFileName(DirectoryPath);
     public void RefreshLanguage() => Changed(nameof(Summary));
     public string Summary => Text.Get($"{Cpus} 核 · {MemoryMiB / 1024} GiB · {Resolution}", $"{Cpus} cores · {MemoryMiB / 1024} GiB · {Resolution}", $"{Cpus} コア · {MemoryMiB / 1024} GiB · {Resolution}");
@@ -54,7 +61,7 @@ public sealed class VmConfig : Observable, IDataErrorInfo
     public string SshPortInput { get => sshInput ?? SshPort.ToString(); set { sshInput = value; if (int.TryParse(value, out int n)) SshPort = n; Changed(); } }
     public string Error => "";
     public string this[string property] => property is nameof(SshPortInput)
-        && (!int.TryParse(SshPortInput, out var n) || n < 1024 || n > 65535) ? Text.Get("请输入 1024–65535 的整数端口。", "Enter an integer port between 1024 and 65535.", "1024〜65535 の整数でポートを入力してください。") : "";
+        && (!int.TryParse(SshPortInput, out var n) || (n < 1024 && !(IsArm64 && n == 0)) || n > 65535) ? Text.Get("请输入 1024–65535 的整数端口。", "Enter an integer port between 1024 and 65535.", "1024〜65535 の整数でポートを入力してください。") : "";
     public bool Borderless { get => Data["borderless"]?.GetValue<bool>() ?? false; set => Write("borderless", value); }
     public bool FreePointer { get => Data["free_pointer"]?.GetValue<bool>() ?? false; set => Write("free_pointer", value); }
     /// <summary>Forward multi-finger gestures to the focused VM by default on supported runtimes.</summary>
@@ -107,6 +114,8 @@ public sealed class VmConfig : Observable, IDataErrorInfo
 
     public void Validate(bool files = true)
     {
+        if (Data["network_enabled"] is { } net && (net is not JsonValue flagNet || !flagNet.TryGetValue<bool>(out _)))
+            throw new InvalidDataException(Text.Get("network_enabled 应为 true 或 false。", "network_enabled must be true or false.", "network_enabled は true か false にしてください。"));
         if (this[nameof(SshPortInput)] != "") throw new InvalidDataException(Text.Get("端口输入无效，请返回硬件与网络页面修正。", "Invalid port input. Correct it on the Hardware & Network page.", "ポートの入力が無効です。「ハードウェアとネットワーク」ページで修正してください。"));
         if (Cpus < 2 || Cpus > 64) throw new InvalidDataException(Text.Get("CPU 核心数应在 2–64 之间。", "CPU cores must be between 2 and 64.", "CPU コア数は 2〜64 にしてください。"));
         if (MemoryMiB < 4096 || MemoryMiB > 262144 || MemoryMiB % 1024 != 0) throw new InvalidDataException(Text.Get("内存应为 4096–262144 MiB，且为 1024 的整数倍。", "Memory must be 4096–262144 MiB in multiples of 1024.", "メモリは 4096〜262144 MiB で、1024 の倍数にしてください。"));
@@ -115,7 +124,7 @@ public sealed class VmConfig : Observable, IDataErrorInfo
             throw new InvalidDataException(Text.Get("分辨率格式为 2560x1440；支持宽 800–4096、高 600–2160。", "Use a resolution such as 2560x1440. Supported width: 800–4096; height: 600–2160.", "解像度は 2560x1440 のように指定してください。対応する幅は 800〜4096、高さは 600〜2160 です。"));
         if (DisplayMode is not ("legacy" or "auto" or "fixed"))
             throw new InvalidDataException(Text.Get("显示模式应为 legacy、auto 或 fixed。", "Display mode must be legacy, auto or fixed.", "表示モードは legacy、auto、fixed のいずれかにしてください。"));
-        if (SshPort < 1024 || SshPort > 65535)
+        if (SshPort < 1024 && !(IsArm64 && SshPort == 0) || SshPort > 65535)
             throw new InvalidDataException(Text.Get("SSH 转发端口应为 1024–65535 之间的整数。", "The SSH forwarding port must be an integer between 1024 and 65535.", "SSH 転送ポートは 1024〜65535 の整数にしてください。"));
         if (!Integration.InRange(IntegrationPort))
             throw new InvalidDataException(Text.Get($"集成端口应在 {Integration.PortBase}–{Integration.PortBase + Integration.PortCount - 1} 之间。", $"The integration port must be between {Integration.PortBase} and {Integration.PortBase + Integration.PortCount - 1}.", $"連携ポートは {Integration.PortBase}〜{Integration.PortBase + Integration.PortCount - 1} にしてください。"));
@@ -134,6 +143,12 @@ public sealed class VmConfig : Observable, IDataErrorInfo
         if (ShareConfig.Problem(Shares) is { } problem) throw new InvalidDataException(problem);
         if (UploadLimitMiB < 0 || UploadLimitMiB > MaxUploadLimitMiB)
             throw new InvalidDataException(Text.Get($"上传限速应为 0–{MaxUploadLimitMiB} MiB/s，0 表示不限。", $"The upload limit must be 0–{MaxUploadLimitMiB} MiB/s; 0 means no limit.", $"アップロード上限は 0〜{MaxUploadLimitMiB} MiB/s にしてください。0 は無制限です。"));
+        if (IsArm64)
+        {
+            if (!Path.IsPathFullyQualified(Disk) || files && !File.Exists(Disk))
+                throw new FileNotFoundException(Text.Get("找不到 ARM64 系统盘。", "ARM64 disk not found.", "ARM64 のディスクが見つかりません。"));
+            return;
+        }
         if (!Regex.IsMatch(Mac, @"^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$")) throw new InvalidDataException(Text.Get("MAC 地址格式错误。", "Invalid MAC address format.", "MAC アドレスの形式が無効です。"));
         foreach (var path in new[] { Disk, OpenCore, FirmwareCode, FirmwareVars, Rom }.Concat(RecoveryAttached ? new[] { Recovery } : Array.Empty<string>()))
         {
@@ -150,6 +165,7 @@ public sealed class VmConfig : Observable, IDataErrorInfo
     /// </summary>
     public void SaveOnly(params string[] keys)
     {
+        if (IsArm64 && !File.Exists(ConfigPath)) { Save(); return; }
         var stored = Load(ConfigPath);
         foreach (var key in keys) { if (Data[key] is { } value) stored.Data[key] = value.DeepClone(); else stored.Data.Remove(key); }
         stored.Validate(false);
@@ -174,6 +190,8 @@ public sealed class EngineSettings : Observable
     public bool SupportsSystemKeys => Has("system-keys");
     /// <summary>QEMU has the USB multitouch device and the window can route Precision Touchpad input.</summary>
     public bool SupportsTrackpadGestures => Has("trackpad-gestures");
+    /// <summary>WHPX accepts the nested-virt option in this version of QEMU.</summary>
+    public bool SupportsWhpxNestedOption => Has("whpx-nested-virt");
     /// <summary>QEMU has the usb-media-keys device, a consumer control the keyboard's media keys go to.</summary>
     public bool SupportsMediaKeys => Has("media-keys");
     /// <summary>The runtime's reims-util makes boot images for every model in MacModel.Choices, not upstream's two alone.</summary>

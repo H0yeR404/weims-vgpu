@@ -43,6 +43,7 @@ public static class Integration
     /// </summary>
     public static void StartBroker(VmConfig c)
     {
+        if (!c.NetworkEnabled) throw new InvalidOperationException(NetworkOff);
         var exe = BrokerExecutable();
         if (!File.Exists(exe)) throw new FileNotFoundException(Text.Get("缺少集成组件：", "Missing integration component: ", "連携コンポーネントが見つかりません：") + exe);
         var info = new ProcessStartInfo(exe) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden, WorkingDirectory = Path.GetDirectoryName(exe)! };
@@ -56,6 +57,9 @@ public static class Integration
     // Counted per QEMU run: a VM that is started again begins with a clean count.
     static readonly Dictionary<string, (string Run, int Attempts, DateTime Last)> restarts = new(StringComparer.OrdinalIgnoreCase);
     public const int MaxRestartAttempts = 3;
+    public static string NetworkOff => Text.Get("网络已关闭。请在关机后启用网络，才能使用 Guest Tools 联机功能。",
+        "Network off. Enable networking with the VM stopped to connect Guest Tools.",
+        "ネットワークはオフです。Guest Tools を接続するには VM の停止中にネットワークを有効にしてください。");
 
     /// <summary>
     /// Called by whoever looks at a VM's state (Manager's poll, the CLI's status). There is no resident
@@ -65,6 +69,7 @@ public static class Integration
     public static BrokerState Supervise(VmConfig c, bool vmRunning, Func<DateTime>? clock = null, Action<VmConfig>? start = null)
     {
         var now = (clock ?? (() => DateTime.UtcNow))();
+        if (!c.NetworkEnabled) return BrokerState.Offline(NetworkOff);
         if (!c.IntegrationEnabled || !vmRunning) { lock (restarts) restarts.Remove(c.ConfigPath); return BrokerState.Read(c, now); }
         var runtime = VmService.Runtime(c);
         if (!RuntimeSupported(runtime))

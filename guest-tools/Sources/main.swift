@@ -11,9 +11,18 @@ import CryptoKit
 import Foundation
 import Network
 
+#if arch(arm64)
+let helperVersion: String = "0.5.0"
+#else
 let helperVersion = "0.4.1"
+#endif
 let protocolVersion = 1
+#if arch(arm64)
+// ARM64 builds are reinstalled from Manager. They do not trust the Intel update archive.
+let helperCapabilities = ["clipboard-text", "shares", "files", "time-zone"]
+#else
 let helperCapabilities = ["clipboard-text", "self-update", "shares", "files", "time-zone"]
+#endif
 let hostAddress = "10.0.2.2"
 let portBase: UInt16 = 46400
 let portCount: UInt16 = 64
@@ -63,9 +72,14 @@ struct Pairing: Codable {
 }
 
 enum Store {
+    #if arch(arm64)
+    static let folderName = "Weims Guest Tools ARM64"
+    #else
+    static let folderName = "Weims Guest Tools"
+    #endif
     static var directory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Weims Guest Tools", isDirectory: true)
+            .appendingPathComponent(folderName, isDirectory: true)
     }
     static var file: URL { directory.appendingPathComponent("pairing.json") }
 
@@ -366,7 +380,7 @@ final class Client {
 
     private func suspend(_ value: Bool) {
         suspended = value
-        if value { drop(); status = L("Paused: another user is using the screen", "已暂停：屏幕由其他用户使用") } else { connect() }
+        if value { drop(); status = L("Paused: another user is using the screen", "已暂停：屏幕由其他用户使用", "別のユーザが画面を使用しているため一時停止中") } else { connect() }
     }
 
     /// Another instance paired on the command line; pick up what it stored.
@@ -408,8 +422,8 @@ final class Client {
         // A ticket from the install disk comes first: the user has just installed from Weims Manager,
         // and whatever pairing is stored may be from before a reset on the host.
         if let ticket = Store.loadTicket() { redeem(ticket); return }
-        guard let pairing = pairing else { status = L("Not paired", "未配对"); return }
-        status = L("Connecting…", "正在连接…")
+        guard let pairing = pairing else { status = L("Not paired", "未配对", "未ペアリング"); return }
+        status = L("Connecting…", "正在连接…", "接続中…")
         // The broker normally stays on its port, so that is tried first and alone. If nothing with
         // the paired certificate answers there, the broker may have moved: when its port is taken on
         // the host it picks another in a fixed range of 64. Several VMs share the same 10.0.2.2, so
@@ -422,7 +436,7 @@ final class Client {
                 // Besides a broker that is not running, the usual cause is macOS itself: until the user allows
                 // this app under Local Network, every connection to 10.0.2.2 fails at once.
                 self?.status = L("Host not found. Check that integration is on for this VM in Weims Manager, and that Weims Guest Tools is allowed in System Settings › Privacy & Security › Local Network.",
-                                 "找不到宿主。请确认已在 Weims Manager 里为此虚拟机开启集成，并在“系统设置 › 隐私与安全性 › 本地网络”里允许 Weims Guest Tools。")
+                                 "找不到宿主。请确认已在 Weims Manager 里为此虚拟机开启集成，并在“系统设置 › 隐私与安全性 › 本地网络”里允许 Weims Guest Tools。", "ホストが見つかりません。Weims Manager でこの VM の連携を有効にし、「システム設定」→「プライバシーとセキュリティ」→「ローカルネットワーク」で Weims Guest Tools を許可してください。")
                 self?.scheduleRetry()
             }
         }
@@ -492,7 +506,7 @@ final class Client {
         active = false
         stopUpload()
         Log.write((wasSession ? "disconnected: " : "handshake failed: ") + reason)
-        status = L("Disconnected. Reconnecting…", "连接已断开，正在重连…")
+        status = L("Disconnected. Reconnecting…", "连接已断开，正在重连…", "接続が切れました。再接続中…")
         if wasSession { retryDelay = 2; folders.hostGone() }
         scheduleRetry()
     }
@@ -539,12 +553,12 @@ final class Client {
     private func redeem(_ ticket: Ticket) {
         if ticket.expired || redeemAttempts >= 40 {
             giveUpTicket(ticket, L("The install disk's pairing has expired. In Weims Manager, click Install Guest Tools again, or pair from this menu.",
-                                   "安装盘里的配对信息已过期。请在 Weims Manager 里重新点“安装 Guest Tools”，或从此菜单配对。"))
+                                   "安装盘里的配对信息已过期。请在 Weims Manager 里重新点“安装 Guest Tools”，或从此菜单配对。", "インストールディスクのペアリング情報は期限切れです。Weims Manager でもう一度 Guest Tools をインストールするか、このメニューからペアリングしてください。"))
             return
         }
         if redeemAttempts == 0 { onInstall?(.started) }
         redeemAttempts += 1
-        status = L("Pairing with the host…", "正在与宿主配对…")
+        status = L("Pairing with the host…", "正在与宿主配对…", "ホストとペアリング中…")
         let attempt = Link(port: ticket.port) { _ in true }
         redeeming = attempt
         var answered = false
@@ -567,7 +581,7 @@ final class Client {
             attempt.onClosed = nil
             attempt.close("ticket refused")
             giveUpTicket(ticket, L("The host did not accept the install disk's pairing. In Weims Manager, click Install Guest Tools again, or pair from this menu.",
-                                   "宿主没有接受安装盘里的配对信息。请在 Weims Manager 里重新点“安装 Guest Tools”，或从此菜单配对。"))
+                                   "宿主没有接受安装盘里的配对信息。请在 Weims Manager 里重新点“安装 Guest Tools”，或从此菜单配对。", "ホストがディスクのペアリング情報を受け付けませんでした。もう一度インストールするか、このメニューからペアリングしてください。"))
         }
         attempt.onFrame = { [weak self, weak attempt] frame in
             guard let self = self, let attempt = attempt, self.redeeming === attempt else { return }
@@ -588,7 +602,7 @@ final class Client {
                 attempt.close("paired")
                 let stored = Pairing(port: ticket.port, fingerprint: fingerprint, token: token)
                 guard Store.save(stored) else {
-                    self.giveUpTicket(ticket, L("Paired, but the pairing could not be stored.", "配对成功，但无法保存配对信息。")); return
+                    self.giveUpTicket(ticket, L("Paired, but the pairing could not be stored.", "配对成功，但无法保存配对信息。", "ペアリングは完了しましたが、情報を保存できませんでした。")); return
                 }
                 Store.removeTicket()
                 self.pairing = stored
@@ -736,7 +750,7 @@ final class Client {
         pairingRound += 1
         let round = pairingRound
         pairingDone = done
-        status = L("Pairing…", "正在配对…")
+        status = L("Pairing…", "正在配对…", "ペアリング中…")
         for offset in 0..<portCount {
             let attempt = PairAttempt(link: Link(port: portBase + offset) { _ in true })
             attempts.append(attempt)
@@ -753,7 +767,7 @@ final class Client {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 180) { [weak self] in
             guard let self = self, self.pairingRound == round else { return }
-            self.finishPairing(L("Nobody confirmed the number in Weims Manager in time.", "没有人在 Weims Manager 里及时确认这个数字。"))
+            self.finishPairing(L("Nobody confirmed the number in Weims Manager in time.", "没有人在 Weims Manager 里及时确认这个数字。", "Weims Manager での番号確認がタイムアウトしました。"))
         }
     }
 
@@ -777,7 +791,7 @@ final class Client {
         pairingDone = nil
         pairingRound += 1
         endAttempts()
-        status = problem == nil ? L("Paired", "已配对") : (pairing == nil ? L("Not paired", "未配对") : L("Pairing failed", "配对失败"))
+        status = problem == nil ? L("Paired", "已配对", "ペアリング済み") : (pairing == nil ? L("Not paired", "未配对", "未ペアリング") : L("Pairing failed", "配对失败", "ペアリング失敗"))
         done(problem)
         connect()
     }
@@ -798,18 +812,18 @@ final class Client {
             onDigits(pairingDigits(fingerprint: fingerprint, helper: attempt.nonce, broker: theirs))
         case (.shown, "paired"):
             guard let token = frame.header["token"] as? String, let fingerprint = attempt.link.fingerprint else {
-                finishPairing(L("The host sent an incomplete answer.", "宿主的应答不完整。")); return
+                finishPairing(L("The host sent an incomplete answer.", "宿主的应答不完整。", "ホストからの応答が不完全です。")); return
             }
             let stored = Pairing(port: attempt.link.port, fingerprint: fingerprint, token: token)
-            guard Store.save(stored) else { finishPairing(L("Paired, but the pairing could not be stored.", "配对成功，但无法保存配对信息。")); return }
+            guard Store.save(stored) else { finishPairing(L("Paired, but the pairing could not be stored.", "配对成功，但无法保存配对信息。", "ペアリングは完了しましたが、情報を保存できませんでした。")); return }
             pairing = stored
             retryDelay = 2
             Log.write("paired with the host on port \(attempt.link.port)")
             finishPairing(nil)
         case (.shown, "error"):
             finishPairing(frame.header["code"] as? String == "pair-declined"
-                ? L("In Weims Manager the numbers were marked as different. Nothing was paired.", "Weims Manager 里选择了“不一致”，没有完成配对。")
-                : L("Nobody confirmed the number in Weims Manager in time.", "没有人在 Weims Manager 里及时确认这个数字。"))
+                ? L("In Weims Manager the numbers were marked as different. Nothing was paired.", "Weims Manager 里选择了“不一致”，没有完成配对。", "Weims Manager で番号が一致しないと確認されたため、ペアリングしませんでした。")
+                : L("Nobody confirmed the number in Weims Manager in time.", "没有人在 Weims Manager 里及时确认这个数字。", "Weims Manager での番号確認がタイムアウトしました。"))
         default:
             // A broker without an open pairing window, or one that is busy with another request.
             attempt.link.close("not pairing")
@@ -819,10 +833,10 @@ final class Client {
     private func pairingClosed(_ attempt: PairAttempt) {
         attempts.removeAll { $0 === attempt }
         if attempt.step == .shown {
-            finishPairing(L("The connection to the host was lost before the pairing was confirmed.", "在确认配对之前，与宿主的连接断开了。"))
+            finishPairing(L("The connection to the host was lost before the pairing was confirmed.", "在确认配对之前，与宿主的连接断开了。", "ペアリングを確認する前にホストとの接続が切れました。"))
         } else if attempts.isEmpty {
             finishPairing(L("No Weims Manager is waiting to pair. In Weims Manager on Windows, open this VM's Guest Tools settings and click Pair Guest Tools, then try again. If you did, allow Weims Guest Tools in System Settings › Privacy & Security › Local Network.",
-                            "没有 Weims Manager 在等待配对。请先在 Windows 的 Weims Manager 里打开此虚拟机的 Guest Tools 设置，点“配对 Guest Tools”，然后重试。如果已经点过，请在“系统设置 › 隐私与安全性 › 本地网络”里允许 Weims Guest Tools。"))
+                            "没有 Weims Manager 在等待配对。请先在 Windows 的 Weims Manager 里打开此虚拟机的 Guest Tools 设置，点“配对 Guest Tools”，然后重试。如果已经点过，请在“系统设置 › 隐私与安全性 › 本地网络”里允许 Weims Guest Tools。", "ペアリング待ちのホストがありません。Windows の Weims Manager でこの VM の Guest Tools 設定を開き、ペアリングを開始してください。「システム設定」の「ローカルネットワーク」でも Weims Guest Tools を許可してください。"))
         }
     }
 
@@ -856,7 +870,7 @@ final class Client {
             link.close("token refused")
             self.link = nil
             phase = .hello
-            status = L("The host no longer accepts this pairing. Pair again.", "宿主不再接受此配对，请重新配对。")
+            status = L("The host no longer accepts this pairing. Pair again.", "宿主不再接受此配对，请重新配对。", "ホストがこのペアリングを受け付けません。ペアリングし直してください。")
         case .session:
             session(frame, on: link)
         }
@@ -871,7 +885,7 @@ final class Client {
             self.pairing = pairing
             _ = Store.save(pairing)
         }
-        status = L("Connected", "已连接")
+        status = L("Connected", "已连接", "接続済み")
         reportEject()
     }
 
@@ -903,8 +917,10 @@ final class Client {
             lastCount = pasteboard.changeCount
             dirty = false
             Log.write("received text from the host: \(frame.body.count) bytes")
+        #if !arch(arm64)
         case "update":
             applyUpdate(frame, on: link)
+        #endif
         case "shares":
             var offer = SharedFolders.Offer()
             for entry in frame.header["shares"] as? [[String: Any]] ?? [] {
@@ -1050,6 +1066,9 @@ final class Client {
 // MARK: - Menu bar
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    #if arch(arm64)
+    private let drag = WindowDragMenu()
+    #endif
     let client = Client()
     private lazy var timeZonePanel = TimeZonePanel(client: client)
     var item: NSStatusItem!
@@ -1067,10 +1086,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fileSharingLine.isHidden = true
         menu.addItem(fileSharingLine)
         menu.addItem(.separator())
+        #if arch(arm64)
+        drag.install(in: menu)
+        #endif
         menu.addItem(withTitle: L("Time Zone…", "时区…", "時間帯…"), action: #selector(chooseTimeZone), keyEquivalent: "").target = self
-        menu.addItem(withTitle: L("Pair with Host…", "与宿主配对…"), action: #selector(pair), keyEquivalent: "").target = self
+        menu.addItem(withTitle: L("Pair with Host…", "与宿主配对…", "ホストとペアリング…"), action: #selector(pair), keyEquivalent: "").target = self
         menu.addItem(.separator())
-        menu.addItem(withTitle: L("Quit Weims Guest Tools", "退出 Weims Guest Tools"), action: #selector(quit), keyEquivalent: "q").target = self
+        menu.addItem(withTitle: L("Quit Weims Guest Tools", "退出 Weims Guest Tools", "Weims Guest Tools を終了"), action: #selector(quit), keyEquivalent: "q").target = self
         item.menu = menu
         client.onStatus = { [weak self] text in self?.statusLine.title = text }
         client.onFolders = { [weak self] mounts in self?.showFolders(mounts) }
@@ -1079,20 +1101,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // thing macOS shows is its own question about the local network.
         client.onInstall = { [weak self] event in
             guard let self = self else { return }
-            let close = L("Close", "关闭")
+            let close = L("Close", "关闭", "閉じる")
             self.panel.onClose = nil
             switch event {
             case .started:
-                self.panel.show(title: L("Weims Guest Tools is installed", "Weims Guest Tools 已安装"), digits: "",
+                self.panel.show(title: L("Weims Guest Tools is installed", "Weims Guest Tools 已安装", "Weims Guest Tools をインストールしました"), digits: "",
                                 detail: L("Pairing with Weims Manager on Windows… If macOS asks whether Weims Guest Tools may find devices on your local network, click Allow: that is how it reaches Windows.",
-                                          "正在与 Windows 的 Weims Manager 配对…如果 macOS 询问是否允许 Weims Guest Tools 查找本地网络上的设备，请点“允许”：它要靠这个连接 Windows。"), button: close)
+                                          "正在与 Windows 的 Weims Manager 配对…如果 macOS 询问是否允许 Weims Guest Tools 查找本地网络上的设备，请点“允许”：它要靠这个连接 Windows。", "Windows の Weims Manager とペアリング中です。ローカルネットワークへのアクセスを求められたら、ホストと通信するために許可してください。"), button: close)
             case .paired:
-                self.panel.show(title: L("Paired", "配对成功"), digits: "",
-                                detail: L("The clipboard is now shared with Windows while this VM's window is in front. Weims Guest Tools lives in the menu bar.",
-                                          "现在当此虚拟机的窗口在前台时，剪贴板会与 Windows 共享。Weims Guest Tools 在菜单栏里。"), button: close)
+                self.panel.show(title: L("Paired", "配对成功", "ペアリング完了"), digits: "",
+                                detail: L("When enabled, clipboard sharing works while this VM is in front. Weims Guest Tools lives in the menu bar.",
+                                          "开启剪贴板共享后，仅在此虚拟机窗口位于前台时同步。Weims Guest Tools 在菜单栏里。", "VM が前面にある間は設定に応じてクリップボードを共有します。Weims Guest Tools はメニューバーにあります。"), button: close)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in if self?.client.isPairing == false { self?.panel.hide() } }
             case .failed(let problem):
-                self.panel.show(title: L("Installed, but not paired", "已安装，但未配对"), digits: "", detail: problem, button: close)
+                self.panel.show(title: L("Installed, but not paired", "已安装，但未配对", "インストール済み、未ペアリング"), digits: "", detail: problem, button: close)
             }
         }
         // launchd ends the helper with this signal, for an uninstall or a new version. The shared folders are let
@@ -1142,20 +1164,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func chooseTimeZone() { timeZonePanel.show() }
 
     @objc func pair() {
-        let cancel = L("Cancel", "取消")
+        let cancel = L("Cancel", "取消", "キャンセル")
         panel.onClose = { [weak self] in self?.client.cancelPairing() }
-        panel.show(title: L("Looking for Weims Manager…", "正在寻找 Weims Manager…"), digits: "",
-                   detail: L("In Weims Manager on Windows, open this VM's Guest Tools settings and click Pair Guest Tools.", "请在 Windows 的 Weims Manager 里打开此虚拟机的 Guest Tools 设置，点“配对 Guest Tools”。"), button: cancel)
+        panel.show(title: L("Looking for Weims Manager…", "正在寻找 Weims Manager…", "Weims Manager を検索中…"), digits: "",
+                   detail: L("In Weims Manager on Windows, open this VM's Guest Tools settings and click Pair Guest Tools.", "请在 Windows 的 Weims Manager 里打开此虚拟机的 Guest Tools 设置，点“配对 Guest Tools”。", "Windows の Weims Manager でこの VM の Guest Tools 設定を開き、ペアリングを開始してください。"), button: cancel)
         client.pair(onDigits: { [weak self] digits in
-            self?.panel.show(title: L("Compare this number", "请核对这个数字"), digits: digits,
-                             detail: L("Weims Manager on Windows shows a number too. If it is the same, click “They match” there. If it is different, click “They differ”.", "Windows 的 Weims Manager 里也显示着一个数字。如果相同，请在那边点“数字一致”；如果不同，请点“不一致”。"), button: cancel)
+            self?.panel.show(title: L("Compare this number", "请核对这个数字", "番号を確認してください"), digits: digits,
+                             detail: L("Weims Manager on Windows shows a number too. If it is the same, click “They match” there. If it is different, click “They differ”.", "Windows 的 Weims Manager 里也显示着一个数字。如果相同，请在那边点“数字一致”；如果不同，请点“不一致”。", "Windows の Weims Manager にも番号が表示されます。同じ番号なら一致を、異なる場合は不一致を選んでください。"), button: cancel)
         }, done: { [weak self] problem in
             guard let self = self else { return }
             self.panel.onClose = nil
             if let problem = problem {
-                self.panel.show(title: L("Pairing failed", "配对失败"), digits: "", detail: problem, button: L("Close", "关闭"))
+                self.panel.show(title: L("Pairing failed", "配对失败", "ペアリング失敗"), digits: "", detail: problem, button: L("Close", "关闭", "閉じる"))
             } else {
-                self.panel.show(title: L("Paired", "配对成功"), digits: "", detail: L("The clipboard is now shared with Windows while this VM's window is in front.", "现在当此虚拟机的窗口在前台时，剪贴板会与 Windows 共享。"), button: L("Close", "关闭"))
+                self.panel.show(title: L("Paired", "配对成功", "ペアリング完了"), digits: "", detail: L("When enabled, clipboard sharing works while this VM is in front.", "开启剪贴板共享后，仅在此虚拟机窗口位于前台时同步。", "VM が前面にある間は設定に応じてクリップボードを共有します。"), button: L("Close", "关闭", "閉じる"))
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in if self?.client.isPairing == false { self?.panel.hide() } }
             }
         })
@@ -1173,7 +1195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let menu = item.menu else { return }
         for old in folderItems { menu.removeItem(old) }
         folderItems = mounts.sorted { $0.name < $1.name }.map { mount in
-            let entry = NSMenuItem(title: L("Open “\(mount.name)”", "打开“\(mount.name)”"), action: #selector(openFolder(_:)), keyEquivalent: "")
+            let entry = NSMenuItem(title: L("Open “\(mount.name)”", "打开“\(mount.name)”", "「\(mount.name)」を開く"), action: #selector(openFolder(_:)), keyEquivalent: "")
             entry.target = self
             entry.representedObject = mount.path
             return entry
@@ -1187,6 +1209,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func quit() {
+        #if arch(arm64)
+        WeimsDragStop()
+        #endif
         client.end()
         NSApp.terminate(nil)
     }
@@ -1208,7 +1233,7 @@ final class PairingPanel: NSObject {
         window.level = .floating
         heading.font = .boldSystemFont(ofSize: 15)
         number.font = .monospacedDigitSystemFont(ofSize: 60, weight: .semibold)
-        number.setAccessibilityLabel(L("Pairing number", "配对数字"))
+        number.setAccessibilityLabel(L("Pairing number", "配对数字", "ペアリング番号"))
         detail.alignment = .center
         detail.preferredMaxLayoutWidth = 388
         button.target = self
@@ -1264,7 +1289,11 @@ final class PairingPanel: NSObject {
 /// that is, be signed with the same identity. A build with an ad-hoc signature has a requirement
 /// that names one exact build, so such a build never updates itself.
 enum Updater {
+    #if arch(arm64)
+    static let label = "io.weims.guest-tools.arm64"
+    #else
     static let label = "io.weims.guest-tools"
+    #endif
 
     private static func numbers(_ version: String) -> [Int]? {
         let parts = version.split(separator: ".", omittingEmptySubsequences: false)
@@ -1406,7 +1435,7 @@ enum Installer {
         application.setActivationPolicy(.accessory)
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = L("Weims Guest Tools could not be installed", "Weims Guest Tools 安装失败")
+        alert.messageText = L("Weims Guest Tools could not be installed", "Weims Guest Tools 安装失败", "Weims Guest Tools をインストールできませんでした")
         alert.informativeText = detail
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
@@ -1465,7 +1494,7 @@ if Installer.isInstaller {
     // Pairing without the menu: for the one-line installer and for scripted setups.
     let client = Client()
     client.pair(onDigits: { digits in
-        print(L("Number: \(digits)\nIf Weims Manager on Windows shows the same number, confirm it there.", "数字：\(digits)\n如果 Windows 的 Weims Manager 显示的是同一个数字，请在那边确认。"))
+        print(L("Number: \(digits)\nIf Weims Manager on Windows shows the same number, confirm it there.", "数字：\(digits)\n如果 Windows 的 Weims Manager 显示的是同一个数字，请在那边确认。", "番号は \(digits) です。\nWindows の Weims Manager にも同じ番号が表示されたら、そちらで確認してください。"))
         fflush(stdout)
     }, done: { problem in
         if let problem = problem {
@@ -1474,7 +1503,7 @@ if Installer.isInstaller {
         }
         // A helper that is already running picks the new pairing up from the stored file.
         DistributedNotificationCenter.default().postNotificationName(reloadNotification, object: nil, userInfo: nil, deliverImmediately: true)
-        print(L("Paired.", "配对成功。"))
+        print(L("Paired.", "配对成功。", "ペアリングが完了しました。"))
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { exit(0) }
     })
     RunLoop.main.run()

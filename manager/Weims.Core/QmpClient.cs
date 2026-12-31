@@ -69,6 +69,8 @@ public static class QmpEndpoint
 public sealed class QmpClient : IDisposable
 {
     readonly Socket socket;
+    // Use the version of the running process. Manager's selected runtime can change mid-session.
+    internal Version? QemuVersion { get; private set; }
     NetworkStream? stream;
     StreamReader reader = null!;
     StreamWriter writer = null!;
@@ -99,6 +101,11 @@ public sealed class QmpClient : IDisposable
             q.writer = new(q.stream, new UTF8Encoding(false), 4096, true) { AutoFlush = true, NewLine = "\n" };
             var greeting = await q.Read(token);
             if (greeting["QMP"] == null) throw new IOException(Text.Get("无效的 QMP 握手。", "Invalid QMP greeting.", "QMP のグリーティングが無効です。"));
+            if (greeting["QMP"] is JsonObject hello && hello["version"] is JsonObject version &&
+                version["qemu"] is JsonObject number &&
+                number["major"] is JsonValue major && major.TryGetValue<int>(out var a) && a >= 0 &&
+                number["minor"] is JsonValue minor && minor.TryGetValue<int>(out var b) && b >= 0)
+                q.QemuVersion = new Version(a, b);
             await q.Execute("qmp_capabilities", token);
             return q;
         } catch { q.Dispose(); throw; }

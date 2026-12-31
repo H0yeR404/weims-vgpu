@@ -61,6 +61,9 @@ jobs:
       - name: Weims.Usb.Tests (unit checks)
         run: dotnet run --project Weims.Usb.Tests -c Release
 
+      - name: Rootstock monitor and release checks (synthetic inputs)
+        run: python -B ../scripts/test-rootstock-lab.py
+
       # Its own process: the script replaces Start-Process and Get-Process with mocks.
       - name: Update handoff
         run: pwsh -NoProfile -File ./test-update-handoff.ps1
@@ -105,7 +108,9 @@ jobs:
       - name: Weims.UiTests
         run: |
           if (Test-Path ui-evidence) { Remove-Item -Recurse -Force ui-evidence }
-          dotnet run --project Weims.UiTests -c Release
+          dotnet run --project Weims.UiTests -c Release -- --arm64-contract
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet run --project Weims.UiTests -c Release --no-build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

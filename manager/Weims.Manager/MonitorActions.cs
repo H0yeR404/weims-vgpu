@@ -29,6 +29,10 @@ public sealed class LiveFigures : Observable
     public double FramesLevel { get => framesLevel; private set => Set(ref framesLevel, value); }
     public string Note { get => note; private set => Set(ref note, value); }
 
+    VmReading? last;
+    bool counted;
+    public void RefreshLanguage() => Show(last, counted);
+
     const double GiB = 1024.0 * 1024 * 1024;
     /// <summary>The frame rate a full bar stands for: the 60 Hz most displays refresh at.</summary>
     const double FullFrames = 60;
@@ -36,6 +40,8 @@ public sealed class LiveFigures : Observable
     /// <summary>Shows a reading; null for a VM that does not run. <paramref name="framesCounted"/>: the runtime counts frames.</summary>
     public void Show(VmReading? reading, bool framesCounted)
     {
+        last = reading;
+        counted = framesCounted;
         var invariant = CultureInfo.InvariantCulture;
         (Cpu, CpuUnit, CpuLevel) = Percent(reading?.Cpu);
         (Gpu, GpuUnit, GpuLevel) = Percent(reading?.Gpu);
@@ -89,7 +95,7 @@ public partial class MainWindow
         {
             var reading = await Task.Run(() => reader.Read(closing.Token));
             bool counted = await Task.Run(() => vm.Engine.SupportsFrameCount);
-            if (reader == monitor) vm.Monitor.Show(reading, counted);
+            if (reader == monitor && reader.Config == vm.Selected) vm.Monitor.Show(reading, counted);
         }
         catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException or OperationCanceledException or System.ComponentModel.Win32Exception) { if (reader == monitor) vm.Monitor.Show(null, false); }
         finally { monitoring = false; }

@@ -4,7 +4,7 @@
 
 # weims-vgpu
 
-**在 Windows 的窗口里运行带图形加速的 macOS Tahoe，一键完成准备。**
+**在 Windows 上管理 Intel 和 Apple Silicon 架构的 macOS 虚拟机。**
 
 [![Release](https://img.shields.io/github/v/release/H0yeR404/weims-vgpu?style=flat-square&label=release&color=2ea44f)](https://github.com/H0yeR404/weims-vgpu/releases/latest)
 [![Preview](https://img.shields.io/github/v/release/H0yeR404/weims-vgpu?include_prereleases&style=flat-square&label=preview&color=f59e0b)](https://github.com/H0yeR404/weims-vgpu/releases)
@@ -13,16 +13,34 @@
 [![License](https://img.shields.io/badge/license-GPL--2.0--or--later-blue?style=flat-square)](LICENSE)
 
 ![Host](https://img.shields.io/badge/host-Windows%2010%20%2F%2011%20x64-0078D4?style=flat-square)
-![Guest](https://img.shields.io/badge/guest-macOS%2026%20Tahoe-000000?style=flat-square&logo=apple&logoColor=white)
-![Hypervisor](https://img.shields.io/badge/hypervisor-QEMU%20%2B%20WHPX-FF6600?style=flat-square&logo=qemu&logoColor=white)
+![Guest](https://img.shields.io/badge/guest-Intel%20%2B%20ARM64-000000?style=flat-square&logo=apple&logoColor=white)
+![Hypervisor](https://img.shields.io/badge/hypervisor-WHPX%20%2B%20Rootstock-FF6600?style=flat-square&logo=qemu&logoColor=white)
 ![Graphics](https://img.shields.io/badge/graphics-Metal%20%E2%86%92%20Vulkan%201.3-AC162C?style=flat-square&logo=vulkan&logoColor=white)
 ![Manager](https://img.shields.io/badge/manager-.NET%2010-512BD4?style=flat-square&logo=dotnet&logoColor=white)
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
-[正式版下载](https://github.com/H0yeR404/weims-vgpu/releases/latest) · [快速开始](#windows-快速开始--150) · [Guest Tools](#guest-tools剪贴板文件和共享文件夹) · [从源码构建](#从源码构建) · [测试环境](#本机测试环境)
+[正式版下载](https://github.com/H0yeR404/weims-vgpu/releases/latest) · [快速开始](#preview-start) · [Guest Tools](#guest-tools剪贴板文件和共享文件夹) · [从源码构建](#从源码构建) · [测试环境](#本机测试环境)
 
 </div>
+
+<a id="preview-start"></a>
+
+## Weims Manager 2.0.0-preview.1 · 选择恢复方式
+
+[Weims Manager 2.0.0-preview.1 · 版本说明](docs/release-2.0.0-preview.1.zh-CN.md) · [ARM64](docs/arm64.md)
+
+使用便携版时，请先解压完整目录，运行 Weims.Manager.exe，在「运行环境」准备随包组件。要隔离现有设置，请给 Manager 和 CLI 传入同一个新的 `--data-dir` 路径。导入 Intel 的 `state/config.json` 会沿用原盘。请先备份，不要让两个实例同时使用同一磁盘链。
+
+**Intel**　选择「恢复安装 → Intel 恢复」，从 Big Sur 11、Monterey 12、Ventura 13、Sonoma 14、Sequoia 15 和 Tahoe 26 中选择，默认 Tahoe。可以改用本地 `BaseSystem.dmg` 或 `.img`。机型、OpenCore、恢复盘和物理盘挂载只适用于 Intel。版本列表表示可请求的镜像，Apple 的供应情况和各版安装结果可能不同。
+
+**macOS 27 ARM64**　选择「IPSW 恢复」，指定版本、`latest` 或本地 `.ipsw`，设置磁盘、处理器、内存和网络。在线镜像可能需要数十 GB，本地镜像仍需向 Apple 请求签名。恢复结束后关闭向导，在主列表启动。首次创建 Data 卷会自动重启。
+
+Intel 使用 q35、WHPX 和 OpenCore。ARM64 使用 vmapple、Ambrosia 和 Reims 图形通道。兼容的 macOS 27 默认选择 Rootstock 0.1.0-beta.2，支持带底盘的 qcow2。WHP 不可用、监视器校验失败或版本不符时会显示 TCG 回退，运行较慢且关闭声音。
+
+**Guest Tools**　启用网络与集成，在客机登录后插入安装盘。ARM64 0.5.0 和 Intel 0.4.1 使用各自的安装文件，通过 `10.0.2.2` 连接 Broker 并校验 TLS 指纹。共享目录、双向文本与文件剪贴板、上传限速和时区设置共用同一套界面。ARM64 可在 W 菜单启用标题栏防吸附，由你授予辅助功能权限。
+
+**已知限制**　ARM64 不支持 Rosetta 2、硬件断点调试和嵌套虚拟化。Windows 上存在 GPU 导入内存与 CPU 并发写入同一页时丢失更新的风险。请使用测试副本。
 
 > **1.5.0 正式版** · [下载安装包](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.5.0) · [版本说明](docs/release-1.5.0.zh-CN.md)
 
@@ -48,37 +66,37 @@
 
 | | |
 | --- | --- |
-| **图形加速** | macOS 用 Metal 绘图，在你的显卡上转换成 Vulkan；测试机上拖动窗口测得 56 fps。 |
+| **图形加速 (Intel 1.x)** | macOS 用 Metal 绘图，在你的显卡上转换成 Vulkan；测试机上拖动窗口测得 56 fps。 |
 | **一键准备** | Manager 准备运行组件和 Apple 恢复镜像，生成引导镜像和磁盘，无需安装 WSL 或手动编辑 EFI。 |
 | **好用的窗口** | macOS 的分辨率跟随窗口，鼠标自由进出，运行中可切换全屏。 |
 | **Guest Tools** | 共享剪贴板，复制粘贴文件，把这台电脑的文件夹挂载到 macOS。 |
 | **iPhone、iPad 和 USB** | 插在这台电脑上的 iPhone、iPad 可以交给虚拟机：访达里同步和备份，Xcode 里安装和调试应用。U 盘和移动硬盘（包括 USB 3 硬盘盒）作为磁盘交给虚拟机。 |
-| **Mac 机型** | 虚拟机可以是 iMac（27 英寸，2020）或 MacBook Pro（16 英寸，2019）。 |
+| **Mac 机型 (仅 Intel)** | 虚拟机可以是 iMac（27 英寸，2020）或 MacBook Pro（16 英寸，2019）。 |
 | **命令行** | Manager 能做的事，`Weims.Cli.exe` 都能做。 |
 | **实时监控** | 每秒显示运行中虚拟机的 CPU、GPU、内存和帧率。 |
 | **五种外观** | VS Code 配色的浅色和深色、插画上的 Snow 和 Shadow，或你自己的图片；可用英文、简体中文或日语。 |
 
-## Windows 快速开始 · 1.5.0
+## Windows 快速开始 · 2.0.0-preview.1
 
-> 交互软件仍在开发中。本机已验证自动准备并进入 Tahoe 恢复界面，尚未验证从全新安装到桌面的完整流程。
+> 解压 `Weims-Manager-2.0.0-preview.1-win-x64.zip` 并启动 Manager。安装版使用独立的 Weims Manager Preview 目录。
 
 要求：Windows 10 2004+/11 x64、BIOS/UEFI 开启虚拟化、开启 **Windows 虚拟机监控程序平台（WHPX）** 并重启，以及支持 Vulkan 1.3 的显卡与驱动。在“启用或关闭 Windows 功能”中启用 WHPX。软件不会自动修改 BIOS 或启用 Windows 功能。使用安装包**无需 WSL2、MSYS2、Rust 或 .NET SDK**。需要访问 GitHub、Apple 和上游下载服务器。
 
 > **Windows 10**：到 1.2.2 为止，虚拟机在 Windows 10 上可能无法启动，日志里是 `WHPX: Failed to create a virtual processor, hr=80070057`。从 1.2.3 起的运行组件都带有上游对它的修复。我们没有 Windows 10 主机，没有亲自验证：如果虚拟机仍然无法启动，请带上虚拟机日志提交 issue。
 
-### 安装并创建虚拟机
+### Intel 安装步骤
 
 > 已有虚拟机？保留原来的磁盘和配置，直接更新运行组件即可。以下创建步骤仅适用于新虚拟机。
 
-1. 关闭所有虚拟机并退出 Manager，再运行 `Weims-Manager-1.5.0-Setup-x64.exe`，或解压 `Weims-Manager-1.5.0-win-x64.zip`。
-2. 打开 **Weims Manager → 创建虚拟机**，选择新目录、名称和容量（默认 **200 GiB**）。保留从 Apple 自动下载 Tahoe 恢复镜像，也可选择已有的兼容 `BaseSystem.dmg` / `.img`。不支持完整 ISO 或 ARM macOS。
+1. 解压 `Weims-Manager-2.0.0-preview.1-win-x64.zip` 并启动 Manager。安装版使用独立的 Weims Manager Preview 目录。
+2. 在「Intel 恢复」选择新目录、名称、系统版本和磁盘容量（默认 200 GiB）。
 3. 点击**创建**：自动准备 PowerShell、QEMU/Reims，下载并验证 Apple 恢复镜像，生成具有独立机器身份的 OpenCore，准备 OVMF、配套显卡驱动和 ROM，转换恢复镜像并创建空白磁盘。无需手动操作 WSL、编辑 EFI、复制固件或输入 SMC 密钥。已有目标目录会被拒绝；稀疏磁盘容量不代表已预留实际空间。
 4. 启动虚拟机，在 OpenCore 中选择恢复项（隐藏时按**空格**）。进入**磁盘工具 → 显示所有设备**，按容量辨认并仅抹掉**新建的空白系统磁盘**，格式选择 **GUID 分区图 / APFS**。不要抹掉恢复盘或 OpenCore 盘。
-5. 退出磁盘工具，选择**重新安装 macOS Tahoe**和新卷，等待下载和多次重启，按安装进度进入安装器或系统。进入桌面后正常关机（虚拟机窗口会自动关闭），在软件中取消挂载恢复镜像，保存后再次启动。
+5. 退出磁盘工具，选择**重新安装 macOS**和新卷，等待下载和多次重启，按安装进度进入安装器或系统。进入桌面后正常关机（虚拟机窗口会自动关闭），在软件中取消挂载恢复镜像，保存后再次启动。
 
 macOS 的分辨率跟随虚拟机窗口：拖动窗口边缘，画面随之填满新的大小。窗口按**显示与输入**里设置的启动分辨率打开（**800–4096 × 600–2160**）。新建虚拟机默认开启自由鼠标：鼠标可直接移进移出窗口，Windows 快捷键照常可用，但鼠标在虚拟机画面内时 Win 键交给 macOS 作为 Command 键。关闭后，点击窗口会捕获键盘和鼠标，按 **Ctrl+Alt+Win** 释放；需要相对鼠标的游戏使用这种模式。虚拟机运行中，在它的窗口里按 **Ctrl+Alt+Enter**，或在管理器里点**全屏 / 窗口**，可以在窗口和全屏之间切换；全屏时把鼠标停在屏幕顶部中间，会出现一个小工具条，可以最小化或返回窗口。macOS 有声音输出。剪贴板、文件复制粘贴和共享文件夹需要 Guest Tools（见下文）。
 
-macOS 会把虚拟机当作 iMac（27 英寸，2020），使用本版本的运行组件时也可以是 MacBook Pro（16 英寸，2019）：在**创建虚拟机**时选择，以后在虚拟机关机状态下到**硬件与网络 → Mac 机型**更换。换机型会换序列号，iCloud、iMessage 和 App Store 会把它当作新设备；请先在 macOS 里退出 Apple 账户，换好后再登录。磁盘、系统 UUID 和网卡地址不变，切回某个机型时会用回它原来的序列号。两种机型的图形加速和视频硬件解码相同。
+**仅 Intel**　macOS 会把虚拟机当作 iMac（27 英寸，2020），使用本版本的运行组件时也可以是 MacBook Pro（16 英寸，2019）：在**创建虚拟机**时选择，以后在虚拟机关机状态下到**硬件与网络 → Mac 机型**更换。换机型会换序列号，iCloud、iMessage 和 App Store 会把它当作新设备；请先在 macOS 里退出 Apple 账户，换好后再登录。磁盘、系统 UUID 和网卡地址不变，切回某个机型时会用回它原来的序列号。两种机型的图形加速和视频硬件解码相同。
 
 虚拟机运行时，**概览 → 实时监控**每秒显示一次它占用这台电脑的资源：CPU（按虚拟机的处理器核心数计）、GPU（与任务管理器里 QEMU 的数值相同）、QEMU 占用的内存，以及虚拟机窗口每秒显示的画面数。帧率需要本版本的运行组件，画面不变时会很低。
 
@@ -97,19 +115,21 @@ macOS 会把虚拟机当作 iMac（27 英寸，2020），使用本版本的运�
 在应用安装或解压目录打开 Windows PowerShell。`create` 自动准备同样的组件；省略 `--recovery` 即从 Apple 下载。
 
 ```powershell
-.\Weims.Cli.exe create --destination D:\VMs\macOS-Tahoe --disk-gib 200
+.\Weims.Cli.exe create --destination D:\VMs\macOS-Tahoe --macos 26 --disk-gib 200
 .\Weims.Cli.exe start --config D:\VMs\macOS-Tahoe\state\config.json
 .\Weims.Cli.exe status --config D:\VMs\macOS-Tahoe\state\config.json
 .\Weims.Cli.exe shutdown --config D:\VMs\macOS-Tahoe\state\config.json
 .\Weims.Cli.exe shutdown-now --config D:\VMs\macOS-Tahoe\state\config.json
 .\Weims.Cli.exe model --config D:\VMs\macOS-Tahoe\state\config.json --model MacBookPro16,1
+.\Weims.Cli.exe arm64 list
+.\Weims.Cli.exe arm64 status --name Mac27
 ```
 
 `shutdown` 像 macOS 苹果菜单里的关机一样请求关机，有未保存的文档时会先询问。`shutdown-now` 或管理器里的**立即关机**让 macOS 马上关机，不询问，未保存的内容会丢失。在 macOS 对 `shutdown` 没有反应时使用，例如停在设置助理时。更新运行组件后，从虚拟机的第二次启动起可用。
 
 已有的虚拟机直接将其实际 `state/config.json` 传给 `start`，不要重新创建磁盘。用早先版本创建的虚拟机，第一次启动时会重新制作引导镜像，换上当前运行组件的图形驱动，Mac 身份保持不变；原镜像保留在旁边，名为 `OpenCore.img.previous`。当前设置尚无运行环境时先执行 `setup`。GUI 与 CLI 共用设置目录：优先使用更新器保留的自定义目录；否则复用已有的 `%LOCALAPPDATA%\Weims\Manager-Preview`，全新正式版使用 `%LOCALAPPDATA%\Weims\Manager`。可通过 `--data-dir` 指定其他目录。不要重复启动同一磁盘。`shutdown` 请求 macOS 退出所有应用并关机，有未保存的文档时 macOS 会先询问；客户机关机后 QEMU 自动退出。`stop` 只用于 1.1.0 及更早版本启动、关机后仍残留的 QEMU。
 
-[Weims Manager 1.5.0 · 版本说明](docs/release-1.5.0.zh-CN.md) · Guest Tools 0.4.1
+[Weims Manager 2.0.0-preview.1 · 版本说明](docs/release-2.0.0-preview.1.zh-CN.md) · [ARM64](docs/arm64.md) · Guest Tools 0.4.1 (Intel) / 0.5.0 (ARM64)
 
 ## 外观、语言与软件更新
 
@@ -125,7 +145,7 @@ macOS 会把虚拟机当作 iMac（27 英寸，2020），使用本版本的运�
 
 ## 一键准备运行环境
 
-Manager 会从 GitHub 下载并校验支持手势的运行组件 1.5.0。首次使用时点击**一键准备运行环境**。如果之前由 Manager 安装过运行组件，点击**立即更新运行组件**。手动指定的路径会保留，可在**高级设置**中更换。下载 macOS 恢复镜像和缺少的依赖项仍需联网。
+本地便携版和安装版均包含带哈希校验的 2.0.0-preview.1 运行包。使用「一键准备运行环境」解压到新目录。手动指定的旧版路径不会被自动替换。ARM64 需要同时包含控制器和两种 QEMU 的新版运行包。
 
 ## Guest Tools：剪贴板、文件和共享文件夹
 
@@ -135,7 +155,7 @@ Manager 会从 GitHub 下载并校验支持手势的运行组件 1.5.0。首次�
 2. 在管理器里打开**为此虚拟机开启 Guest Tools 集成**，点击**安装 Guest Tools…**。macOS 里会出现一张安装盘。
 3. 在 macOS 里打开安装盘，双击 **Install Weims Guest Tools**。它为当前用户安装，与这台虚拟机配对，然后弹出安装盘。不需要输入任何东西。
 
-在一边复制，到另一边粘贴。文本上限 4 MiB；密码管理器标记为敏感的内容，到另一边后不会进入剪贴板历史。安装了更新的管理器后，macOS 里的 Guest Tools 会自动更新。要移除它，运行安装盘里的 **Uninstall Weims Guest Tools.command**。命令行有同样的功能：`tools-enable`、`tools-install`、`tools-status`。
+文本上限为 4 MiB。Intel 保留签名的自动更新和卸载命令。ARM64 使用独立的本地签名应用，请重新插入安装盘来更新，用 ARM64 ZIP 中的卸载命令移除。 `tools-enable` · `tools-install` · `tools-status`
 
 ### 设置 macOS 时区
 
@@ -164,12 +184,14 @@ Manager 会从 GitHub 下载并校验支持手势的运行组件 1.5.0。首次�
 
 ## USB 设备
 
-**USB** 页可以把这台电脑的 USB 设备交给正在运行的虚拟机。iPhone、iPad 按设备本身交出：macOS 看到的就像插在 Mac 上一样，它会出现在访达里，可以同步和备份，也能在 Xcode 里真机调试。U 盘和移动硬盘作为磁盘交出：Windows 保留自己的驱动并放开这块盘，macOS 看到一块内容相同的 USB 磁盘，速度取决于这块盘本身。使用 UAS 的 USB 3 硬盘盒也这样交出。
+ARM64 提供 USB 直通，物理盘挂载仅限 Intel。请先在 macOS 安全弹出存储设备。
+
+**Intel**　**USB** 页可以把这台电脑的 USB 设备交给正在运行的虚拟机。iPhone、iPad 按设备本身交出：macOS 看到的就像插在 Mac 上一样，它会出现在访达里，可以同步和备份，也能在 Xcode 里真机调试。U 盘和移动硬盘作为磁盘交出：Windows 保留自己的驱动并放开这块盘，macOS 看到一块内容相同的 USB 磁盘，速度取决于这块盘本身。使用 UAS 的 USB 3 硬盘盒也这样交出。
 
 ![交给虚拟机的 iPhone，在访达中](docs/images/usb-iphone-finder.webp)
 
 1. 启动虚拟机，打开 **USB** 页。
-2. U 盘和硬盘可以在**交出方式**里选**作为磁盘**（默认）或**作为 USB 设备**。USB 3 UAS 硬盘只能作为磁盘。
+2. **仅 Intel**　U 盘和硬盘可以在**交出方式**里选**作为磁盘**（默认）或**作为 USB 设备**。USB 3 UAS 硬盘只能作为磁盘。
 3. 点设备旁边的**交给虚拟机**，在 Windows 的管理员确认中点“是”。
 4. 如果管理器提示，把设备拔下再插回。iPhone、iPad 的模式由 macOS 自己切换。
 5. 用完后，磁盘先在 macOS 里推出，再点**交回 Windows**。关闭虚拟机也会交回设备。
@@ -178,14 +200,14 @@ Manager 会从 GitHub 下载并校验支持手势的运行组件 1.5.0。首次�
 
 ## 从源码构建
 
-源码树的运行组件直接基于上游 [Reims vGPU](https://github.com/steelbrain/reims-vgpu) 构建。上游现在自己支持 Windows 主机，本项目只在其上加一个窗口补丁和一个 QEMU 补丁（媒体键设备，以及上游在所固定版本之后做的修复），另给它的引导镜像工具 reims-util 加一个补丁，用来添加 MacBook Pro。1.2.0 起发布的都是这样构建出的运行组件。
+参见[构建说明](docs/reproduce.md)。Preview 固定四个源码仓库和四个补丁，运行组件使用与控制器匹配的 Rootstock 发布归档。
 
 和 1.1.1 相比，它给虚拟机带来的变化：
 
 - macOS 的分辨率跟随窗口：调整窗口大小，画面随之填满。固定分辨率和兼容模式不再提供。
-- 客户机有声音输出。
+- Intel 和 Rootstock 可使用声音，TCG 下关闭。
 - 捕获输入后用 Ctrl+Alt+Win 释放。
-- 用早先版本创建的虚拟机，第一次启动时会重新制作 OpenCore 镜像，换上新运行组件的驱动，Mac 身份保持不变。原镜像保留在旁边，名为 `OpenCore.img.previous`。
+- **仅 Intel**　用早先版本创建的虚拟机，第一次启动时会重新制作 OpenCore 镜像，换上新运行组件的驱动，Mac 身份保持不变。原镜像保留在旁边，名为 `OpenCore.img.previous`。
 - 显卡需要支持 Vulkan 1.3。
 
 安装 [Git for Windows](https://git-scm.com/downloads/win)、[PowerShell 7](https://github.com/PowerShell/PowerShell/releases)、[MSYS2](https://www.msys2.org/)（路径不含空格）和 [.NET 10 SDK](https://dotnet.microsoft.com/download)，然后在 PowerShell 7 中执行：
@@ -200,7 +222,7 @@ pwsh -File manager/build.ps1 -SelfContained
 ./manager/artifacts/Weims-Manager/Weims.Manager.exe
 ```
 
-`fetch.ps1` 获取固定版本的上游源码并打上补丁。`build.ps1` 在 MSYS2 的 CLANG64 环境里运行上游自己的安装脚本（它会安装所需的 MSYS2 包和 Rust 工具链），然后组装出 `build/weims-runtime`。从源码目录启动的管理器会直接使用这个目录。在测试机上首次构建约需十分钟。详细说明、测试方法和发布打包见[从源码构建](docs/reproduce.md)。
+默认运行目录为 `build/preview/runtime`. [Rootstock · ABI 8](docs/reproduce.md)
 
 ## 本机测试环境
 

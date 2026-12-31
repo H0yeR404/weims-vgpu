@@ -6,10 +6,49 @@ try
 {
     if (args.Length == 0 || args[0] is "--help" or "help")
     {
-        Console.WriteLine("Weims 1.5.0 — Windows x64\n\nWeims.Cli setup [--data-dir PATH]\nWeims.Cli create --destination PATH [--name macOS-Tahoe] [--disk-gib 200] [--recovery BaseSystem.dmg] [--model iMac20,1|MacBookPro16,1]\n  Without --recovery, download Tahoe recovery from Apple. Without --model, the VM is an iMac.\nWeims.Cli model --config PATH [--model iMac20,1|MacBookPro16,1] (shows which Mac the VM presents to macOS, or changes it while the VM is stopped; another model has another serial number, so Apple's services see another computer, and each model keeps its own)\nWeims.Cli start --config PATH\nWeims.Cli status --config PATH\nWeims.Cli shutdown --config PATH\nWeims.Cli shutdown-now --config PATH (macOS shuts down at once, without asking about unsaved documents; for a macOS that does not answer shutdown, as in Setup Assistant; after a runtime update it works from the VM's second start)\nWeims.Cli stop --config PATH (only for a VM started by 1.1.0 or older, after guest shutdown)\nWeims.Cli tools-enable|tools-disable --config PATH (Guest Tools: clipboard sharing with macOS; off by default)\nWeims.Cli tools-status --config PATH\nWeims.Cli tools-install --config PATH (puts the Guest Tools install disk into the running VM; installing from it pairs without input)\nWeims.Cli tools-pair --config PATH (pairs with Weims Guest Tools in macOS: both show a four-digit number to compare)\nWeims.Cli tools-reset-pairing --config PATH\nWeims.Cli tools-share --config PATH --folder PATH [--name NAME] [--access write|read] (shares a Windows folder with macOS, where Guest Tools mounts it; an existing name is replaced)\nWeims.Cli tools-unshare --config PATH --name NAME\nWeims.Cli tools-upload-limit --config PATH --mib N (most the guest may send to this PC, in MiB per second; 0, the default, for no limit)\nWeims.Cli usb-list [--config PATH] (this PC's USB devices with their short names, and which a running VM has)\nWeims.Cli usb-attach --config PATH --device NAME [--as disk|usb] [--read-only] (gives a USB device to the running VM until usb-detach or the VM's end; NAME is the short name usb-list shows, or vendor:product; a storage device is given as a disk unless --as usb: Windows keeps its own driver and macOS sees a virtual USB disk with the same contents; a USB 3 UAS disk only as a disk; --read-only only as a disk; Windows asks once for an administrator; at most 4 devices a VM)\nWeims.Cli usb-detach --config PATH --device NAME (gives the device back to Windows)\nWeims.Cli usb-repair (puts Windows' drivers back where a USB session did not end, as after a crash; Windows asks for an administrator)\nAll commands accept --data-dir PATH (same preferences as Manager).\nShutdown asks macOS to quit all apps and shut down; it asks about unsaved documents first. QEMU exits when the guest has powered off.");
+        Console.WriteLine("Weims 2.0.0-preview.1 — Windows x64\n\nWeims.Cli setup [--data-dir PATH]\nWeims.Cli create --destination PATH [--name macOS-Tahoe] [--disk-gib 200] [--macos 26|15|14|13|12|11] [--recovery BaseSystem.dmg|.img] [--network true|false] [--model iMac20,1|MacBookPro16,1]\n  Without --recovery, download a recovery image from Apple (default Tahoe). Intel versions: tahoe, sequoia, sonoma, ventura, monterey, big-sur. Without --model, the VM is an iMac.\nWeims.Cli model --config PATH [--model iMac20,1|MacBookPro16,1] (shows which Mac the VM presents to macOS, or changes it while the VM is stopped; another model has another serial number, so Apple's services see another computer, and each model keeps its own)\nWeims.Cli start --config PATH\nWeims.Cli status --config PATH\nWeims.Cli shutdown --config PATH\nWeims.Cli shutdown-now --config PATH (macOS shuts down at once, without asking about unsaved documents; for a macOS that does not answer shutdown, as in Setup Assistant; after a runtime update it works from the VM's second start)\nWeims.Cli stop --config PATH (only for a VM started by 1.1.0 or older, after guest shutdown)\nWeims.Cli tools-enable|tools-disable --config PATH (Guest Tools: clipboard sharing with macOS; off by default)\nWeims.Cli tools-status --config PATH\nWeims.Cli tools-install --config PATH (puts the Guest Tools install disk into the running VM; installing from it pairs without input)\nWeims.Cli tools-pair --config PATH (pairs with Weims Guest Tools in macOS: both show a four-digit number to compare)\nWeims.Cli tools-reset-pairing --config PATH\nWeims.Cli tools-share --config PATH --folder PATH [--name NAME] [--access write|read] (shares a Windows folder with macOS, where Guest Tools mounts it; an existing name is replaced)\nWeims.Cli tools-unshare --config PATH --name NAME\nWeims.Cli tools-upload-limit --config PATH --mib N (most the guest may send to this PC, in MiB per second; 0, the default, for no limit)\nWeims.Cli usb-list [--config PATH] (this PC's USB devices with their short names, and which a running VM has)\nWeims.Cli usb-attach --config PATH --device NAME [--as disk|usb] [--read-only] (gives a USB device to the running VM until usb-detach or the VM's end; NAME is the short name usb-list shows, or vendor:product; a storage device is given as a disk unless --as usb: Windows keeps its own driver and macOS sees a virtual USB disk with the same contents; a USB 3 UAS disk only as a disk; --read-only only as a disk; Windows asks once for an administrator; at most 4 devices a VM)\nWeims.Cli usb-detach --config PATH --device NAME (gives the device back to Windows)\nWeims.Cli usb-repair (puts Windows' drivers back where a USB session did not end, as after a crash; Windows asks for an administrator)\nAll commands accept --data-dir PATH (same preferences as Manager).\nShutdown asks macOS to quit all apps and shut down; it asks about unsaved documents first. QEMU exits when the guest has powered off.");
+        Console.WriteLine(Arm64Control.Help);
         return 0;
     }
     string command = args[0];
+    if (command == "arm64")
+    {
+        if (args.Length == 1 || args[1] is "help" or "--help") { Console.WriteLine(Arm64Control.Help); return 0; }
+        bool statusOnly = args[1] == "status";
+        // Validate the same target options as shutdown. Status never executes that command.
+        var plan = Arm64Control.Plan(statusOnly ? ["shutdown", ..args[2..]] : args[1..], AppContext.BaseDirectory);
+        var profile = Directory.GetParent(plan.Environment["XDG_CONFIG_HOME"]!)!.Parent!.FullName;
+        var arm = new Arm64Machines(plan.WorkingDirectory, profile);
+        if (statusOnly || args[1] is "start" or "tools-install")
+        {
+            var guest = await arm.Find(plan.ArgumentList[1]);
+            if (statusOnly)
+            {
+                var vm = Arm64Machines.Project(guest);
+                Console.WriteLine($"{guest.Name} · ARM64 · {guest.State} · {guest.Accelerator ?? "auto"}");
+                Console.WriteLine("Config: " + vm.ConfigPath);
+                Console.WriteLine($"Network: {vm.NetworkEnabled}  Audio: {vm.AudioEnabled}  Guest Tools: {vm.IntegrationEnabled}");
+            }
+            else if (args[1] == "start")
+            {
+                var started = await arm.Start(Arm64Machines.Project(guest));
+                Console.WriteLine(started.Accelerator == "tcg" ? "Running on TCG. Check WHP, the monitor and runtime log."
+                    : $"Running: {started.Accelerator}");
+            }
+            else Console.WriteLine(await arm.Install(guest) ? "Inserted the Guest Tools pairing disk." : "Inserted Files for offline installation.");
+            return 0;
+        }
+        using var guard = args[1] is "set" or "shutdown" ? await Arm64Control.GuardTarget(plan) : null;
+        using var controller = System.Diagnostics.Process.Start(plan) ?? throw new IOException("Cannot start reims-ctl.");
+        await controller.WaitForExitAsync();
+        if (controller.ExitCode == 0 && args[1] is "create" or "set")
+        {
+            var name = plan.ArgumentList[1];
+            if (args[1] == "create") Console.WriteLine("Config: " + (await arm.Initialize(name)).ConfigPath);
+            else Arm64Machines.Project(await arm.Find(name)).Save();
+        }
+        return controller.ExitCode;
+    }
     if (command is not ("setup" or "create" or "model" or "start" or "status" or "shutdown" or "shutdown-now" or "stop" or "tools-enable" or "tools-disable" or "tools-status" or "tools-install" or "tools-pair" or "tools-reset-pairing" or "tools-share" or "tools-unshare" or "tools-upload-limit" or "usb-list" or "usb-attach" or "usb-detach" or "usb-repair")) throw new ArgumentException("Unknown command. Use --help.");
     // The one option without a value.
     bool readOnly = args.Contains("--read-only");
@@ -17,7 +56,7 @@ try
     var options = new Dictionary<string,string>();
     for (int i = 1; i < args.Length; i += 2)
     {
-        if (i + 1 == args.Length || !new[] { "--data-dir", "--destination", "--name", "--disk-gib", "--recovery", "--config", "--display-mode", "--folder", "--access", "--mib", "--model", "--device", "--as" }.Contains(args[i]) || !options.TryAdd(args[i], args[i + 1]))
+        if (i + 1 == args.Length || !new[] { "--data-dir", "--destination", "--name", "--disk-gib", "--recovery", "--macos", "--network", "--config", "--display-mode", "--folder", "--access", "--mib", "--model", "--device", "--as" }.Contains(args[i]) || !options.TryAdd(args[i], args[i + 1]))
             throw new ArgumentException("Invalid or duplicate option. Use --help.");
     }
     string Required(string key) => options.TryGetValue(key, out var value) ? value : throw new ArgumentException("Required: " + key);
@@ -35,7 +74,9 @@ try
     }
     else if (command == "create")
     {
-        var c = await GuidedSetup.Create(options.GetValueOrDefault("--name", "macOS-Tahoe"), Path.GetFullPath(Required("--destination")), options.GetValueOrDefault("--recovery"), int.Parse(options.GetValueOrDefault("--disk-gib", "200")), engine, data, progress, cancel.Token, options.GetValueOrDefault("--model"));
+        var release = GuidedSetup.RecoveryVersion(options.GetValueOrDefault("--macos", "26"));
+        var network = bool.Parse(options.GetValueOrDefault("--network", "true"));
+        var c = await GuidedSetup.Create(options.GetValueOrDefault("--name", "macOS-" + release.Name.Replace(" ", "")), Path.GetFullPath(Required("--destination")), options.GetValueOrDefault("--recovery"), int.Parse(options.GetValueOrDefault("--disk-gib", "200")), engine, data, progress, cancel.Token, options.GetValueOrDefault("--model"), release.Slug, network);
         var library = Path.Combine(data, "library.json"); var paths = File.Exists(library) ? JsonSerializer.Deserialize<List<string>>(File.ReadAllText(library))! : [];
         if (!paths.Contains(c.ConfigPath)) paths.Add(c.ConfigPath); JsonFiles.Write(library, paths);
         Console.WriteLine("Ready: " + c.ConfigPath);
@@ -53,6 +94,20 @@ try
     else
     {
         var c = VmConfig.Load(Required("--config"));
+        if (c.IsArm64)
+        {
+            if (command == "model") throw new ArgumentException("Mac model selection is for Intel VMs.");
+            var arm = new Arm64Machines(engine.RuntimeBin, data);
+            var guest = await arm.Find(c.Name);
+            if (!c.ConfigPath.Equals(Arm64Machines.Sidecar(guest.Dir), StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("This ARM64 VM belongs to another profile. Pass its --data-dir.");
+            c = await arm.Resolve(guest);
+            if (command == "start")
+            {
+                Console.WriteLine("Running: " + (await arm.Start(c)).Accelerator);
+                return 0;
+            }
+        }
         if (command == "start" && (EnvironmentSetup.RuntimeUpdateRequired(engine, data) || await EnvironmentSetup.RuntimeIncompatible(engine, cancel.Token))) throw new InvalidOperationException(EnvironmentSetup.RuntimeUpdateRequiredText() + " Run: Weims.Cli setup");
         if (command == "start" && EnvironmentSetup.RuntimeOutdated(engine, data)) Console.Error.WriteLine("This version comes with a newer runtime than the installed one. Run: Weims.Cli setup");
         if (command == "start")
@@ -187,7 +242,7 @@ try
         {
             if (!(await VmService.State(c)).Running) throw new InvalidOperationException("The VM is not running.");
             var device = UsbSessions.Find(UsbHost.List(), Required("--device"));
-            string mode = UsbSessions.ParseMode(options.GetValueOrDefault("--as"), device, readOnly);
+            string mode = UsbSessions.ParseMode(options.GetValueOrDefault("--as") ?? (c.IsArm64 ? "usb" : null), device, readOnly);
             int port = UsbSessions.Attach(c, device, mode, readOnly);
             Console.WriteLine($"Giving {device.Name} ({device.Ids}) to the VM {(mode == UsbSessionState.ModeDisk ? "as a disk" + (readOnly ? ", read-only," : "") : "as a USB device")} on its USB port {port}. Confirm Windows' administrator prompt. Ctrl+C stops waiting; the device stays with the VM until usb-detach.");
             string last = "";

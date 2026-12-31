@@ -23,6 +23,7 @@ public static class Program
         try
         {
             config = VmConfig.Load(args[1]);
+            if (!config.NetworkEnabled) return ExitNoVm;
             runtime = VmService.Runtime(config);
             // Guest Tools need QMP on a socket: with QMP on loopback TCP the guest could reach it, and the VM must be restarted first.
             if (!Integration.RuntimeSupported(runtime) || !VmService.ProcessMatches(runtime!)) return ExitNoVm;
@@ -75,7 +76,7 @@ public static class Program
         var shares = new ShareServer(status, limit, log.Write, () => server.Port, transfer?.Store);
         shares.Configure(config.Shares, pasteFiles && mode != "off");
         // A newer helper shipped with this Manager goes to an older one that can update itself; see HelperUpdate.
-        var update = HelperUpdate.Load(Path.Combine(AppContext.BaseDirectory, "guest-tools"));
+        var update = config.IsArm64 ? null : HelperUpdate.Load(Path.Combine(AppContext.BaseDirectory, "guest-tools"));
         if (update != null) log.Write($"helper {update.Version} is available for guests that run an older one");
         server.Connected = session =>
         {

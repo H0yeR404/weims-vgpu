@@ -120,6 +120,9 @@ try
     // ---- Helper self-update ----
     {
         var folder = Path.Combine(temp, "update"); Directory.CreateDirectory(folder);
+        var armZip = Arm64Control.ToolsPath(AppContext.BaseDirectory);
+        File.Copy(armZip, Path.Combine(folder, Path.GetFileName(armZip)));
+        Check(HelperUpdate.Load(folder) == null, "the ARM64 ZIP never becomes an Intel helper update");
         Check(HelperUpdate.Load(folder) == null && HelperUpdate.Load(Path.Combine(folder, "missing")) == null, "without a helper archive there is nothing to offer");
         File.WriteAllBytes(Path.Combine(folder, "weims-guest-tools-helper-0.9.3.tar"), [1, 2, 3]);
         File.WriteAllBytes(Path.Combine(folder, "weims-guest-tools-helper-0.10.0.tar"), [4, 5, 6, 7]);

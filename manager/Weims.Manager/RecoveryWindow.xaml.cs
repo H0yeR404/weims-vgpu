@@ -15,6 +15,14 @@ public partial class RecoveryWindow : Window
         this.engine = engine; data = dataDirectory ?? ProfileDirectory.Resolve(null, AppContext.BaseDirectory); InitializeComponent();
         SourceInitialized += (_, _) => ((App)Application.Current).ApplyTitleBar(this);
         ParentPath.Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Weims VMs");
+        VersionPicker.ItemsSource = GuidedSetup.Releases;
+        VersionPicker.SelectedIndex = 0;
+        VersionPicker.SelectionChanged += (_, change) =>
+        {
+            if (change.RemovedItems.Count == 1 && change.RemovedItems[0] is GuidedSetup.Release old
+                && VmName.Text == "macOS-" + old.Name.Replace(" ", ""))
+                VmName.Text = "macOS-" + ((GuidedSetup.Release)VersionPicker.SelectedItem).Name.Replace(" ", "");
+        };
         ModelPicker.ItemsSource = MacModel.Choices; ModelPicker.SelectedIndex = 0;
         if (repo != null) RomPath.Text = Path.Combine(repo, "sources", "reims", "firmware", "prebuilt", "ReimsGraphics.rom");
         Closing += (_, e) => { if (cancellation != null) { e.Cancel = true; cancellation.Cancel(); Status.Text = Text.Get("正在取消，等待镜像工具退出…", "Cancelling; waiting for the image tool to exit…", "キャンセルしています。イメージツールの終了を待っています…"); } };
@@ -40,7 +48,8 @@ public partial class RecoveryWindow : Window
             cancellation = new(); Form.IsEnabled = false; CreateButton.IsEnabled = false; Progress.IsIndeterminate = true;
             var progress = new Progress<string>(message => Status.Text = message);
             if (ManualBoot.IsChecked != true)
-                Created = await GuidedSetup.Create(name, destination, DownloadRecovery.IsChecked == true ? null : ImagePath.Text, size, engine, data, progress, cancellation.Token, (ModelPicker.SelectedItem as MacModel.Choice)?.Id);
+                Created = await GuidedSetup.Create(name, destination, DownloadRecovery.IsChecked == true ? null : ImagePath.Text, size, engine, data, progress, cancellation.Token, (ModelPicker.SelectedItem as MacModel.Choice)?.Id,
+                    ((GuidedSetup.Release)VersionPicker.SelectedItem).Slug, Network.IsChecked == true);
             else
             {
                 if (DownloadRecovery.IsChecked == true) throw new InvalidDataException(Text.Get("手动模式请选择本地恢复镜像。", "Select a local recovery image for manual mode.", "手動モードでは、ローカルの復元イメージを選択してください。"));
@@ -50,6 +59,7 @@ public partial class RecoveryWindow : Window
                 var request = new RecoveryRequest(name, destination, ImagePath.Text, size, OpenCorePath.Text, CodePath.Text, VarsPath.Text, RomPath.Text, legacyQmp, ssh);
                 Created = await RecoveryService.Create(request, engine, progress, cancellation.Token);
                 // Boot files of the user's own are theirs to keep current; a start never replaces them.
+                Created.NetworkEnabled = Network.IsChecked == true;
                 Created.BootSet = VmConfig.OwnBootFiles; Created.Save();
             }
             cancellation.Dispose(); cancellation = null; DialogResult = true;

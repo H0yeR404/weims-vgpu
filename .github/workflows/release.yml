@@ -30,6 +30,8 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   package:
+    # This preview ships the locally validated bundle and matching source archive.
+    if: github.ref != 'refs/tags/v2.0.0-preview.1'
     needs: test
     runs-on: windows-latest
     timeout-minutes: 45

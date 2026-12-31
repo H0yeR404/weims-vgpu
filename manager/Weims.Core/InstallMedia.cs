@@ -23,6 +23,9 @@ public static class InstallMedia
         return string.IsNullOrWhiteSpace(custom) ? Path.Combine(AppContext.BaseDirectory, "guest-tools", "weims-guest-tools.img") : Path.GetFullPath(custom);
     }
     public static bool Available => File.Exists(ImagePath());
+    public const string ArmImage = "weims-guest-tools-arm64.img";
+    public static string ImagePath(VmConfig c) => c.IsArm64
+        ? Path.Combine(AppContext.BaseDirectory, "guest-tools", ArmImage) : ImagePath();
     /// <summary>The VM's own copy, so that a running VM never keeps the shipped file open while Manager is updated.</summary>
     public static string PreparedPath(VmConfig c) => Path.Combine(Integration.StateDirectory(c), "guest-tools-media.img");
 
@@ -41,7 +44,7 @@ public static class InstallMedia
             ["driver"] = "raw", ["node-name"] = Node, ["read-only"] = true,
             ["file"] = new JsonObject { ["driver"] = "file", ["filename"] = Path.GetFullPath(image).Replace('\\', '/'), ["read-only"] = true }
         }, timeout.Token);
-        try { await qmp.Execute("device_add", new JsonObject { ["driver"] = "usb-storage", ["id"] = Device, ["bus"] = "xhci.0", ["drive"] = Node, ["removable"] = true, ["serial"] = serial }, timeout.Token); }
+        try { await qmp.Execute("device_add", UsbPorts.Address(c, new JsonObject { ["driver"] = "usb-storage", ["id"] = Device, ["drive"] = Node, ["removable"] = true, ["serial"] = serial }), timeout.Token); }
         catch (IOException)
         {
             // Do not leave the image open in QEMU when the stick could not be created.
@@ -75,7 +78,8 @@ public static class InstallMedia
     /// </summary>
     public static async Task Insert(VmConfig c, CancellationToken token = default)
     {
-        var image = ImagePath();
+        var image = ImagePath(c);
+        using var verified = c.IsArm64 ? await Arm64Control.VerifiedMedia(image, ArmImage) : null;
         if (!File.Exists(image)) throw new FileNotFoundException(Text.Get("缺少 Guest Tools 安装映像：", "Missing Guest Tools install image: ", "Guest Tools のインストールイメージが見つかりません：") + image);
         var answer = await Integration.Command(c, "install-ticket", token);
         try

@@ -30,14 +30,13 @@ public sealed class UsbRow : Observable
     public void Update(HostUsbDevice device) { Device = device; Changed(nameof(Name)); Changed(nameof(Detail)); Changed(nameof(ModeVisibility)); }
 
     /// <summary>A storage device that can be given either way, while it is not given, lets the user choose; a disk is the default.</summary>
-    public bool ChoosesMode => Device.CanBeDisk && Device.CanBeUsb && !Given;
+    public bool UsbOnly { get; set; }
+    public bool ChoosesMode => !UsbOnly && Device.CanBeDisk && Device.CanBeUsb && !Given;
     public Visibility ModeVisibility => ChoosesMode ? Visibility.Visible : Visibility.Collapsed;
-    public static string[] ModeNames => [Text.Get("作为磁盘", "As a disk", "ディスクとして"), Text.Get("作为 USB 设备", "As a USB device", "USB デバイスとして")];
-    public string[] Modes => ModeNames;
     /// <summary>0: as a disk; 1: as a USB device.</summary>
     public int ModeIndex { get => modeIndex; set => Set(ref modeIndex, value); }
     /// <summary>How the device is given when the user gives it.</summary>
-    public string Mode => ChoosesMode ? (ModeIndex == 1 ? UsbSessionState.ModeUsb : UsbSessionState.ModeDisk) : Device.DefaultMode;
+    public string Mode => UsbOnly ? UsbSessionState.ModeUsb : ChoosesMode ? (ModeIndex == 1 ? UsbSessionState.ModeUsb : UsbSessionState.ModeDisk) : Device.DefaultMode;
     internal void GivenChanged() { Changed(nameof(ChoosesMode)); Changed(nameof(ModeVisibility)); }
 }
 
@@ -91,12 +90,19 @@ public partial class MainWindow
             if (row == null) { row = new UsbRow(d); UsbRows.Insert(Math.Min(i, UsbRows.Count), row); } else row.Update(d);
             var session = sessions.FirstOrDefault(s => s.Device.Equals(d.InstanceId, StringComparison.OrdinalIgnoreCase));
             bool live = session?.Alive(now) == true;
+            if (row.UsbOnly != (vm.Selected?.IsArm64 == true))
+            {
+                row.UsbOnly = vm.Selected?.IsArm64 == true;
+                row.GivenChanged();
+            }
             row.Port = live ? session!.Port : null;
             if (row.Given != live) { row.Given = live; row.GivenChanged(); }
             row.GivenAsDisk = live && session!.IsDisk;
             row.State = session != null && (live || now - session.Updated < TimeSpan.FromMinutes(5)) ? UsbSessions.Describe(session) : d.NotOffered ?? "";
             row.Action = live ? Text.Get("交回 Windows", "Give back to Windows", "Windows に戻す") : Text.Get("交给虚拟机", "Give to the VM", "VM に渡す");
-            row.CanAct = live || (d.Offered && vm.Running && vm.Selected != null && !vm.Busy);
+            if (!live && row.UsbOnly && d.Offered && !d.CanBeUsb)
+                row.State = Text.Get("仅 Intel 支持直接挂载磁盘。", "Direct disk attachment requires Intel.", "ディスクの直接接続は Intel のみです。");
+            row.CanAct = live || (d.Offered && (!row.UsbOnly || d.CanBeUsb) && vm.Running && vm.Selected != null && !vm.Busy);
         }
         UsbRepair.Visibility = repair ? Visibility.Visible : Visibility.Collapsed;
         UsbNote.Text = vm.Running ? "" : Text.Get("虚拟机运行时才能把设备交给它。", "Devices can be given to the VM while it runs.", "デバイスは VM の実行中に渡せます。");

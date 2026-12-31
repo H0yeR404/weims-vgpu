@@ -97,13 +97,6 @@ public static class VmService
         await qmp.VerifyName(RuntimeName(c, rt), timeout.Token);
         await qmp.Execute(command, timeout.Token);
     }
-    /// <summary>
-    /// Asks macOS to quit all apps and shut down, as its Apple menu does (it asks about unsaved documents).
-    /// QMP's system_powerdown cannot do this: it presses and releases the ACPI power button within a few
-    /// milliseconds, and macOS ignores a press shorter than 0.35 s as a bounce. A key on the emulated
-    /// keyboard can be held, so the request is the chord macOS documents for this:
-    /// Control-Option-Command-Power.
-    /// </summary>
     /// <summary>Asks the running VM's display windows to enter full screen, or to leave it (VmWindow).</summary>
     public static void ToggleFullScreen(VmConfig c)
     {
@@ -111,6 +104,7 @@ public static class VmService
         if (rt == null || !ProcessMatches(rt)) throw new IOException(Text.Get("虚拟机已停止。", "The VM has stopped.", "VM は停止しました。"));
         if (VmWindow.Ask(rt["pid"]!.GetValue<int>(), VmWindow.FullScreen.Toggle) == 0) throw new IOException(Text.Get("没有找到虚拟机的显示窗口。", "The VM's display window was not found.", "VM の表示ウィンドウが見つかりません。"));
     }
+    /// <summary>Ask macOS to quit apps and shut down, preserving save prompts. Only the request is acknowledged.</summary>
     public static async Task Shutdown(VmConfig c)
     {
         var rt = Runtime(c) ?? throw new IOException(Text.Get("没有运行记录。", "No runtime record.", "実行記録がありません。"));
@@ -118,6 +112,20 @@ public static class VmService
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         using var qmp = await ConnectQmp(c, rt, timeout.Token);
         await qmp.VerifyName(RuntimeName(c, rt), timeout.Token);
+        if (qmp.QemuVersion >= new Version(11, 2))
+        {
+            // Match reims-ctl's graceful stop on the 2.0 runtime. QEMU queues each transition
+            // and the reverse releases in virtual time. Never enqueue delayed keys on a paused VM.
+            var status = await qmp.Execute("query-status", timeout.Token);
+            if (status?["status"]?.GetValue<string>() != "running")
+                throw new IOException(Text.Get("虚拟机未在运行，未发送关机按键。", "The VM is not running. No shutdown keys were sent.", "VM が実行中ではないため、システム終了のキーを送信しませんでした。"));
+            var chord = new JsonArray();
+            foreach (var key in new[] { "ctrl", "alt", "meta_l", "power" })
+                chord.Add(new JsonObject { ["type"] = "qcode", ["data"] = key });
+            await qmp.Execute("send-key", new JsonObject { ["keys"] = chord, ["hold-time"] = 200 }, timeout.Token);
+            return;
+        }
+        // Keep the previously tested key hold on older QEMU builds.
         await qmp.Execute("input-send-event", Keys(true, "ctrl", "alt", "meta_l"), timeout.Token);
         try
         {
@@ -181,6 +189,7 @@ public static class VmService
     public static void CheckPorts(VmConfig c)
     {
         // SSH forwarding is the only TCP listener left. The qmp_port key is kept for older versions and is not probed.
+        if (!c.NetworkEnabled) return;
         int port = c.SshPort;
         var listener = new TcpListener(IPAddress.Loopback, port);
         try { listener.Server.ExclusiveAddressUse = true; listener.Start(); }
@@ -189,6 +198,7 @@ public static class VmService
     }
     public static async Task<string> Start(VmConfig c, EngineSettings engine, string osk, string launcher)
     {
+        if (c.IsArm64) throw new InvalidOperationException("ARM64 requires reims-ctl.");
         Directory.CreateDirectory(Path.GetDirectoryName(c.ConfigPath)!);
         using var launchLock = new FileStream(Path.Combine(Path.GetDirectoryName(c.ConfigPath)!, "manager-launch.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         osk = LaunchPlan.ResolveOsk(osk);
@@ -208,7 +218,7 @@ public static class VmService
         catch (IOException e) { throw new IOException(Text.Get("虚拟机启动失败，请查看：", "VM startup failed. See: ", "VM の起動に失敗しました。次を確認してください：") + Path.Combine(run, "stderr.log"), e); }
         // Guest Tools are optional. The VM is already running here, and a broker that cannot be started must
         // not turn a successful start into a failure; whoever polls the state will try again.
-        if (c.IntegrationEnabled)
+        if (c.IntegrationEnabled && c.NetworkEnabled)
             try { Integration.StartBroker(c); }
             catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception or InvalidOperationException)
             { try { File.AppendAllText(Path.Combine(run, "broker.log"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} not started: {e.Message}{Environment.NewLine}"); } catch (IOException) { } }

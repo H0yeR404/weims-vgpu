@@ -26,6 +26,16 @@ public static class UsbPorts
     /// <summary>The socket of a port of the VM started under <paramref name="runName"/>, which is new at every start.</summary>
     public static string Socket(string runName, int port) => QmpEndpoint.PathFor(runName + "-usb" + port);
 
+    // The second controller is only on Windows vmapple. Ports 6 and 7
+    // are reserved for the touchpad and media keys, even when disabled.
+    public static JsonObject Address(VmConfig vm, JsonObject device, int? port = null)
+    {
+        if (port is int index) Require(index);
+        device["bus"] = vm.IsArm64 ? "weims.0" : "xhci.0";
+        if (vm.IsArm64) device["port"] = ((port ?? Count) + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return device;
+    }
+
     static void Require(int port)
     {
         if (port < 0 || port >= Count) throw new ArgumentOutOfRangeException(nameof(port), Text.Get($"USB 口编号应在 0–{Count - 1} 之间。", $"The USB port number must be between 0 and {Count - 1}.", $"USB ポート番号は 0～{Count - 1} の範囲で指定してください。"));
@@ -43,7 +53,9 @@ public static class UsbPorts
         Require(port);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token); timeout.CancelAfter(TimeSpan.FromSeconds(8));
         using var qmp = await VmService.OpenQmp(c, timeout.Token);
-        string socket = Socket(VmService.RuntimeName(c, VmService.Runtime(c)!), port);
+        var runtime = VmService.Runtime(c)!;
+        var run = c.IsArm64 ? $"{Integration.VmKey(c)}-{runtime["pid"]}-{runtime["started_utc"]}" : VmService.RuntimeName(c, runtime);
+        string socket = Socket(run, port);
         bool listening = await Has(qmp, "query-chardev", null, "label", Chardev(port), timeout.Token);
         if (!listening)
         {
@@ -65,7 +77,7 @@ public static class UsbPorts
         }
         if (!await Has(qmp, "qom-list", new JsonObject { ["path"] = "/machine/peripheral" }, "name", Device(port), timeout.Token))
         {
-            try { await qmp.Execute("device_add", new JsonObject { ["driver"] = "usb-redir", ["id"] = Device(port), ["chardev"] = Chardev(port), ["bus"] = "xhci.0" }, timeout.Token); }
+            try { await qmp.Execute("device_add", Address(c, new JsonObject { ["driver"] = "usb-redir", ["id"] = Device(port), ["chardev"] = Chardev(port) }, port), timeout.Token); }
             catch (IOException)
             {
                 // Do not leave a socket nobody serves behind.

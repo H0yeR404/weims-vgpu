@@ -31,8 +31,8 @@
 <sys:String x:Key="FullScreenHint">Also Ctrl+Alt+Enter in the VM window. In full screen, rest the pointer at the top centre of the screen for the bar.</sys:String>
 <sys:String x:Key="S26">GET STARTED</sys:String>
 <sys:String x:Key="S27">Create VM</sys:String>
-<sys:String x:Key="S28">Install macOS from recovery</sys:String>
-<sys:String x:Key="S29">Choose BaseSystem.dmg or .img to prepare storage and boot files.</sys:String>
+<sys:String x:Key="S28">macOS 26 and earlier · Intel (x86-64)</sys:String>
+<sys:String x:Key="S29">Download recovery from Apple for Big Sur through Tahoe, or use a local BaseSystem.dmg or .img.</sys:String>
 <sys:String x:Key="S30">The display runs independently</sys:String>
 <sys:String x:Key="S31">Closing this manager keeps VMs running. Shut down inside macOS. Resolution, hardware and input changes apply at the next start.</sys:String>
 <sys:String x:Key="S32">Startup compatibility included</sys:String>
@@ -42,7 +42,7 @@
 <sys:String x:Key="S36">CPU cores</sys:String>
 <sys:String x:Key="S37">Memory (MiB)</sys:String>
 <sys:String x:Key="S38">NETWORK · NAT</sys:String>
-<sys:String x:Key="S39">The VM shares the host network. Recovery installation requires internet access.</sys:String>
+<sys:String x:Key="S39">Use the host connection. Turning this off disconnects Guest Tools and SSH forwarding. Online recovery requires a network.</sys:String>
 <sys:String x:Key="S40">SSH forwarding → guest port 22</sys:String>
 <sys:String x:Key="S42">Ports bind to 127.0.0.1 only. Use different ports for each VM.</sys:String>
 <sys:String x:Key="S43">SYSTEM DISK</sys:String>
@@ -66,7 +66,7 @@
 <sys:String x:Key="S61">1. Choose BaseSystem.dmg / .img and a new directory.
 2. Supply OpenCore, OVMF and ROM files configured for the new graphics path.
 3. Create the system disk, then install from recovery in a separate window.</sys:String>
-<sys:String x:Key="S62">Open setup wizard</sys:String>
+<sys:String x:Key="S62">Intel recovery</sys:String>
 <sys:String x:Key="S63">INSTALLATION MEDIA</sys:String>
 <sys:String x:Key="S64">No VM selected</sys:String>
 <sys:String x:Key="S65">Attach recovery image at next start (read-only)</sys:String>
@@ -98,9 +98,9 @@
 <sys:String x:Key="S91">Force stop QEMU…</sys:String>
 <sys:String x:Key="S92">Shut down inside macOS first. Force stop may lose unsaved data.</sys:String>
 <sys:String x:Key="S93">Refresh</sys:String>
-<sys:String x:Key="S94">Weims · Recovery Setup</sys:String>
-<sys:String x:Key="S95">Create your Mac workspace</sys:String>
-<sys:String x:Key="S96">Choose storage. We prepare the downloads and boot files for you.</sys:String>
+<sys:String x:Key="S94">Weims · Intel recovery</sys:String>
+<sys:String x:Key="S95">Install macOS · Intel</sys:String>
+<sys:String x:Key="S96">For macOS 11–15 and 26. Choose an online recovery image or a local file.</sys:String>
 <sys:String x:Key="S97">01  RECOVERY &amp; STORAGE</sys:String>
 <sys:String x:Key="S98">Name (letters, numbers, underscores, hyphens)</sys:String>
 <sys:String x:Key="S99">Or use a local BaseSystem.dmg / .img (turn off download)</sys:String>
@@ -199,12 +199,12 @@
 <sys:String x:Key="S193">{Path.GetFileName(exe)} exited with code {process.ExitCode}\n</sys:String>
 <sys:String x:Key="S194">Window size</sys:String>
 <sys:String x:Key="S195">macOS follows the window: resize the window and macOS takes its size as its resolution. The resolution above is the size the window opens at.</sys:String>
-<sys:String x:Key="S198">Download macOS Tahoe recovery from Apple</sys:String>
+<sys:String x:Key="S198">Download the selected recovery image from Apple</sys:String>
 <sys:String x:Key="S199">We will prepare the runtime, OpenCore, firmware and graphics drivers automatically. No Python, MSYS2 or WSL setup is needed. Internet access is required.</sys:String>
 <sys:String x:Key="S200">Advanced · bring your own boot files</sys:String>
 <sys:String x:Key="S201">Use my boot files and ports instead of automatic preparation</sys:String>
 <sys:String x:Key="S202">After preparation, start recovery and install macOS in its own window.</sys:String>
-<sys:String x:Key="S203">1.5.0 · Keep backups of important data.</sys:String>
+<sys:String x:Key="S203">2.0.0-preview.1 · Keep backups of important data.</sys:String>
  <sys:String x:Key="UpdateTitle">Software updates</sys:String>
  <sys:String x:Key="UpdateCheck">Check for updates</sys:String>
  <sys:String x:Key="UpdateAuto">Check for updates automatically</sys:String>
@@ -217,11 +217,11 @@
  <sys:String x:Key="UpdateInstall">Update now</sys:String>
  <sys:String x:Key="UpdateNotes">Release notes</sys:String>
  <sys:String x:Key="UpdateHelp">Downloads from the official GitHub repository and verifies SHA256 before installing. Close all VMs before installation. The manager will restart. Portable copies install into the per-user Weims Manager folder; VM disks and runtime paths are preserved.</sys:String>
- <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.5.0
+ <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 2.0.0-preview.1
 
-• When the VM window has focus, use a Windows Precision Touchpad to scroll, zoom and switch desktops in macOS. This needs a runtime with gesture support. VMs where you turned gestures off keep that setting.
-• In the macOS menu bar, open Weims Guest Tools → Time Zone… to use the Windows time zone or search by city or UTC offset. The time zone changes only after you click Apply and authorize it.
-• Guest Tools 0.4.1 matches UTC offsets exactly. You can close the window while waiting for authorization. The wait ends after two minutes.</sys:String>
+• One library for Intel and ARM64. Intel keeps OpenCore and WHPX with six recovery releases.
+• Restore macOS 27 from IPSW. Rootstock and Metal are preferred. TCG fallback disables sound.
+• ARM64 Guest Tools adds pairing, shares, clipboard and optional snap bypass. Test on a copy.</sys:String>
  <sys:String x:Key="RuntimeWelcome">Let Weims handle the setup</sys:String>
  <sys:String x:Key="RuntimeAutomatic">Weims verifies the components and saves their paths. It uses the bundled runtime when available and downloads missing dependencies as needed.</sys:String>
  <sys:String x:Key="RuntimeComponents">Virtual machine components</sys:String>
@@ -301,4 +301,41 @@
 <sys:String x:Key="UpdateOlderHint">You can go back to an earlier version when you need to: VMs, disks and settings stay as they are. The list shows the releases on GitHub older than this one, in the channel above, and the installer is checked against its SHA256 as well. Shut down your VMs and give back USB devices first. Going back from a preview to a stable release uninstalls Weims Manager Preview and sets the update channel to Stable.</sys:String>
 <sys:String x:Key="UpdateOlderList">List earlier versions</sys:String>
 <sys:String x:Key="UpdateOlderInstall">Install this version</sys:String>
+<sys:String x:Key="ArmTitle">macOS 27 · Apple Silicon (ARM64)</sys:String>
+<sys:String x:Key="ArmManage">IPSW restore</sys:String>
+<sys:String x:Key="ArmHint">Choose an online release or a local IPSW. Uses Rootstock when available and falls back to slower TCG.</sys:String>
+<sys:String x:Key="ArmIpsw">IPSW file, version number or latest</sys:String>
+<sys:String x:Key="ArmDisk">Disk (GiB)</sys:String>
+<sys:String x:Key="ArmMemory">Memory (GiB)</sys:String>
+<sys:String x:Key="ArmCpus">CPU cores</sys:String>
+<sys:String x:Key="ArmNetwork">Allow guest network access</sys:String>
+<sys:String x:Key="ArmCreateInfo">A version or latest may download tens of GB. Restore contacts Apple for signing and leaves the VM off.</sys:String>
+<sys:String x:Key="ArmToolsHint">Enable networking and integration to connect Guest Tools. After signing in, turn on snap bypass in the W menu.</sys:String>
+<sys:String x:Key="ArmToolsConfirm">Insert the read-only installer? Networking and integration enable automatic pairing. Otherwise the offline Files disc is used. Eject the previous disc first.</sys:String>
+<sys:String x:Key="ArmToolsSend">Insert disc</sys:String>
+<sys:String x:Key="ArmToolsSending">Checking and sending ARM64 Guest Tools.</sys:String>
+<sys:String x:Key="ArmToolsSent">Disc inserted. Copy the ZIP from Files to Downloads, extract it and open Install Weims Guest Tools. Eject Files. In the W menu, choose Bypass window snapping.</sys:String>
+<sys:String x:Key="ArmToolsFailed">Could not send the disc. Check the package, confirm the VM is running and eject any previous Files disc, then refresh.</sys:String>
+<sys:String x:Key="ArmRefreshHint">Refresh to list this profile’s ARM64 VMs.</sys:String>
+<sys:String x:Key="ArmMissing">Select a Weims runtime that includes reims-ctl and ARM64 QEMU.</sys:String>
+<sys:String x:Key="ArmNone">This profile has no ARM64 VMs.</sys:String>
+<sys:String x:Key="ArmStarting">First start may download firmware. The VM restarts automatically after creating its Data volume and may retry after early errors. Closing this dialog leaves an active start running in the background.</sys:String>
+<sys:String x:Key="ArmRunning">Working. Keep this window open.</sys:String>
+<sys:String x:Key="ArmFailed">Operation incomplete. Check the runtime, free disk space and VM state.</sys:String>
+<sys:String x:Key="ArmCreated">Restored. Close this window to configure and start the VM in the main list.</sys:String>
+<sys:String x:Key="ArmStopping">Waiting for macOS to shut down. Check the guest for unsaved documents.</sys:String>
+<sys:String x:Key="ArmStale">State changed or another VM is active. Refresh and try again.</sys:String>
+<sys:String x:Key="ArmInvalid">Check the name, IPSW, disk size (32 to 2840 GiB), CPU and memory.</sys:String>
+<sys:String x:Key="ArmRestoreStep">Restoring · current step</sys:String>
+<sys:String x:Key="IntelVersion">macOS version</sys:String>
+<sys:String x:Key="ArmSsh">Enter 0 to disable SSH forwarding.</sys:String>
+<sys:String x:Key="ArmPairSent">Within ten minutes, open Weims Guest Tools and double-click Install Weims Guest Tools.</sys:String>
+<sys:String x:Key="ArmSoundOn">Enable virtual audio</sys:String>
+<sys:String x:Key="ArmSoundInfo">Rootstock uses virtio-sound. TCG disables playback and microphone input.</sys:String>
+<sys:String x:Key="ArmFallback">Rootstock unavailable. Running on slower TCG. Check WHP, the monitor checksum and runtime log.</sys:String>
+<sys:String x:Key="ArmStarted">Started ARM64 VM</sys:String>
+<sys:String x:Key="ArmUsbHint">ARM64 supports USB redirection only. Direct physical disks require Intel. Eject storage in macOS before returning it.</sys:String>
+<sys:String x:Key="ArmServices">Enable networking and integration, sign in to macOS and install Guest Tools. The W menu offers snap bypass with Accessibility access. Clipboard sharing requires this VM in front.</sys:String>
+<sys:String x:Key="UsbAsDisk">As a disk</sys:String>
+<sys:String x:Key="UsbAsDevice">As a USB device</sys:String>
 </ResourceDictionary>

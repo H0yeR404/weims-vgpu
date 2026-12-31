@@ -4,6 +4,7 @@
 #   WEIMS_SIGN_IDENTITY  signing identity; the default "-" is an ad-hoc signature.
 set -eu
 cd "$(dirname "$0")"
+if [ "${1:-}" = arm64 ]; then exec python3 build-arm64.py; fi
 OUT=build
 APP="$OUT/Weims Guest Tools.app"
 rm -rf "$OUT"

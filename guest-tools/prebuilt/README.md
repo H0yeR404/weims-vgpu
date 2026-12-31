@@ -1,4 +1,27 @@
-# Prebuilt Guest Tools install disk
+# Prebuilt Guest Tools
+
+## macOS 27 ARM64
+
+`weims-guest-tools-arm64.img` is the ARM64 broker pairing disk.
+`Weims-Guest-Tools-ARM64.zip` provides a separate offline installation.
+Both include the ARM64 app and an uninstaller.
+Manager and the CLI verify both formats with the manifest embedded in Weims.Core
+before insertion. The controller uses its read-only Files disc for the ZIP. The Intel broker
+only offers versioned helper TARs. See [installation](../../docs/arm64.md#guest-tools-on-macos-27).
+
+Run `sh build.sh arm64` from `guest-tools` on a Mac with command line tools
+and Python 3. The cross-build uses an existing Darwin SDK (`MACOS_SDK`),
+Swift's Darwin resources (`MACOS_SWIFT_RESOURCES`), Clang, ld64.lld and
+rcodesign. It reuses the icon in the verified Intel archive. The ARM64 build
+has its own bundle ID and ad-hoc signature. It needs no project signing key.
+On Linux, building the pairing disk also needs xorriso and fsck.hfsplus.
+Copy the ARM64 ZIP and IMG from `build/arm64` here and update their two
+lines in `SHA256SUMS`. Keep the Intel image and helper archive intact.
+Run `python3 Tests/arm64.py` on Linux with Clang to test title-bar geometry,
+the mouse callback with mock services, the ZIP and the simulated installer
+lifecycle. Rebuild Windows binaries to embed the updated hash.
+
+## Intel install disk
 
 `weims-guest-tools.img` is the install disk that Weims Manager plugs into a running VM when the user
 clicks **Install Guest Tools**. It is a raw 8 MiB disk image with one HFS+ volume that holds
@@ -16,10 +39,9 @@ the disk as its USB serial number when it is plugged in; nothing is written into
 
 ## Rebuilding
 
-In a macOS guest with the Xcode command line tools, from the `guest-tools` folder:
+On the existing signing Mac with the Xcode command line tools, from the `guest-tools` folder:
 
 ```sh
-sh make-identity.sh   # once per build Mac: creates the signing identity
 sh make-image.sh      # builds build/weims-guest-tools.img and the DMG
 ```
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Isolated real runtime test. Never loads a VM configuration or starts a guest.
 using System.Security.Cryptography;
+using System.Text.Json;
 using Weims.Core;
 
 if (args.Length < 2) throw new ArgumentException("Arguments: runtime-zip isolated-test-directory [--download]");
@@ -14,6 +15,48 @@ EnvironmentSetup.ExtractVerified(args[0], dir, catalog.Runtime.Sha256, timeout.T
 var engine = new EngineSettings { Qemu = Path.Combine(dir,"qemu-system-x86_64.exe"), RuntimeBin = dir, Bios = Path.Combine(dir,"pc-bios") };
 await EnvironmentSetup.ValidateRuntime(engine, timeout.Token);
 Console.WriteLine("PASS verified packaged runtime and input extension");
+if (File.Exists(Path.Combine(dir, "reims-ctl.exe")) || File.Exists(Path.Combine(dir, "qemu-system-aarch64.exe")))
+{
+    // Only help and an isolated, empty registry. Never supply a disk or a start command.
+    var list = Arm64Control.Plan(["list", "--runtime", dir, "--data-dir", Path.Combine(test, "empty")], test);
+    var guests = Arm64Control.ParseGuests(await Arm64Control.RunHidden(list).WaitAsync(timeout.Token));
+    if (guests.Length != 0) throw new Exception("The test registry must be empty.");
+    var qemu = Path.Combine(dir, "qemu-system-aarch64.exe");
+    using var record = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, "weims-runtime.json")));
+    var arm = record.RootElement.GetProperty("arm64");
+    var lab = arm.TryGetProperty("rootstock_compiled", out var compiled) && compiled.GetBoolean();
+    var env = new Dictionary<string, string> { ["PATH"] = dir + ";" + Environment.GetEnvironmentVariable("PATH") };
+    foreach (var (option, expected) in new[] { ("-machine", "vmapple"), ("-device", "reims-graphics-pci"), ("-accel", "tcg") })
+    {
+        var output = await ProcessRunner.Run(qemu, [option, "help"], env, timeout.Token);
+        if (!output.Contains(expected)) throw new Exception("Missing ARM64 component: " + expected);
+        if (option == "-accel" && output.Split('\n').Any(line => line.Trim() == "rootstock") != lab)
+            throw new Exception("Rootstock registration disagrees with the Windows ARM64 build profile.");
+    }
+    var support = await Arm64Control.RuntimeSupport(list);
+    if (lab)
+    {
+        if (!support.Rootstock || !support.Devices) throw new Exception("The Preview must ship a matched controller, monitor and QEMU.");
+        var monitor = Path.Combine(dir, "rootstock.bin");
+        var saved = File.ReadAllBytes(monitor);
+        try
+        {
+            File.Delete(monitor);
+            if (await Arm64Control.RuntimeSupport(list) != (true, false)) throw new Exception("Missing monitor did not select TCG.");
+            File.WriteAllBytes(monitor, [..saved, 0]);
+            if (await Arm64Control.RuntimeSupport(list) != (true, false)) throw new Exception("Damaged monitor did not select TCG.");
+        }
+        finally { File.WriteAllBytes(monitor, saved); }
+        if (!((await Arm64Control.RuntimeSupport(list)).Rootstock)) throw new Exception("Restored monitor unavailable.");
+        var devices = await ProcessRunner.Run(qemu, ["-device", "help"], env, timeout.Token);
+        foreach (var expected in new[] { "qemu-xhci", "usb-redir", "usb-weims-trackpad", "virtio-sound-pci" })
+            if (!devices.Contains(expected)) throw new Exception("Missing ARM64 device " + expected);
+        Console.WriteLine("PASS Rootstock beta.2, ARM64 devices and missing/damaged monitor fallback");
+    }
+    else if (arm.GetProperty("accelerator").GetString() != "tcg" || support.Rootstock || File.Exists(Path.Combine(dir, "rootstock.bin")))
+        throw new Exception("TCG-only build unexpectedly includes Rootstock.");
+    Console.WriteLine("PASS ARM64 controller, isolated registry, machine, graphics and accelerator");
+}
 var report = await EnvironmentSetup.Detect(engine, timeout.Token); Console.WriteLine(report.Details);
 if (!report.SupportedHost || !report.RuntimeReady || !report.PowerShellReady) throw new Exception("Host/runtime detection failed.");
 Console.WriteLine("PASS real environment detection");

@@ -12,7 +12,15 @@ public sealed class MainViewModel : Observable
     public ObservableCollection<VmConfig> Machines { get; } = new();
     public EngineSettings Engine { get; }
     VmConfig? selected; bool busy, canEdit, isRunning; int page; string status = Text.Get("请选择虚拟机", "Select a virtual machine", "仮想マシンを選択してください"), message = Text.Get("欢迎使用 Weims。导入已有虚拟机，或通过恢复镜像开始。", "Welcome to Weims. Import a VM or start with a recovery image.", "Weims へようこそ。VM をインポートするか、復元イメージから始めてください。"), details = "";
-    public VmConfig? Selected { get => selected; set { if (Set(ref selected, value)) { Changed(nameof(HasVm)); Changed(nameof(CanConfigure)); Changed(nameof(CanIntegrate)); ClipboardChanged(); SharesChanged(); PairingOpen = false; PairingDigits = ""; PairingPrompt = ""; } } }
+    public VmConfig? Selected { get => selected; set { if (Set(ref selected, value)) { Changed(nameof(HasVm)); Changed(nameof(ShowIntel)); Changed(nameof(ShowArm)); Changed(nameof(Platform)); Changed(nameof(CanConfigure)); Changed(nameof(CanIntegrate)); ClipboardChanged(); SharesChanged(); PairingOpen = false; PairingDigits = ""; PairingPrompt = ""; } } }
+    public bool ShowIntel => Selected?.IsArm64 != true;
+    public bool ShowArm => Selected?.IsArm64 == true;
+    public string Platform => Selected?.IsArm64 != true ? "Windows · WHPX" : (Running ? Selected.ArmSource?.Accelerator : null) switch
+    {
+        "rootstock" => "Windows · Rootstock",
+        "tcg" => "Windows · TCG",
+        _ => "Windows · ARM64"
+    };
     public bool HasVm => Selected != null;
     public bool Busy { get => busy; set { Set(ref busy, value); Changed(nameof(Available)); Changed(nameof(CanConfigure)); Changed(nameof(CanPower)); Changed(nameof(CanIntegrate)); Changed(nameof(CanPair)); Changed(nameof(CanStartPairing)); Changed(nameof(CanAnswerPairing)); } }
     public bool Available => !Busy;
@@ -23,7 +31,7 @@ public sealed class MainViewModel : Observable
     public bool Running => isRunning;
     /// <summary>What the running VM takes of the host, as the overview shows it (MainWindow's MonitorActions fills it).</summary>
     public LiveFigures Monitor { get; } = new();
-    void RunningChanged(bool running) { isRunning = running; Changed(nameof(CanPower)); Changed(nameof(Running)); }
+    void RunningChanged(bool running) { isRunning = running; Changed(nameof(Platform)); Changed(nameof(CanPower)); Changed(nameof(Running)); }
     public int Page { get => page; set => Set(ref page, value); }
     public string Status { get => status; set => Set(ref status, value); }
     public string Message { get => message; set => Set(ref message, value); }
@@ -34,8 +42,7 @@ public sealed class MainViewModel : Observable
     public bool CanPair => HasVm && brokerOnline && !Busy;
     public bool CanStartPairing => CanPair && !PairingOpen;
     // The install image ships next to Manager; a build without it simply does not offer the button.
-    static readonly bool installImage = InstallMedia.Available;
-    public bool CanInstallTools => CanPair && installImage;
+    public bool CanInstallTools => CanPair && File.Exists(InstallMedia.ImagePath(Selected!));
     /// <summary>What to do in macOS while the install disk is in the VM; empty otherwise.</summary>
     public string InstallPrompt { get => installPrompt; private set => Set(ref installPrompt, value); }
     string installPrompt = "";
@@ -67,6 +74,7 @@ public sealed class MainViewModel : Observable
     }
     static string ShareText(VmConfig c, bool running, BrokerState broker, ShareConfig share)
     {
+        if (!c.NetworkEnabled) return Text.Get("已关闭网络", "Network off", "ネットワークがオフです");
         if (!c.IntegrationEnabled) return Text.Get("集成已关闭，没有共享", "Not shared: integration is off", "共有されていません：連携がオフです");
         if (!running || !broker.Online) return Text.Get("虚拟机运行时共享", "Shared while the VM runs", "VM の実行中に共有されます");
         return broker.Shares.FirstOrDefault(s => s.Name == share.Name) switch
@@ -87,7 +95,9 @@ public sealed class MainViewModel : Observable
         if (repo != null && string.IsNullOrEmpty(Engine.Qemu))
         {
             // In a source checkout with no saved settings, the runtime scripts/build.ps1 assembled.
-            var built = Path.Combine(repo, "build", "weims-runtime");
+            var built = Path.Combine(repo, "build", "preview", "runtime");
+            if (!File.Exists(Path.Combine(built, "weims-runtime.json")))
+                built = Path.Combine(repo, "build", "weims-runtime");
             Engine.Qemu = Path.Combine(built, "qemu-system-x86_64.exe"); Engine.RuntimeBin = built; Engine.Bios = Path.Combine(built, "pc-bios");
         }
         var library = Path.Combine(data, "library.json");
@@ -100,6 +110,7 @@ public sealed class MainViewModel : Observable
     public void Add(string path, bool save = true)
     {
         var c = VmConfig.Load(path);
+        if (c.IsArm64) throw new InvalidDataException(Text.Get("请刷新列表以载入此配置下的 ARM64 虚拟机。", "Refresh the library to load this profile’s ARM64 VMs.", "一覧を更新して、このプロファイルの ARM64 VM を読み込んでください。"));
         if (c.Data["lane"] != null && c.Data["lane"]!.GetValue<string>() != "reims-graphics-pci") throw new InvalidDataException(Text.Get("这是旧图形通道配置。请先迁移 OpenCore 和磁盘，再导入新通道配置。", "This configuration uses the old graphics path. Migrate OpenCore and the disk before importing it.", "この構成は古いグラフィックス経路を使っています。インポートする前に OpenCore とディスクを移行してください。"));
         c.Validate();
         var existing = Machines.FirstOrDefault(x => x.ConfigPath.Equals(c.ConfigPath, StringComparison.OrdinalIgnoreCase));
@@ -107,7 +118,37 @@ public sealed class MainViewModel : Observable
         else { Machines.Add(c); Selected = c; }
         if (save) SaveLibrary();
     }
-    public void SaveLibrary() => JsonFiles.Write(Path.Combine(DataDirectory, "library.json"), Machines.Select(x => x.ConfigPath).ToArray());
+    public Arm64Machines Arm => new(Engine.RuntimeBin, DataDirectory);
+
+    // Keep the controller as the sole ARM64 registry. Reading the list does not
+    // migrate Intel library entries or rewrite stopped VM configuration.
+    public async Task ReloadArm(string? preferred = null, bool first = false)
+    {
+        if (!File.Exists(Arm64Machines.Registry(DataDirectory)) && !Machines.Any(x => x.IsArm64)) return;
+        var wanted = Selected?.ConfigPath;
+        var items = new List<VmConfig>();
+        if (File.Exists(Arm64Machines.Registry(DataDirectory)))
+        {
+            foreach (var guest in await Arm.List())
+            {
+                if (guest.Arm64 == null || guest.State is not ("running" or "stopped")) continue;
+                try { items.Add(await Arm.Resolve(guest)); }
+                catch (Exception e) when (e is InvalidDataException or IOException or JsonException or InvalidOperationException
+                    or UnauthorizedAccessException or System.ComponentModel.Win32Exception or OperationCanceledException)
+                {
+                    Message = $"{guest.Name} · {e.Message}";
+                }
+            }
+        }
+        foreach (var previous in Machines.Where(x => x.IsArm64).ToList()) Machines.Remove(previous);
+        foreach (var item in items) Machines.Add(item);
+        Selected = items.FirstOrDefault(x => x.Name == preferred)
+            ?? (first ? null : Machines.FirstOrDefault(x => x.ConfigPath == wanted))
+            ?? VmService.MostRecentlyRun(Machines);
+        if (preferred != null && Selected?.Name == preferred) Page = 0;
+    }
+
+    public void SaveLibrary() => JsonFiles.Write(Path.Combine(DataDirectory, "library.json"), Machines.Where(x => x.IsIntel).Select(x => x.ConfigPath).ToArray());
     public void SaveEngine() { Engine.Validate(); JsonFiles.Write(Path.Combine(DataDirectory, "engine.json"), Engine); }
     public async Task Refresh()
     {
@@ -115,7 +156,13 @@ public sealed class MainViewModel : Observable
         var current = Selected;
         var state = await VmService.State(current);
         if (Selected != current) return;
-        Status = state.Label; CanEdit = state.CanEdit; RunningChanged(state.Running);
+        var accelerator = state.Running && current.IsArm64 ? current.ArmSource?.Accelerator switch
+        {
+            "rootstock" => " · Rootstock",
+            "tcg" => Text.Get(" · TCG 回退", " · TCG fallback", " · TCG に切替"),
+            _ => ""
+        } : "";
+        Status = state.Label + accelerator; CanEdit = state.CanEdit; RunningChanged(state.Running);
         // Looking at the state is also what brings a missing broker back: there is no resident supervisor.
         // Off the UI thread, because it may have to start a process.
         var broker = await Task.Run(() => Integration.Supervise(current, state.Running));
@@ -130,7 +177,8 @@ public sealed class MainViewModel : Observable
                 "The install disk \"Weims Guest Tools\" is in the VM. In macOS, open it and double-click \"Install Weims Guest Tools\". Nothing has to be typed. It is good for 10 minutes.",
                 "インストールディスク「Weims Guest Tools」が VM に挿入されています。macOS でこのディスクを開き、「Install Weims Guest Tools」をダブルクリックしてください。入力は不要です。10 分間有効です。")
             : "";
-        IntegrationStatus = !current.IntegrationEnabled ? Text.Get("集成：关闭", "Integration: off", "連携：オフ")
+        IntegrationStatus = !current.NetworkEnabled ? Text.Get("网络已关闭，Guest Tools 暂停连接。", "Network off. Guest Tools cannot connect.", "ネットワークがオフのため Guest Tools は接続できません。")
+            : !current.IntegrationEnabled ? Text.Get("集成：关闭", "Integration: off", "連携：オフ")
             : !state.Running ? Text.Get("集成：已开启，随虚拟机启动", "Integration: on, starts with the VM", "連携：オン、VM の起動時に開始します") : broker.Label;
         IntegrationDetail = !current.IntegrationEnabled || !broker.Online ? ""
             : broker.PairedUsers.Count == 0 ? Text.Get("尚未与 macOS 里的 Guest Tools 配对。", "Not paired with Guest Tools in macOS yet.", "macOS の Guest Tools とはまだペアリングされていません。")

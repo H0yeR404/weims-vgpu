@@ -1,11 +1,1229 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 64124ba71b..f3da93836c 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -172,6 +172,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+ [[package]]
+ name = "metal2vulkan"
+ version = "0.2.0"
++source = "git+https://github.com/steelbrain/metal2vulkan?rev=da1d2f2621e93edd6007bd4d31a58312157bd56d#da1d2f2621e93edd6007bd4d31a58312157bd56d"
+ dependencies = [
+  "ash",
+  "metal2vulkan-air",
+@@ -182,6 +183,7 @@ dependencies = [
+ [[package]]
+ name = "metal2vulkan-air"
+ version = "0.2.0"
++source = "git+https://github.com/steelbrain/metal2vulkan?rev=da1d2f2621e93edd6007bd4d31a58312157bd56d#da1d2f2621e93edd6007bd4d31a58312157bd56d"
+ dependencies = [
+  "sha2",
+ ]
+@@ -189,6 +191,7 @@ dependencies = [
+ [[package]]
+ name = "metal2vulkan-runtime"
+ version = "0.2.0"
++source = "git+https://github.com/steelbrain/metal2vulkan?rev=da1d2f2621e93edd6007bd4d31a58312157bd56d#da1d2f2621e93edd6007bd4d31a58312157bd56d"
+ dependencies = [
+  "ash",
+  "libc",
+diff --git a/crates/reims-ctl/src/cli.rs b/crates/reims-ctl/src/cli.rs
+index 64418f7208..38989d9ff9 100644
+--- a/crates/reims-ctl/src/cli.rs
++++ b/crates/reims-ctl/src/cli.rs
+@@ -2590,7 +2590,8 @@ fn list(json: bool) -> Result<()> {
+     if json {
+         let mut out = Vec::new();
+         for e in &reg.vms {
+-            let (state, pid, why, headless) = match Vm::load(&e.dir) {
++            let mut arm = None;
++            let (state, pid, why, headless, accelerator) = match Vm::load(&e.dir) {
+                 Ok(vm) => {
+                     let (pid, paused, state) = state(&vm);
+                     let why = match state {
+@@ -2599,11 +2600,32 @@ fn list(json: bool) -> Result<()> {
+                     };
+                     let running = state == State::Running;
+                     let headless = running && runtime::started_headless(&vm);
+-                    (state.word(), pid, why, headless)
++                    // Never export a Mac identity or arbitrary launch arguments to Manager.
++                    if vm.config.profile == Profile::VmappleArm64 && e.name == vm.config.name {
++                        arm = Some(serde_json::json!({
++                            "cpus": vm.config.cpus,
++                            "memoryMiB": vm.config.memory_mib,
++                            "disk": vm.disk(),
++                            "socket": vm.qmp_socket(),
++                            "network": vm.config.network.enabled,
++                            "bridged": vm.config.network.bridged,
++                            "sshPort": vm.config.network.ssh_port,
++                            "audio": vm.config.audio.enabled,
++                            "microphone": !vm.config.audio.input.is_off(),
++                            "resolution": vm.config.display.resolution,
++                            "borderless": vm.config.display.borderless,
++                        }));
++                    }
++                    let accelerator = if running && vm.config.profile == Profile::VmappleArm64 {
++                        pid.and_then(crate::engine::running_arm64)
++                    } else {
++                        None
++                    };
++                    (state.word(), pid, why, headless, accelerator)
+                 }
+                 Err(_) => {
+                     let (state, why) = unread_state(e);
+-                    (state, None, why, false)
++                    (state, None, why, false, None)
+                 }
+             };
+             let mut v =
+@@ -2614,6 +2636,12 @@ fn list(json: bool) -> Result<()> {
+             if headless {
+                 v["headless"] = true.into();
+             }
++            if let Some(fields) = arm {
++                v["arm64"] = fields;
++            }
++            if let Some(name) = accelerator {
++                v["accelerator"] = name.into();
++            }
+             out.push(v);
+         }
+         println!("{}", serde_json::to_string_pretty(&out)?);
+diff --git a/crates/reims-ctl/src/engine.rs b/crates/reims-ctl/src/engine.rs
+index f1d2eb3196..a401cd883e 100644
+--- a/crates/reims-ctl/src/engine.rs
++++ b/crates/reims-ctl/src/engine.rs
+@@ -190,15 +190,19 @@ pub fn suspends(profile: Profile, host: Host) -> bool {
+ }
+
+ /// What `qemu` has for a VM of `profile` on `host` that holds macOS `macos`, or for one of any macOS,
+-/// asked once by a process.
++/// asked once by a process, except for a positive Windows Rootstock version check.
+ pub fn found(profile: Profile, host: Host, qemu: &Path, macos: Option<&str>) -> Found {
+     if !asks(profile, host) {
+         return Found::default();
+     }
+     if let Some(found) = kept(qemu, macos) {
+-        return found;
++        // An update can remove or replace the monitor without changing
++        // QEMU. Refresh positive answers before committing to this engine.
++        if host.os != Os::Windows || macos.is_none() || found.name.as_deref() != Some("rootstock") {
++            return found;
++        }
+     }
+-    let found = ask(qemu, macos);
++    let found = ask(qemu, macos, host.os);
+     let mut all = FOUND.lock().unwrap_or_else(|e| e.into_inner());
+     all.get_or_insert_default()
+         .insert(question(qemu, macos), found.clone());
+@@ -221,13 +225,34 @@ pub fn for_vm(vm: &Vm, host: Host, qemu: &Path) -> Found {
+         return Found::default();
+     }
+     let mut now = found(profile, host, qemu, None);
++    if host.os == Os::Windows
++        && now.name.as_deref() == Some("rootstock")
++        && vm.config.memory_mib > 32 * 1024
++    {
++        now.name = None;
++        now.refused.insert(
++            0,
++            (
++                "rootstock".into(),
++                "Windows Rootstock supports up to 32 GiB of guest RAM".into(),
++            ),
++        );
++    }
+     if let Some(name) = now.name.clone() {
+         let why_not = match versions(vm) {
+             Err(why) => Some(why),
+             Ok(versions) => versions.iter().find_map(|v| {
+-                let refused = found(profile, host, qemu, Some(v)).refused;
+-                let refusal = refused.into_iter().find(|(of, _)| *of == name);
+-                refusal.map(|(_, why)| why)
++                let answer = found(profile, host, qemu, Some(v));
++                if answer.name.as_ref() == Some(&name) {
++                    return None;
++                }
++                // An incomplete second probe must not authorize the host's
++                // accelerator for this particular version of macOS.
++                let refusal = answer.refused.into_iter().find(|(of, _)| *of == name);
++                Some(refusal.map_or_else(
++                    || format!("QEMU did not confirm {name} for macOS {v}"),
++                    |(_, why)| why,
++                ))
+             }),
+         };
+         if let Some(why) = why_not {
+@@ -251,13 +276,24 @@ pub fn installed_for(vm: &Vm, host: Host) -> Found {
+
+ /// Each version of macOS on `vm`'s disk, or why none is known, a clause.
+ fn versions(vm: &Vm) -> Result<Vec<String>, String> {
+-    match crate::macos::on_disk(&vm.disk(), vm.config.disk_format) {
++    match crate::macos::on_vm(vm) {
+         Ok(held) if held.is_empty() => Err("reims-ctl finds no macOS on its disk".into()),
++        // A version read from the guest becomes part of a QEMU option list.
++        Ok(held) if held.iter().any(|m| !valid_version(&m.version)) => {
++            Err("reims-ctl found an invalid macOS version on its disk".into())
++        }
+         Ok(held) => Ok(held.into_iter().map(|m| m.version).collect()),
+         Err(e) => Err(format!("reims-ctl can't tell which macOS it has: {e:#}")),
+     }
+ }
+
++fn valid_version(version: &str) -> bool {
++    (1..=3).contains(&version.split('.').count())
++        && version
++            .split('.')
++            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
++}
++
+ /// What runs the VMs of a kind here, as far as this process knows without a wait: for what is drawn
+ /// often. That nobody asked the QEMU yet is an answer of its own, which can't be taken for TCG.
+ #[derive(Clone, Debug, PartialEq, Eq)]
+@@ -412,11 +448,31 @@ const MONITOR: &str = "reims-ctl: this start's monitor has the SHA-256 ";
+ /// The SHA-256 of the monitor that the accelerator `name` of `qemu` runs in a VM: NAME.bin among the
+ /// data files of its build. None where there is none.
+ fn monitor(qemu: &Path, name: &str) -> Option<String> {
++    if let Some(file) = windows_monitor(qemu, name) {
++        return crate::release::sha256_of(&file).ok();
++    }
+     let build = std::fs::canonicalize(qemu).ok()?;
+     let share = build.parent()?.parent()?.join("share/qemu");
+     crate::release::sha256_of(&share.join(format!("{name}.bin"))).ok()
+ }
+
++/// Manager probes from its runtime directory but starts QEMU in the VM's
++/// directory. Pin both operations and the log to the same monitor, even if
++/// the VM directory contains a file with the same name.
++fn windows_monitor(qemu: &Path, name: &str) -> Option<PathBuf> {
++    (cfg!(windows) && name == "rootstock").then(|| qemu.with_file_name("rootstock.bin"))
++}
++
++pub(crate) fn accelerator(qemu: &Path, name: &str) -> String {
++    match windows_monitor(qemu, name) {
++        Some(path) => format!(
++            "{name},monitor={}",
++            crate::qemu::opt(&path.to_string_lossy())
++        ),
++        None => name.into(),
++    }
++}
++
+ /// The line on the monitor in the head of the QEMU log of a start that runs `args` with `qemu`, as an
+ /// update can replace the file while the VM runs on; None where the VM has none.
+ pub fn monitor_line(qemu: &Path, args: &[String]) -> Option<String> {
+@@ -486,25 +542,66 @@ fn own(name: &str) -> Option<String> {
+     (is_name && !QEMUS.contains(&name)).then(|| name.to_string())
+ }
+
++/// Only the running process can tell Manager which engine actually started.
++/// A cached probe describes a possible future start, not the live VM.
++pub(crate) fn running_arm64(pid: i32) -> Option<String> {
++    accel_in(&crate::os::cmdline(pid)?).filter(|name| matches!(name.as_str(), "rootstock" | "tcg"))
++}
++
+ /// The accelerator a QEMU's command `line` names first, without its options. Its arguments are
+ /// apart by NULs, or on Windows by spaces, one that has a space in it in quotes.
+ fn accel_in(line: &[u8]) -> Option<String> {
+     let line = String::from_utf8_lossy(line).replace('\0', " ");
+     let (_, value) = line.split_once(" -accel ")?;
+-    let name = value.trim_start_matches('"').split([',', ' ']).next()?;
++    let name = value
++        .trim_start_matches('"')
++        .split([',', ' ', '"'])
++        .next()?;
+     Some(name.to_string())
+ }
+
+-fn ask(qemu: &Path, macos: Option<&str>) -> Found {
++fn ask(qemu: &Path, macos: Option<&str>, os: Os) -> Found {
+     let mut found = Found::default();
++    if os == Os::Windows && std::env::var_os("WEIMS_FORCE_TCG").is_some() {
++        found.refused.push((
++            "rootstock".into(),
++            "the Weims runtime or monitor did not match its manifest".into(),
++        ));
++        return found;
++    }
+     let mut help = Command::new(qemu);
+     help.args(["-accel", "help"]);
+-    let Ok(listed) = ask::ask(&mut help) else {
++    let listing = ask::ask(&mut help);
++    let Some(listed) = listing
++        .as_ref()
++        .ok()
++        .filter(|out| out.status.success() && !out.stdout.iter().all(u8::is_ascii_whitespace))
++    else {
++        if os == Os::Windows {
++            let version = macos.map_or_else(String::new, |v| format!(" for macOS {v}"));
++            found.refused.push((
++                "rootstock".to_owned(),
++                format!("QEMU could not list its accelerators{version}"),
++            ));
++        }
+         return found;
+     };
+     let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
+     for name in listed.lines().filter_map(|l| own(l.trim())) {
+         match checked(qemu, &name, macos) {
++            Ok(says)
++                if os == Os::Windows
++                    && name == "rootstock"
++                    && !matches!(
++                        says.as_str(),
++                        "Rootstock can run here"
++                            | "Rootstock can run here (experimental Windows backend)"
++                    ) =>
++            {
++                found
++                    .refused
++                    .push((name, "incomplete Windows Rootstock probe".to_owned()));
++            }
+             Ok(says) => {
+                 found.name = Some(name);
+                 found.says = says;
+@@ -524,7 +621,11 @@ fn ask(qemu: &Path, macos: Option<&str>) -> Found {
+ fn checked(qemu: &Path, name: &str, macos: Option<&str>) -> Result<String, String> {
+     let mut run = Command::new(qemu);
+     run.args(["-machine", "none", "-nodefaults", "-display", "none"]);
+-    run.args(["-accel", &format!("{name},check={}", macos.unwrap_or("on"))]);
++    let accel = accelerator(qemu, name);
++    run.args([
++        "-accel",
++        &format!("{accel},check={}", macos.unwrap_or("on")),
++    ]);
+     let out = ask::ask(&mut run).map_err(|e| e.to_string())?;
+     let sentence = String::from_utf8_lossy(&out.stdout).trim().to_string();
+     if out.status.success() {
+@@ -579,6 +680,35 @@ mod tests {
+     };
+     const ARM: Profile = Profile::VmappleArm64;
+
++    #[test]
++    fn detected_versions_are_numbers_and_running_accelerators_ignore_options() {
++        for version in ["27", "27.2", "27.2.1", "15.6.1"] {
++            assert!(valid_version(version));
++        }
++        for version in [
++            "",
++            "27.",
++            ".2",
++            "27..1",
++            "27.2,check=on",
++            "27.2.1a",
++            "27.1.2.3",
++        ] {
++            assert!(!valid_version(version));
++        }
++        for (line, expected) in [
++            (
++                br#"qemu -accel "rootstock,monitor=C:\Test Folder\rootstock.bin" -m 8G"#.as_slice(),
++                "rootstock",
++            ),
++            (b"qemu\0-accel\0tcg,thread=multi\0", "tcg"),
++            (br#"qemu -accel "rootstock" -machine vmapple"#, "rootstock"),
++        ] {
++            assert_eq!(accel_in(line).as_deref(), Some(expected));
++        }
++        assert!(accel_in(b"qemu -machine vmapple").is_none());
++    }
++
+     /// A stand-in QEMU in `env`'s directory `at` that lists `names`, notes each question in `asked`,
+     /// and answers whether an accelerator can run a macOS with the shell commands `check`, which have
+     /// the accelerator's name in `$a` and the macOS in `$v`.
+@@ -812,6 +942,121 @@ mod tests {
+         assert_eq!(for_vm(&old, LINUX, &plain), Found::default());
+     }
+
++    #[test]
++    fn a_windows_vm_needs_the_same_accelerator_to_confirm_its_macos() {
++        let env = Env::new("engine-windows-confirm");
++        let vm = vm_with(&env, "27.2.1");
++        let ready = stand_in(
++            &env,
++            "ready",
++            "tcg\nrootstock\n",
++            "echo Rootstock can run here",
++        );
++        assert_eq!(
++            for_vm(&vm, WINDOWS, &ready).name.as_deref(),
++            Some("rootstock")
++        );
++        let refused = stand_in(
++            &env,
++            "refused",
++            "rootstock\n",
++            "case $v in on) echo Rootstock can run here ;; *) echo untested; exit 2 ;; esac",
++        );
++        let answer = for_vm(&vm, WINDOWS, &refused);
++        assert_eq!(answer.name, None);
++        assert_eq!(answer.refused[0].1, "untested");
++
++        // A successful host check is cached under a different key from a
++        // macOS check. A missing reply to the latter is not permission.
++        for (at, later) in [("silent", "exit 1"), ("gone", "echo tcg; exit 0")] {
++            let marker = crate::testenv::sh(&env.root.join(format!("{at}-asked")));
++            let qemu = program(
++                &env.root.join(at),
++                &format!(
++                    "#!/bin/sh\nif [ \"$2\" = help ]; then\n\
++                     if [ -f {marker} ]; then {later}; fi\n\
++                     : > {marker}\necho rootstock\nelse echo Rootstock can run here\nfi\nexit 0\n"
++                ),
++            );
++            assert_eq!(
++                found(ARM, WINDOWS, &qemu, None).name.as_deref(),
++                Some("rootstock")
++            );
++            let answer = for_vm(&vm, WINDOWS, &qemu);
++            assert_eq!(answer.name, None, "{at}");
++            assert_eq!(answer.refused[0].0, "rootstock");
++            assert!(answer.refused[0].1.contains("27.2.1"));
++            assert_eq!(
++                args(ARM, WINDOWS, answer.name.as_deref(), None)[1],
++                "tcg,thread=multi"
++            );
++        }
++    }
++
++    #[test]
++    fn a_failed_accelerator_listing_cannot_offer_a_partial_answer() {
++        let env = Env::new("engine-broken-help");
++        let qemu = program(
++            &env.root.join("partial"),
++            "#!/bin/sh\nif [ \"$2\" = help ]; then echo rootstock; exit 1; fi\nexit 0\n",
++        );
++        let answer = found(ARM, WINDOWS, &qemu, None);
++        assert_eq!(answer.name, None);
++        assert!(refused_note(&answer, "runs").unwrap().contains("on TCG"));
++    }
++
++    #[test]
++    fn windows_rootstock_requires_a_positive_probe_and_explains_tcg() {
++        let env = Env::new("engine-whp");
++        let vm = vm_with(&env, "27.2.1");
++        let missing = env.root.join("removed");
++        let qemu = stand_in(
++            &env,
++            "changed",
++            "tcg\nrootstock\n",
++            &format!(
++                "if [ -f {} ]; then echo 'monitor removed'; exit 1; fi\necho 'Rootstock can run here (experimental Windows backend)'",
++                crate::testenv::sh(&missing)
++            ),
++        );
++        assert_eq!(
++            for_vm(&vm, WINDOWS, &qemu).name.as_deref(),
++            Some("rootstock")
++        );
++        let mut large = vm_with(&env, "27.1");
++        large.config.memory_mib = 32 * 1024 + 1;
++        assert_eq!(for_vm(&large, WINDOWS, &qemu).name, None);
++        std::fs::write(missing, "").unwrap();
++        let changed = for_vm(&vm, WINDOWS, &qemu);
++        assert_eq!(changed.name, None);
++        assert_eq!(changed.refused[0].1, "monitor removed");
++        for (at, check, reason) in [
++            ("whp", "echo WHP unavailable; exit 1", "WHP unavailable"),
++            ("missing", "echo monitor missing; exit 1", "monitor missing"),
++            ("abi", "echo beta.2 mismatch; exit 1", "beta.2 mismatch"),
++            ("empty", "exit 0", "incomplete"),
++            ("bogus", "echo unsupported; exit 0", "incomplete"),
++            (
++                "suffix",
++                "echo Rootstock can run here maybe; exit 0",
++                "incomplete",
++            ),
++            (
++                "partial",
++                "echo Rootstock can run here; exit 1",
++                "Rootstock",
++            ),
++        ] {
++            let qemu = stand_in(&env, at, "tcg\nrootstock\n", check);
++            let answer = found(ARM, WINDOWS, &qemu, None);
++            assert_eq!(answer.name, None, "{at}");
++            let note = refused_note(&answer, "runs").unwrap();
++            assert!(note.contains(reason) && note.contains("on TCG"), "{note}");
++            assert_eq!(args(ARM, WINDOWS, None, None)[1], "tcg,thread=multi");
++            assert_eq!(args(Profile::Q35X86_64, WINDOWS, None, None)[1], "whpx");
++        }
++    }
++
+     /// What is said of an accelerator that didn't start begins with its reason: QEMU 11.1's words
+     /// for a KVM this user may not open.
+     #[test]
+diff --git a/crates/reims-ctl/src/first_boot.rs b/crates/reims-ctl/src/first_boot.rs
+index 04cb6147a2..0b17b9fea1 100644
+--- a/crates/reims-ctl/src/first_boot.rs
++++ b/crates/reims-ctl/src/first_boot.rs
+@@ -350,7 +350,9 @@ impl Boots for Qemu<'_> {
+ fn end_or_crash(qmp: &mut qmp::Qmp, every: Duration) -> Result<Option<String>> {
+     let mut console = Console::default();
+     loop {
+-        std::thread::sleep(every);
++        if let std::task::Poll::Ready(reason) = qmp.until_poll(every)? {
++            return Ok(reason);
++        }
+         let read = read_console(qmp);
+         if let Some(reason) = qmp.shut_down() {
+             return Ok(Some(reason));
+@@ -665,6 +667,40 @@ mod tests {
+         assert!(!unwaited(&vm, linux), "its first boot is finished");
+     }
+
++    /// The last event can arrive after a console reply, just before QEMU
++    /// closes the socket. A disconnect alone must never authorise another boot.
++    #[test]
++    fn a_reset_between_console_polls_survives_an_immediate_close() {
++        use std::io::{BufRead, BufReader, Write};
++        for reason in [Some("guest-reset"), Some("guest-shutdown"), None] {
++            let dir = crate::testenv::SocketDir::new("last-event");
++            let sock = dir.0.join("fb.sock");
++            let listener = crate::os::UnixListener::bind(&sock).unwrap();
++            let peer = std::thread::spawn(move || {
++                let mut conn = listener.incoming().next().unwrap().unwrap();
++                conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
++                let mut lines = BufReader::new(conn.try_clone().unwrap()).lines();
++                writeln!(conn, "{}", json!({"QMP": {}})).unwrap();
++                for command in ["qmp_capabilities", "ringbuf-read"] {
++                    let line = lines.next().unwrap().unwrap();
++                    let cmd: Value = serde_json::from_str(&line).unwrap();
++                    assert_eq!(cmd["execute"], command);
++                    writeln!(conn, "{}", json!({"return": "", "id": cmd["id"]})).unwrap();
++                }
++                std::thread::sleep(Duration::from_millis(8));
++                if let Some(why) = reason {
++                    writeln!(conn, "{}", json!({"event": "RESET"})).unwrap();
++                    let event = json!({"event": "SHUTDOWN", "data": {"reason": why}});
++                    writeln!(conn, "{event}").unwrap();
++                }
++            });
++            let mut q = qmp::Qmp::connect(&sock, Duration::from_secs(5)).unwrap();
++            let result = end_or_crash(&mut q, Duration::from_millis(50)).unwrap();
++            peer.join().unwrap();
++            assert_eq!(result.as_deref(), reason);
++        }
++    }
++
+     /// The wait on an emulated first boot reads the guest's console from QEMU's buffer at every
+     /// turn. Where the kernel says there that the eraser crashed, in two pieces or past a zero
+     /// byte here, it powers QEMU off; another program's crash is none; and it gives QEMU's own reason where the guest
+diff --git a/crates/reims-ctl/src/logs.rs b/crates/reims-ctl/src/logs.rs
+index a9dcf60cea..975c5eea95 100644
+--- a/crates/reims-ctl/src/logs.rs
++++ b/crates/reims-ctl/src/logs.rs
+@@ -374,11 +374,11 @@ fn aes_in_log(log: &str) -> Option<String> {
+ const UNKNOWN_MACOS: &str = "guest macOS version: unknown";
+
+ /// system.txt's guest line: each macOS release `vm`'s disk holds, read from the
+-/// SystemVersion.plist an install keeps on the disk ([`crate::macos::on_disk`]), with where it comes from and how old it can be: it is as of the disk's last write, whose time
++/// SystemVersion.plist an install keeps on the disk ([`crate::macos::on_vm`]), with where it comes from and how old it can be: it is as of the disk's last write, whose time
+ /// it names. [`UNKNOWN_MACOS`] where the disk names none, with why.
+ fn guest_macos(vm: &Vm) -> String {
+     let disk = vm.disk();
+-    let found = match crate::macos::on_disk(&disk, vm.config.disk_format) {
++    let found = match crate::macos::on_vm(vm) {
+         Ok(found) => found,
+         Err(e) => return format!("{UNKNOWN_MACOS}: reims-ctl can't read its disk: {e:#}"),
+     };
+diff --git a/crates/reims-ctl/src/macos.rs b/crates/reims-ctl/src/macos.rs
+index 970459576b..9308bbecdf 100644
+--- a/crates/reims-ctl/src/macos.rs
++++ b/crates/reims-ctl/src/macos.rs
+@@ -56,7 +56,7 @@ pub fn lately_on(vm: &Vm) -> Option<Vec<Macos>> {
+     {
+         return found.clone();
+     }
+-    let found = on_disk(&disk, vm.config.disk_format).ok();
++    let found = on_vm(vm).ok();
+     let found = found.filter(|held| !held.is_empty());
+     *kept = Some((Instant::now(), disk, found.clone()));
+     found
+@@ -82,8 +82,22 @@ pub fn are_only(held: &[Macos], releases: &[&str]) -> bool {
+ /// Each macOS the disk image at `path` holds: none where it has no GPT, no APFS container, or no
+ /// macOS installed on one yet.
+ pub fn on_disk(path: &Path, format: crate::vm::ImageFormat) -> Result<Vec<Macos>> {
++    versions(Disk::open(path, format)?)
++}
++
++/// An arm64 VM can boot a snapshot. Read the GPT, APFS checkpoint and files
++/// through the same chain the guest sees, including changes above the base.
++pub fn on_vm(vm: &Vm) -> Result<Vec<Macos>> {
++    let format = vm.config.disk_format;
++    match vm.config.profile {
++        crate::host::Profile::VmappleArm64 => versions(Disk::open_arm64(&vm.disk(), format)?),
++        crate::host::Profile::Q35X86_64 => on_disk(&vm.disk(), format),
++    }
++}
++
++fn versions(disk: Disk) -> Result<Vec<Macos>> {
+     let mut found = Vec::new();
+-    for c in containers(path, format)? {
++    for c in containers(disk)? {
+         let volumes = c.volumes()?;
+         // The UUIDs an install's Preboot directory may be named by.
+         let ids: BTreeSet<[u8; 16]> = (volumes.iter())
+@@ -116,10 +130,10 @@ pub fn is_formatted(path: &Path, format: crate::vm::ImageFormat) -> bool {
+         .is_ok_and(|found| !found.is_empty())
+ }
+
+-/// The APFS containers of the disk image at `path`, in its GPT's order: none where it has no GPT
++/// The APFS containers of the disk image, in its GPT's order: none where it has no GPT
+ /// or no APFS partition.
+-fn containers(path: &Path, format: crate::vm::ImageFormat) -> Result<Vec<Container>> {
+-    let disk = Arc::new(Disk::open(path, format)?);
++fn containers(disk: Disk) -> Result<Vec<Container>> {
++    let disk = Arc::new(disk);
+     (crate::opencore::apfs_partitions(&disk)?.into_iter())
+         .map(|(start, len)| Ok(Container::open(disk.clone(), start, len)?))
+         .collect()
+@@ -155,7 +169,7 @@ fn file(v: &Volume<'_>, path: &str) -> Result<Option<Vec<u8>>> {
+ /// volume).
+ fn gva_forced(vm: &Vm) -> Option<usize> {
+     let read = || -> Result<Option<usize>> {
+-        for c in containers(&vm.disk(), vm.config.disk_format)? {
++        for c in containers(Disk::open(&vm.disk(), vm.config.disk_format)?)? {
+             for v in readable(&c.volumes()?, apfs::ROLE_DATA) {
+                 let Some(bytes) = file(v, GVA_PREFERENCES)? else {
+                     continue;
+diff --git a/crates/reims-ctl/src/opencore.rs b/crates/reims-ctl/src/opencore.rs
+index 5b53773556..92a2326819 100644
+--- a/crates/reims-ctl/src/opencore.rs
++++ b/crates/reims-ctl/src/opencore.rs
+@@ -37,6 +37,7 @@ use std::path::{Path, PathBuf};
+ use std::sync::{Mutex, PoisonError};
+ use std::time::{Duration, SystemTime};
+
++mod backing;
+ mod nvram;
+ mod sip;
+ pub use nvram::Named;
+@@ -1903,7 +1904,7 @@ impl Disk {
+                 size: file.metadata()?.len(),
+                 file,
+             },
+-            ImageFormat::Qcow2 => Disk::Qcow2(Qcow2::open(file)?),
++            ImageFormat::Qcow2 => Disk::Qcow2(Qcow2::open(file, None)?),
+         })
+     }
+
+@@ -1970,10 +1971,18 @@ impl reims_apfs::source::ReadAt for Disk {
+ /// Bits 9 to 55 of a qcow2 L1 or L2 entry: where the L2 table or the cluster is in the file.
+ const QCOW2_OFFSET: u64 = 0x00ff_ffff_ffff_fe00;
+
+-/// A qcow2 image (QEMU's docs/interop/qcow2.txt) with no backing file: each guest cluster
+-/// found through the L1 and L2 tables, unallocated and zero clusters reading as zeros.
++/// A hole inherits from the backing image. A zero cluster masks it even if it has an offset.
++enum Cluster {
++    Hole,
++    Zero,
++    Data(u64),
++}
++
++/// A qcow2 image (QEMU's docs/interop/qcow2.rst). Only the read-only arm64 system
++/// disk opener follows backing files. OpenCore images and all writers still refuse them.
+ pub(crate) struct Qcow2 {
+     file: File,
++    backing: Option<Box<Disk>>,
+     cluster_bits: u32,
+     size: u64,
+     l1: Vec<u64>,
+@@ -1982,11 +1991,14 @@ pub(crate) struct Qcow2 {
+ }
+
+ impl Qcow2 {
+-    fn open(file: File) -> Result<Qcow2> {
++    fn open(file: File, backing: Option<Box<Disk>>) -> Result<Qcow2> {
+         let mut h = [0u8; 48];
+         file.read_exact_at(&mut h, 0)?;
+         ensure!(&h[..4] == b"QFI\xfb", "not a qcow2 image");
+-        ensure!(be64(&h, 8) == 0, "a qcow2 image with a backing file");
++        ensure!(
++            (be64(&h, 8) != 0) == backing.is_some(),
++            "a qcow2 image with a backing file"
++        );
+         // Version 3's incompatible features: an external data file (bit 2) or extended L2
+         // entries (bit 4) lay the clusters out otherwise.
+         if be32(&h, 4) >= 3 {
+@@ -2009,6 +2021,7 @@ impl Qcow2 {
+         file.read_exact_at(&mut snapshots, 60)?;
+         Ok(Qcow2 {
+             file,
++            backing,
+             cluster_bits,
+             size: be64(&h, 24),
+             l1: l1.as_chunks::<8>().0.iter().map(|e| be64(e, 0)).collect(),
+@@ -2016,24 +2029,35 @@ impl Qcow2 {
+         })
+     }
+
+-    /// Where guest cluster `index` is in the file; None where it reads as zeros.
+-    fn cluster(&self, index: u64) -> Result<Option<u64>> {
++    fn cluster(&self, index: u64) -> Result<Cluster> {
+         let per_table = 1u64 << (self.cluster_bits - 3);
+         let l1 = self
+             .l1
+             .get((index / per_table) as usize)
+             .copied()
+             .unwrap_or(0);
++        // On a chain, rounding an invalid entry down to a hole could make
++        // an older macOS in the parent look like the installed version.
++        let entry_mask = (QCOW2_OFFSET & !((1u64 << self.cluster_bits) - 1)) | (1 << 63);
++        if self.backing.is_some() {
++            ensure!(l1 & !entry_mask == 0, "invalid qcow2 L1 entry");
++        }
+         if l1 & QCOW2_OFFSET == 0 {
+-            return Ok(None);
++            return Ok(Cluster::Hole);
+         }
+         let mut e = [0u8; 8];
+         self.file
+             .read_exact_at(&mut e, (l1 & QCOW2_OFFSET) + index % per_table * 8)?;
+         let e = u64::from_be_bytes(e);
+         ensure!(e & 1 << 62 == 0, "a qcow2 image with compressed clusters");
+-        // Bit 0: a zero cluster.
+-        Ok((e & 1 == 0 && e & QCOW2_OFFSET != 0).then_some(e & QCOW2_OFFSET))
++        if self.backing.is_some() {
++            ensure!(e & !(entry_mask | 1) == 0, "invalid qcow2 L2 entry");
++        }
++        Ok(match (e & 1, e & QCOW2_OFFSET) {
++            (1, _) => Cluster::Zero,
++            (_, 0) => Cluster::Hole,
++            (_, at) => Cluster::Data(at),
++        })
+     }
+
+     /// Writes `buf` at `offset` of what the guest sees into the clusters the image has there;
+@@ -2045,9 +2069,9 @@ impl Qcow2 {
+             let at = offset + done as u64;
+             let within = at & (cluster - 1);
+             let n = ((cluster - within) as usize).min(buf.len() - done);
+-            let c = self.cluster(at >> self.cluster_bits)?.with_context(|| {
+-                format!("a write at {at:#x}, where the qcow2 image has no cluster")
+-            })?;
++            let Cluster::Data(c) = self.cluster(at >> self.cluster_bits)? else {
++                bail!("a write at {at:#x}, where the qcow2 image has no cluster");
++            };
+             self.file.write_all_at(&buf[done..done + n], c + within)?;
+             done += n;
+         }
+@@ -2063,8 +2087,18 @@ impl Qcow2 {
+             let n = ((cluster - within) as usize).min(buf.len() - done);
+             let part = &mut buf[done..done + n];
+             match self.cluster(at >> self.cluster_bits)? {
+-                Some(c) => self.file.read_exact_at(part, c + within)?,
+-                None => part.fill(0),
++                Cluster::Data(c) => self.file.read_exact_at(part, c + within)?,
++                Cluster::Zero => part.fill(0),
++                Cluster::Hole => {
++                    let mut inherited = 0;
++                    if let Some(parent) = &self.backing {
++                        inherited = parent.size().saturating_sub(at).min(n as u64) as usize;
++                        if inherited != 0 {
++                            parent.read(at, &mut part[..inherited])?;
++                        }
++                    }
++                    part[inherited..].fill(0);
++                }
+             }
+             done += n;
+         }
+diff --git a/crates/reims-ctl/src/opencore/backing.rs b/crates/reims-ctl/src/opencore/backing.rs
+new file mode 100644
+index 0000000000..8d3db0c0a6
+--- /dev/null
++++ b/crates/reims-ctl/src/opencore/backing.rs
+@@ -0,0 +1,309 @@
++//! Local backing files for arm64 system disk inspection. QEMU's
++//! docs/interop/qcow2.rst defines the format extension, relative names
++//! and the distinction between a missing cluster and a zero cluster.
++
++use super::{Disk, FileExt, ImageFormat, Qcow2, be32, be64, steps};
++use anyhow::{Context, Result, bail, ensure};
++use std::fs::File;
++use std::path::{Path, PathBuf};
++
++const BACKING_FORMAT: u32 = 0xe279_2aca;
++const MAX_LAYERS: usize = 16;
++
++impl Disk {
++    pub(crate) fn open_arm64(path: &Path, format: ImageFormat) -> Result<Disk> {
++        if format == ImageFormat::Raw {
++            return Self::open(path, format);
++        }
++        open_layer(path, Some(format), &mut Vec::new())
++    }
++}
++
++fn open_layer(path: &Path, format: Option<ImageFormat>, chain: &mut Vec<PathBuf>) -> Result<Disk> {
++    ensure!(chain.len() < MAX_LAYERS, "qcow2 backing chain is too deep");
++    let id = std::fs::canonicalize(path).context("resolve qcow2 image")?;
++    ensure!(!chain.contains(&id), "qcow2 backing cycle");
++    ensure!(id.is_file(), "expected a regular disk image");
++    chain.push(id);
++    let file = steps::open(path).context("open qcow2 chain member")?;
++    let format = match format {
++        Some(format) => format,
++        // Legacy images without a format extension are unambiguous for
++        // qcow2 and raw GPT disks. Don't interpret other containers as raw.
++        None => {
++            let mut magic = [0; 520];
++            file.read_exact_at(&mut magic, 0)?;
++            if &magic[..4] == b"QFI\xfb" {
++                ImageFormat::Qcow2
++            } else {
++                ensure!(&magic[512..] == b"EFI PART", "unknown qcow2 backing format");
++                ImageFormat::Raw
++            }
++        }
++    };
++    if format == ImageFormat::Raw {
++        return Disk::of(file, format);
++    }
++    let backing = match parent(&file)? {
++        Some((name, format)) => {
++            let next = path.parent().context("missing image directory")?.join(name);
++            Some(Box::new(open_layer(&next, format, chain)?))
++        }
++        None => None,
++    };
++    Ok(Disk::Qcow2(Qcow2::open(file, backing)?))
++}
++
++/// The backing name and optional format, both in the first cluster. No
++/// protocol, device, alternate data stream or network path from the header.
++fn parent(file: &File) -> Result<Option<(String, Option<ImageFormat>)>> {
++    let mut h = [0u8; 104];
++    file.read_exact_at(&mut h, 0)?;
++    ensure!(&h[..4] == b"QFI\xfb", "not a qcow2 image");
++    let bits = be32(&h, 20);
++    ensure!((9..=21).contains(&bits), "invalid qcow2 cluster size");
++    let cluster = 1u64 << bits;
++    let header = match be32(&h, 4) {
++        2 => 72,
++        3 => {
++            ensure!(be64(&h, 72) == 0, "unsupported qcow2 incompatible features");
++            let length = u64::from(be32(&h, 100));
++            ensure!(
++                length >= 104 && length <= cluster && length % 8 == 0,
++                "bad qcow2 header length"
++            );
++            length
++        }
++        _ => bail!("unsupported qcow2 version"),
++    };
++    ensure!(be32(&h, 32) == 0, "encrypted qcow2 image");
++    // A missing L1 entry must not silently expose an older system volume.
++    let size = be64(&h, 24);
++    let l1 = be32(&h, 36);
++    ensure!(
++        l1 <= 1 << 20
++            && u64::from(l1) >= size.div_ceil(cluster * (cluster / 8))
++            && be64(&h, 40) >= cluster
++            && be64(&h, 40) % cluster == 0,
++        "invalid qcow2 L1 table"
++    );
++    let offset = be64(&h, 8);
++    let length = u64::from(be32(&h, 16));
++    if offset == 0 {
++        ensure!(length == 0, "missing qcow2 backing offset");
++        return Ok(None);
++    }
++    ensure!(
++        (1..=1023).contains(&length)
++            && offset >= header
++            && offset <= cluster
++            && length <= cluster - offset,
++        "invalid qcow2 backing name range"
++    );
++    let mut ext = vec![0; (offset - header) as usize];
++    file.read_exact_at(&mut ext, header)?;
++    let format = backing_format(&ext)?;
++    let mut name = vec![0; length as usize];
++    file.read_exact_at(&mut name, offset)?;
++    let name = String::from_utf8(name).context("invalid qcow2 backing name")?;
++    ensure!(local_name(&name), "non-local qcow2 backing name");
++    Ok(Some((name, format)))
++}
++
++fn local_name(name: &str) -> bool {
++    if name.starts_with('\\')
++        || name.starts_with("//")
++        || name.contains('\0')
++        || (cfg!(windows) && name.starts_with('/'))
++    {
++        return false;
++    }
++    let local = if cfg!(windows) && Path::new(name).is_absolute() {
++        &name[2..] // Drive and colon.
++    } else {
++        name
++    };
++    !local.contains(':')
++}
++
++fn backing_format(mut ext: &[u8]) -> Result<Option<ImageFormat>> {
++    let mut format = None;
++    while !ext.is_empty() {
++        ensure!(ext.len() >= 8, "truncated qcow2 header extension");
++        let kind = be32(ext, 0);
++        if kind == 0 {
++            break;
++        }
++        let len = be32(ext, 4) as usize;
++        ext = &ext[8..];
++        ensure!(len <= ext.len(), "invalid qcow2 extension length");
++        if kind == BACKING_FORMAT {
++            ensure!(format.is_none(), "duplicate qcow2 backing format");
++            format = Some(match &ext[..len] {
++                b"raw" => ImageFormat::Raw,
++                b"qcow2" => ImageFormat::Qcow2,
++                _ => bail!("unsupported qcow2 backing format"),
++            });
++        }
++        ext = ext
++            .get(len.next_multiple_of(8)..)
++            .context("truncated qcow2 extension padding")?;
++    }
++    Ok(format)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::opencore::tests::qcow2;
++    use crate::testenv::Env;
++    use std::fs;
++
++    fn layer(data: &[u8], name: &str, format: &[u8]) -> Vec<u8> {
++        let mut img = qcow2(data);
++        img[4..8].copy_from_slice(&3u32.to_be_bytes());
++        img[100..104].copy_from_slice(&104u32.to_be_bytes());
++        img[8..16].copy_from_slice(&128u64.to_be_bytes());
++        img[16..20].copy_from_slice(&(name.len() as u32).to_be_bytes());
++        img[128..128 + name.len()].copy_from_slice(name.as_bytes());
++        if !format.is_empty() {
++            img[104..108].copy_from_slice(&BACKING_FORMAT.to_be_bytes());
++            img[108..112].copy_from_slice(&(format.len() as u32).to_be_bytes());
++            img[112..112 + format.len()].copy_from_slice(format);
++        }
++        img
++    }
++
++    #[test]
++    fn layers_inherit_holes_mask_zeros_and_stop_at_each_end() {
++        let env = Env::new("backing-holes");
++        let dir = env.root.join("sub");
++        fs::create_dir(&dir).unwrap();
++        let base = env.root.join("base file.raw");
++        let mid = dir.join("middle.qcow2");
++        let top = env.root.join("top.qcow2");
++        let mut raw = vec![9; 5 * 512 + 7];
++        // An explicit raw declaration wins even if a file starts with QFI.
++        raw[..4].copy_from_slice(b"QFI\xfb");
++        fs::write(&base, &raw).unwrap();
++        let mut data = vec![0u8; 6 * 512];
++        data[512..1024].fill(7);
++        data[1536..2048].fill(3);
++        let mut image = layer(&data, "../base file.raw", b"raw");
++        // L2 table at 1024. Exercise both unallocated and allocated zero clusters.
++        image[1047] = 1;
++        image[1055] |= 1;
++        fs::write(&mid, &image).unwrap();
++        let mut data = vec![0u8; 7 * 512];
++        data[2048..2560].fill(4);
++        let overlay = layer(&data, "sub/middle.qcow2", b"qcow2");
++        fs::write(&top, &overlay).unwrap();
++        let disk = Disk::open_arm64(&top, ImageFormat::Qcow2).unwrap();
++        let mut result = vec![0xcc; data.len()];
++        disk.read(0, &mut result).unwrap();
++        let mut expected = raw.clone();
++        expected[512..1024].fill(7);
++        expected[1024..2048].fill(0);
++        expected[2048..2560].fill(4);
++        expected.resize(data.len(), 0);
++        assert_eq!(result, expected);
++        disk.read(509, &mut result[..2123]).unwrap();
++        assert_eq!(result[..2123], expected[509..2632]);
++        assert!(disk.read(1, &mut result).is_err());
++        assert!(Disk::open(&top, ImageFormat::Qcow2).is_err());
++        assert!(Disk::open_rw(&top, ImageFormat::Qcow2).is_err());
++        assert_eq!(fs::read(base).unwrap(), raw);
++        assert_eq!(fs::read(mid).unwrap(), image);
++        assert_eq!(fs::read(top).unwrap(), overlay);
++    }
++
++    #[test]
++    fn an_arm64_system_volume_above_a_base_supplies_its_own_version() {
++        let env = Env::new("backing-version");
++        let mut vm = crate::qemu::tests::arm64_vm();
++        vm.dir = env.root.clone();
++        vm.config.disk_format = ImageFormat::Qcow2;
++        let base = env.root.join("base.raw");
++        let new = env.root.join("new.raw");
++        crate::macos::tests::arm64_disk(&base, "26.7.2");
++        crate::macos::tests::arm64_disk(&new, "27.2.1");
++        let before = fs::read(&base).unwrap();
++        let mut bytes = fs::read(&new).unwrap();
++        let versions = || {
++            crate::macos::on_vm(&vm)
++                .unwrap()
++                .into_iter()
++                .map(|m| m.version)
++                .collect::<Vec<_>>()
++        };
++        let mut empty = layer(&[], "base.raw", b"");
++        empty[20..24].copy_from_slice(&16u32.to_be_bytes());
++        empty[24..32].copy_from_slice(&(before.len() as u64).to_be_bytes());
++        empty[40..48].copy_from_slice(&65536u64.to_be_bytes());
++        empty.resize(65544, 0);
++        fs::write(vm.disk(), empty).unwrap();
++        assert_eq!(versions(), ["26.7.2"]);
++        // Keep only changed sectors. Reads of the GPT still come from the base.
++        for (old, sector) in before.chunks(512).zip(bytes.chunks_mut(512)) {
++            if old == sector {
++                sector.fill(0);
++            }
++        }
++        let image = layer(&bytes, base.to_str().unwrap(), b"raw");
++        fs::write(vm.disk(), &image).unwrap();
++        assert_eq!(versions(), ["27.2.1"]);
++        assert_eq!(fs::read(&base).unwrap(), before);
++        fs::remove_file(&base).unwrap();
++        assert!(crate::macos::on_vm(&vm).is_err());
++    }
++
++    #[test]
++    fn bad_headers_and_cycles_never_supply_a_version_from_below() {
++        let env = Env::new("backing-invalid");
++        let top = env.root.join("top");
++        let refuses = |img: &[u8]| {
++            fs::write(&top, img).unwrap();
++            assert!(Disk::open_arm64(&top, ImageFormat::Qcow2).is_err());
++        };
++        fs::write(env.root.join("base"), [7; 512]).unwrap();
++        refuses(&layer(&[0; 512], "top", b"qcow2"));
++        refuses(&layer(&[0; 512], "missing", b"raw"));
++        refuses(&layer(&[0; 512], "base", b"qcow2"));
++        refuses(&layer(&[0; 512], "base", b"vhdx"));
++        for name in [
++            "file:base",
++            "http://host/file",
++            "//server/disk",
++            r"\\.\PhysicalDrive0",
++            "bad\0name",
++            "base:stream",
++        ] {
++            assert!(!local_name(name));
++        }
++        for (offset, value) in [
++            (4, 4u32),
++            (12, 510),
++            (16, 0),
++            (16, 1024),
++            (20, 22),
++            (32, 1),
++            (36, 0),
++            (44, 513),
++            (76, 2),
++            (76, 16),
++            (100, 108),
++            (108, u32::MAX),
++        ] {
++            let mut img = layer(&[0; 512], "base", b"raw");
++            img[offset..offset + 4].copy_from_slice(&value.to_be_bytes());
++            refuses(&img);
++        }
++        for (byte, value) in [(1024, 0x40), (519, 0x02), (1031, 0x02)] {
++            let mut bad = layer(&[0; 512], "base", b"raw");
++            bad[byte] = value;
++            fs::write(&top, bad).unwrap();
++            let disk = Disk::open_arm64(&top, ImageFormat::Qcow2).unwrap();
++            assert!(disk.read(0, &mut [0]).is_err());
++        }
++    }
++}
+diff --git a/crates/reims-ctl/src/qemu.rs b/crates/reims-ctl/src/qemu.rs
+index 797a749db0..5aec9f2de2 100644
+--- a/crates/reims-ctl/src/qemu.rs
++++ b/crates/reims-ctl/src/qemu.rs
+@@ -936,8 +936,16 @@ fn vmapple(vm: &Vm, ctx: &Ctx, a: &mut Vec<String>) -> Result<()> {
+     }
+     let mem = format!("{}M", c.memory_mib);
+     let mut push = |xs: &[&str]| a.extend(xs.iter().map(|s| s.to_string()));
+-    let engine = ctx.engine.as_deref();
+-    let cpu = crate::engine::args(c.profile, ctx.host, engine, ctx.engine_store.as_deref());
++    let engine = ctx
++        .engine
++        .as_deref()
++        .map(|name| crate::engine::accelerator(&ctx.qemu, name));
++    let cpu = crate::engine::args(
++        c.profile,
++        ctx.host,
++        engine.as_deref(),
++        ctx.engine_store.as_deref(),
++    );
+     push(&cpu.iter().map(String::as_str).collect::<Vec<_>>());
+     let mut machine = format!("vmapple,uuid=0x{:016x}", v.ecid);
+     let ram = ram(c, &mem, ctx);
+@@ -1038,6 +1046,13 @@ fn vmapple(vm: &Vm, ctx: &Ctx, a: &mut Vec<String>) -> Result<()> {
+         let airdrop = ctx.wireless.airdrop;
+         push(&["-device", &wifi_arg(&c.network.mac, ctx.host.os, airdrop)]);
+     }
++    if ctx.host.os == Os::Windows && std::env::var("WEIMS_ARM64_USB").as_deref() == Ok("1") {
++        weims_usb(
++            &mut push,
++            std::env::var("WEIMS_ARM64_TRACKPAD").as_deref() == Ok("1"),
++            std::env::var_os("REIMS_VGPU_WINDOW_SYSTEM_KEYS").is_some(),
++        );
++    }
+     push(&[
+         "-device",
+         &format!(
+@@ -1048,6 +1063,26 @@ fn vmapple(vm: &Vm, ctx: &Ctx, a: &mut Vec<String>) -> Result<()> {
+     Ok(())
+ }
+
++// The built-in controller has the keyboard and tablet. Keep existing PCI
++// slots stable. Manager addresses 1..4 for usb-redir and 5 for Guest Tools.
++// Explicit paths even on the last port avoid QEMU auto-inserting a
++// full-speed hub (usb_claim_port).
++fn weims_usb(push: &mut impl FnMut(&[&str]), trackpad: bool, media: bool) {
++    push(&[
++        "-device",
++        "qemu-xhci,id=weims,conditional-intr-mapping=on,p2=7,p3=7",
++    ]);
++    if trackpad {
++        push(&[
++            "-device",
++            "usb-weims-trackpad,id=trackpad,bus=weims.0,port=6",
++        ]);
++    }
++    if media {
++        push(&["-device", "usb-media-keys,id=mediakeys,bus=weims.0,port=7"]);
++    }
++}
++
+ /// An arm64 VM's network card, virtio-net with the VM's MAC and no option ROM, at the same place
+ /// in the command line whether networking is on or off, so the guest finds it at the same address
+ /// either way. With networking on, the card is on user networking ([`netdev`]), which it shares with
+@@ -3267,6 +3302,55 @@ pub(crate) mod tests {
+         }
+     }
+
++    #[test]
++    fn windows_arm_weims_usb_and_sound() {
++        for pad in [false, true] {
++            for keys in [false, true] {
++                let mut devices = Vec::new();
++                weims_usb(&mut |args| devices.push(args[1].to_owned()), pad, keys);
++                assert_eq!(devices.len(), 1 + usize::from(pad) + usize::from(keys));
++                assert_eq!(
++                    devices[0],
++                    "qemu-xhci,id=weims,conditional-intr-mapping=on,p2=7,p3=7"
++                );
++                assert_eq!(
++                    devices.iter().any(|d| d.ends_with("bus=weims.0,port=6")),
++                    pad
++                );
++                assert_eq!(
++                    devices.iter().any(|d| d.ends_with("bus=weims.0,port=7")),
++                    keys
++                );
++            }
++        }
++        let win = Host {
++            os: Os::Windows,
++            arch: crate::host::Arch::X86_64,
++        };
++        let mut ctx = arm64_ctx(win);
++        let mut vm = arm64_vm();
++        vm.config.audio.enabled = true;
++        vm.config.audio.backend = Some("dsound".into());
++        let tcg = invocation(&vm, &ctx).unwrap();
++        assert!(!tcg.args.iter().any(|arg| arg.contains("virtio-sound")));
++        ctx.engine = Some("rootstock".into());
++        let native = invocation(&vm, &ctx).unwrap();
++        assert!(
++            native
++                .args
++                .iter()
++                .any(|arg| arg.starts_with("virtio-sound-pci,id=audio,"))
++        );
++        vm.config.audio.enabled = false;
++        assert!(
++            !invocation(&vm, &ctx)
++                .unwrap()
++                .args
++                .iter()
++                .any(|arg| arg.contains("virtio-sound"))
++        );
++    }
++
+     #[test]
+     fn arm64_vm_on_windows_uses_tcg_and_section_ram() {
+         let win = Host {
+diff --git a/crates/reims-ctl/src/qmp.rs b/crates/reims-ctl/src/qmp.rs
+index 976697bae7..9e5c5b7f9b 100644
+--- a/crates/reims-ctl/src/qmp.rs
++++ b/crates/reims-ctl/src/qmp.rs
+@@ -176,6 +176,35 @@ impl Qmp {
+         )
+     }
+
++    /// Read events between first-boot console polls. Writing to a closed Windows
++    /// socket can discard the final SHUTDOWN still waiting in its receive queue.
++    /// Pending means it is time to poll again. EOF is final, never a reset.
++    pub(crate) fn until_poll(&mut self, every: Duration) -> Result<std::task::Poll<Option<String>>> {
++        use std::task::Poll::{Pending, Ready};
++        let start = std::time::Instant::now();
++        let result = loop {
++            if let Some(reason) = self.shut_down() {
++                break Ok(Ready(Some(reason)));
++            }
++            let left = every.saturating_sub(start.elapsed());
++            if left.is_zero() {
++                break Ok(Pending);
++            }
++            unless_closed(self.reader.get_ref().set_read_timeout(Some(left)))?;
++            match self.next_line() {
++                Ok(Some(_)) => {}
++                Ok(None) => break Ok(Ready(None)),
++                Err(e) if closed(&e) => break Ok(Ready(None)),
++                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
++                    break Ok(Pending);
++                }
++                Err(e) => break Err(self.failed(e)),
++            }
++        };
++        unless_closed(self.reader.get_ref().set_read_timeout(Some(self.timeout)))?;
++        result
++    }
++
+     /// Reads QEMU's events, with no timeout, until its SHUTDOWN: that event's reason, QAPI's
+     /// ShutdownCause (qapi/run-state.json), such as `guest-reset` where QEMU runs with
+     /// `-no-reboot` and the guest resets; `None` where QEMU closes the connection first, as it
+diff --git a/crates/reims-ctl/src/runtime.rs b/crates/reims-ctl/src/runtime.rs
+index 2ec4a6d215..9db81bf0df 100644
+--- a/crates/reims-ctl/src/runtime.rs
++++ b/crates/reims-ctl/src/runtime.rs
+@@ -2391,7 +2391,7 @@ fn own_patches(vm: &Vm, progress: &mut dyn FnMut(&str)) -> Result<()> {
+     if vm.config.vmapple.is_none() || file.exists() {
+         return Ok(());
+     }
+-    let read = || crate::opencore::Disk::open(&disk, vm.config.disk_format).map(Arc::new);
++    let read = || crate::opencore::Disk::open_arm64(&disk, vm.config.disk_format).map(Arc::new);
+     if !read().and_then(|d| patches::needed(d)).unwrap_or(false) {
+         return Ok(());
+     }
 diff --git a/crates/reims-vgpu-c/include/reims_vgpu.h b/crates/reims-vgpu-c/include/reims_vgpu.h
-index 03da47ffe..cf9b61d26 100644
+index bcfa76b63f..cccdd2e49f 100644
 --- a/crates/reims-vgpu-c/include/reims_vgpu.h
 +++ b/crates/reims-vgpu-c/include/reims_vgpu.h
-@@ -864,6 +864,26 @@ bool rvg_quiesce_for_exit(uint64_t timeout_ms);
- // back: never.
- void rvg_write_counts(void);
- 
+@@ -1201,6 +1201,26 @@ void rvg_write_counts(void);
+ // Calls back: never.
+ bool rvg_check_gpu(void);
+
 +// How many frames the process's windows have presented since the process started, every
 +// display's window summed: a count that only grows, by one for each frame a window drew into its
 +// swapchain and presented, and by none for a draw that presented nothing. A window draws only
@@ -30,13 +1248,13 @@ index 03da47ffe..cf9b61d26 100644
  // its size, a power of two. The host maps it into the guest as BAR 2, once; it is memory of the
  // host's process (on Linux a shared mapping of a memfd of the library's, on macOS private
 diff --git a/crates/reims-vgpu-c/src/graphics.rs b/crates/reims-vgpu-c/src/graphics.rs
-index cfb172d95..115c4b628 100644
+index 382fbc2bc9..9d1a3563bd 100644
 --- a/crates/reims-vgpu-c/src/graphics.rs
 +++ b/crates/reims-vgpu-c/src/graphics.rs
-@@ -938,6 +938,33 @@ pub extern "C" fn rvg_write_counts() {
+@@ -984,6 +984,35 @@ pub extern "C" fn rvg_check_gpu() -> bool {
      })
  }
- 
+
 +/// How many frames the process's windows have presented since the process started, every
 +/// display's window summed: a count that only grows, by one for each frame a window drew into its
 +/// swapchain and presented, and by none for a draw that presented nothing. A window draws only
@@ -61,20 +1279,22 @@ index cfb172d95..115c4b628 100644
 +pub extern "C" fn rvg_set_trackpad_handler(
 +    handler: Option<extern "C" fn(*mut std::ffi::c_void, bool)>,
 +) {
-+    ffi::export(|| reims_vgpu::set_trackpad_handler(handler));
++    ffi::export(|| {
++        reims_vgpu::set_trackpad_handler(handler);
++    })
 +}
 +
  /// The device's region: its first byte, page-aligned, and, through `size` where it is not NULL,
  /// its size, a power of two. The host maps it into the guest as BAR 2, once; it is memory of the
  /// host's process (on Linux a shared mapping of a memfd of the library's, on macOS private
 diff --git a/crates/reims-vgpu-c/src/graphics/tests.rs b/crates/reims-vgpu-c/src/graphics/tests.rs
-index fed51a4fe..ef3ca5489 100644
+index 84011500ce..e44cad1c5f 100644
 --- a/crates/reims-vgpu-c/src/graphics/tests.rs
 +++ b/crates/reims-vgpu-c/src/graphics/tests.rs
-@@ -1077,6 +1077,35 @@ fn a_write_of_the_counts_writes_their_line_before_it_returns() {
-     );
+@@ -1014,6 +1014,35 @@ fn the_host_hears_that_the_guest_sets_its_clock() {
+     assert_eq!(*said.lock(), [true, false]);
  }
- 
+
 +/// The count of frames presented takes no handle and reads the process's count, every window's
 +/// (reims-vgpu-window's `present`): none in a process that opened no window, at a call before a
 +/// device and after one
@@ -108,87 +1328,94 @@ index fed51a4fe..ef3ca5489 100644
  /// a guest whose driver took it since the last reset: 0 before any driver, 1 once one took it, 0
  /// again after a reset
 diff --git a/crates/reims-vgpu-c/tests/c/harness.c b/crates/reims-vgpu-c/tests/c/harness.c
-index 333e3a663..951db1470 100644
+index 8325711f95..d24bd51fde 100644
 --- a/crates/reims-vgpu-c/tests/c/harness.c
 +++ b/crates/reims-vgpu-c/tests/c/harness.c
-@@ -566,6 +566,9 @@ int main(int argc, char **argv) {
+@@ -781,6 +781,12 @@ int main(int argc, char **argv) {
      /* As QEMU does when reims-ctl's report asks for them while the guest runs: the degradation
       * counts on stderr now, where they changed since the library last wrote them. */
      rvg_write_counts();
 +    /* As QEMU does for its device's x-frames: the frames the process's windows presented, none
 +     * where no device had a window. */
 +    CHECK(rvg_frames_presented() == 0);
++#ifdef _WIN32
++    rvg_set_trackpad_handler(NULL);
++#endif
      /* As QEMU does at its quit, the last call before the exit, whose answer is whether the exit
       * may run; a second call answers at once, with the first answer. On false the harness ends as
-      * QEMU then does: its streams flushed, then _Exit, which runs no exit handler. */
+      * QEMU then does: its streams flushed, then _Exit, which runs no exit handler. On Windows each
 diff --git a/crates/reims-vgpu-c/tests/c_harness.rs b/crates/reims-vgpu-c/tests/c_harness.rs
-index 9a2bfc82d..84c0b748f 100644
+index 89aef083fc..2765a2a827 100644
 --- a/crates/reims-vgpu-c/tests/c_harness.rs
 +++ b/crates/reims-vgpu-c/tests/c_harness.rs
-@@ -242,7 +242,7 @@ fn c_harness_calls_every_function() {
+@@ -311,7 +311,7 @@ fn c_harness_calls_every_function() {
      // A function with a form of each OS's (Windows's under `#if defined(_WIN32)`, the others'
      // under `#if !defined(_WIN32)`) is declared once per form, one after the other.
      declared.dedup();
--    assert_eq!(declared.len(), 29, "{declared:?}");
-+    assert_eq!(declared.len(), 30, "{declared:?}");
+-    assert_eq!(declared.len(), 56, "{declared:?}");
++    assert_eq!(declared.len(), 58, "{declared:?}");
      let missing: Vec<&str> = declared
          .iter()
          .copied()
 diff --git a/crates/reims-vgpu-window/src/env.rs b/crates/reims-vgpu-window/src/env.rs
-index b3da78788..0c72aa0e4 100644
+index 3147f26362..3a685d9dc3 100644
 --- a/crates/reims-vgpu-window/src/env.rs
 +++ b/crates/reims-vgpu-window/src/env.rs
-@@ -14,6 +14,15 @@
- //!   place of AppKit's, in a build with the `macos-sdl` feature, on by default (one without it
- //!   logs that, and opens AppKit's). Default: AppKit's. Linux has SDL3's alone, and reads no
- //!   value.
+@@ -22,6 +22,19 @@
+ //!   Linux Wayland's `wl_data_source`). A
+ //!   path that is not absolute leaves it off, and so does a host other than Windows or Linux,
+ //!   each logged once. Default: off.
 +//! - `REIMS_VGPU_WINDOW_FREE_POINTER`: `1`, `true`, `yes` or `on`, in any case, keeps a click in
 +//!   the image from capturing input: the pointer is never held over the image, and the host keeps
 +//!   its own shortcuts. Any other value: a click in the image captures input, the keyboard and the
 +//!   pointer, until the release chord. Unset: no click captures, and the window holds the
 +//!   keyboard's grab while it has the keyboard (`crate::grab`).
++//! - REIMS_VGPU_WINDOW_TRACKPAD: usb reserves gesture delivery for the USB trackpad device.
++//!   Without that device, Windows keeps its gestures. Unset: use the graphics driver.
++//! - `WEIMS_WINDOW_PIXEL_SIZE`: on Windows, size a new titled window from the guest mode in
++//!   physical pixels. Unset: use a host point per guest pixel.
 +//! - `REIMS_VGPU_WINDOW_SYSTEM_KEYS`: on Windows, `focused` gives the guest the keys Windows
 +//!   takes for itself (the Windows keys, Alt+Tab, Alt+Esc, Ctrl+Esc, Print Screen, and the
 +//!   volume, mute and playback keys) while the window has the keyboard; `fullscreen` does so only
 +//!   while the window is also full screen. Either in any case. Default: Windows keeps them.
- 
+
+ use std::path::PathBuf;
  use std::sync::OnceLock;
- 
-@@ -27,6 +36,11 @@ pub const IMPL_VAR: &str = "REIMS_VGPU_WINDOW_IMPL";
- pub const REFRESH_RATE_VAR: &str = "REIMS_VGPU_WINDOW_REFRESH_RATE";
- /// The highest refresh rate the variable takes, in hertz.
- pub const REFRESH_RATE_MAX_HZ: f64 = 1000.0;
+@@ -44,6 +57,13 @@ const OLD_HOST_DROP_URL_VAR: &str = "REIMS_VGPU_WINDOW_HOST_DROP_URL";
+ /// The drag-out exchange's variable.
+ pub const DRAG_OUT_DIR_VAR: &str = "REIMS_VGPU_WINDOW_DRAG_OUT_DIR";
+
++/// The Windows trackpad route.
++pub const TRACKPAD_VAR: &str = "REIMS_VGPU_WINDOW_TRACKPAD";
 +/// The free pointer switch's variable.
 +pub const FREE_POINTER_VAR: &str = "REIMS_VGPU_WINDOW_FREE_POINTER";
 +/// The system keys' variable (Windows).
 +pub const SYSTEM_KEYS_VAR: &str = "REIMS_VGPU_WINDOW_SYSTEM_KEYS";
 +
  /// What the variables say.
- #[derive(Clone, Debug, PartialEq)]
+ #[derive(Clone, Debug, Default, PartialEq)]
  pub struct Settings {
-@@ -38,6 +52,12 @@ pub struct Settings {
-     pub window_impl: WindowImpl,
-     /// The one refresh rate each display offers, in thousandths of a hertz; `None` when unset.
-     pub refresh_mhz: Option<u32>,
+@@ -61,6 +81,16 @@ pub struct Settings {
+     /// Where a launcher stages files dragged out of the guest, `REIMS_VGPU_WINDOW_DRAG_OUT_DIR`;
+     /// `None` when unset, empty or not absolute, and on a host other than Windows or Linux.
+     pub drag_out_dir: Option<PathBuf>,
 +    /// A click in the image does not capture input (`Some(true)`), or captures it
 +    /// (`Some(false)`); `None` where unset, where no click captures and the window holds the
 +    /// keyboard's grab while it has the keyboard.
 +    pub free_pointer: Option<bool>,
 +    /// When the keys Windows takes for itself are the guest's.
 +    pub system_keys: SystemKeys,
++    /// The launcher manages gestures through its own emulated USB device.
++    pub usb_trackpad: bool,
++    /// Weims specifies the initial client area in physical pixels.
++    pub pixel_size: bool,
  }
- 
- impl Default for Settings {
-@@ -47,10 +67,34 @@ impl Default for Settings {
-             screens: Vec::new(),
-             window_impl: WindowImpl::AppKit,
-             refresh_mhz: None,
-+            free_pointer: None,
-+            system_keys: SystemKeys::Host,
-         }
-     }
- }
- 
+
+ /// A live host-drag post's bearer token ([`HOST_DRAG_TOKEN_VAR`]). Its `Debug` writes nothing, so
+@@ -68,6 +98,28 @@ pub struct Settings {
+ #[derive(Clone, PartialEq, Eq)]
+ pub struct HostDragToken(String);
+
 +/// When the keys Windows takes for itself go to the guest (`REIMS_VGPU_WINDOW_SYSTEM_KEYS`).
 +#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 +pub enum SystemKeys {
@@ -211,22 +1438,26 @@ index b3da78788..0c72aa0e4 100644
 +    }
 +}
 +
- /// Which window a display opens on macOS (`REIMS_VGPU_WINDOW_IMPL`). Linux has SDL3's alone.
- #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
- pub enum WindowImpl {
-@@ -120,6 +164,8 @@ pub fn settings() -> &'static Settings {
-         Settings {
-             window_impl: parse_impl(var(IMPL_VAR).as_deref()),
+ impl HostDragToken {
+     /// The token, as the post's `Authorization` header carries it.
+     pub fn as_str(&self) -> &str {
+@@ -190,6 +242,12 @@ pub fn settings() -> &'static Settings {
              refresh_mhz: parse_refresh_rate(var(REFRESH_RATE_VAR).as_deref()),
+             host_drag_token: host_drag_token(drag_token.as_deref()),
+             host_drag_url: host_drag_endpoint,
 +            free_pointer: var(FREE_POINTER_VAR).as_deref().map(parse_switch),
++            usb_trackpad: var(TRACKPAD_VAR).as_deref() == Some("usb"),
++            pixel_size: var("WEIMS_WINDOW_PIXEL_SIZE")
++                .as_deref()
++                .is_some_and(parse_switch),
 +            system_keys: parse_system_keys(var(SYSTEM_KEYS_VAR).as_deref()),
              ..parse(borderless.as_deref(), screens.as_deref())
          }
      })
-@@ -191,6 +237,25 @@ mod tests {
-         assert_eq!(parse_impl(None), WindowImpl::AppKit);
+@@ -326,6 +384,25 @@ mod tests {
+         assert!(printed.contains("host_drag_token"), "{printed}");
      }
- 
+
 +    /// The system keys are the guest's for focused and fullscreen, in any case; else the host's
 +    #[test]
 +    fn the_system_keys_are_the_host_s_unless_a_mode_is_named() {
@@ -249,56 +1480,60 @@ index b3da78788..0c72aa0e4 100644
      /// The settings are read once and kept
      #[test]
      fn the_settings_are_read_once() {
+diff --git a/crates/reims-vgpu-window/src/input.rs b/crates/reims-vgpu-window/src/input.rs
+index 69a063a47e..3cd4da0a65 100644
+--- a/crates/reims-vgpu-window/src/input.rs
++++ b/crates/reims-vgpu-window/src/input.rs
+@@ -356,6 +356,16 @@ impl Guest {
+         self.moved_at(at, keyboard, OsClock::new().now_mono());
+     }
+
++    /// A free pointer keeps moving during a drag but never locks or leaves for another display.
++    pub(crate) fn moved_freely(&mut self, at: &At) {
++        if let (Some(point), Some(mode)) = (at.point, at.mode())
++            && (geometry::contains(at.image, point)
++                || grab::pointer_outside_image(self.buttons != 0))
++        {
++            self.place(point, at.image, mode);
++        }
++    }
++
+     /// [`Self::moved`], at `now`.
+     fn moved_at(&mut self, at: &At, keyboard: bool, now: MonoTime) {
+         if self.is_locked() {
 diff --git a/crates/reims-vgpu-window/src/lib.rs b/crates/reims-vgpu-window/src/lib.rs
-index 1563ca4e0..bb4e5142a 100644
+index 887d49eb38..0ed7978560 100644
 --- a/crates/reims-vgpu-window/src/lib.rs
 +++ b/crates/reims-vgpu-window/src/lib.rs
-@@ -30,7 +30,8 @@
- //!   (when the window asks, its words, and what an answer does), with each OS's question in its
- //!   `native` side: on Linux one the library draws in the window (`native/sdl_thread/question`);
- //! - the host's screens ([`screens`]), as the OS lists them;
+@@ -31,7 +31,8 @@
+ //! - on Linux, a plane the compositor shows a presented surface's own buffer on over the window,
+ //!   with no draw of the window's own (`direct`), the sink deciding at each frame;
+ //! - reims-vgpu's icon, which the Dock or the task bar shows for the windows (`icon`);
 -//! - what the host is told on stderr of whether a window shows (`told`);
 +//! - what the host is told on stderr of whether a window shows (`told`), and the frames the
 +//!   windows presented, which a host reads for their frame rate ([`frames_presented`]);
  //! - the window itself: [`handle`] (the [`Window`] the display holds), and its OS side
  //!   (`native`, one directory per OS behind one file). On macOS (`native/macos/`) that is the
  //!   AppKit side, on the main thread but for the render thread: `main_thread` (work posted to the
-@@ -77,7 +78,9 @@ pub use config::{
-     WheelFn, WindowCallbacks, WindowConfig,
+@@ -126,7 +127,11 @@ pub use config::{
  };
- pub use handle::{DrawnCursor, DrawnOverlay, FrameSink, Glyph, PixelRect, Window};
--pub use present::{Drawn, Presenter, VulkanTarget, WindowSystem};
+ pub use handle::{DrawnCursor, DrawnOverlay, FrameSink, Glyph, ImagePlace, PixelRect, Window};
+ pub use keys::{guest_resumed, guest_started};
+-pub use present::{Drawn, Look, PresentTimes, Presenter, Screened, VulkanTarget, WindowSystem};
 +#[cfg(windows)]
 +pub use native::sdl_os::set_trackpad_handler;
-+pub use present::{Drawn, Presenter, VulkanTarget, WindowSystem, frames_presented};
++pub use present::{
++    Drawn, Look, PresentTimes, Presenter, Screened, VulkanTarget, WindowSystem, frames_presented,
++};
  pub use screens::HostScreen;
- 
- #[cfg(test)]
-diff --git a/crates/reims-vgpu-window/src/native/macos/sdl/input.rs b/crates/reims-vgpu-window/src/native/macos/sdl/input.rs
-index 668339aec..fe37a01aa 100644
---- a/crates/reims-vgpu-window/src/native/macos/sdl/input.rs
-+++ b/crates/reims-vgpu-window/src/native/macos/sdl/input.rs
-@@ -72,6 +72,14 @@ impl Input {
-         false
-     }
- 
-+    /// Where the pointer is held over `image`: nowhere, as nothing captures on macOS.
-+    pub(crate) fn pointer_confinement(
-+        &self,
-+        _image: crate::geometry::Rect,
-+    ) -> Option<crate::geometry::Rect> {
-+        None
-+    }
-+
-     /// What the title ends with: ⌃⌥⌘ while a game's lock holds.
-     pub(crate) fn title_suffix(&self) -> &'static str {
-         self.0.title_suffix()
+ pub use touch::{HALF_HEIGHT as TOUCH_HALF_HEIGHT, HALF_WIDTH as TOUCH_HALF_WIDTH};
+
 diff --git a/crates/reims-vgpu-window/src/native/sdl_thread.rs b/crates/reims-vgpu-window/src/native/sdl_thread.rs
-index 53280ae57..406772603 100644
+index 53e18396f6..a470aad510 100644
 --- a/crates/reims-vgpu-window/src/native/sdl_thread.rs
 +++ b/crates/reims-vgpu-window/src/native/sdl_thread.rs
 @@ -12,7 +12,7 @@
- 
+
  pub(super) mod dialog;
  mod input;
 -mod keymap;
@@ -307,22 +1542,26 @@ index 53280ae57..406772603 100644
  mod question;
  mod render;
 diff --git a/crates/reims-vgpu-window/src/native/sdl_thread/input.rs b/crates/reims-vgpu-window/src/native/sdl_thread/input.rs
-index eddc2ef7f..1c4f2516c 100644
+index b1518a692b..a7cb58593a 100644
 --- a/crates/reims-vgpu-window/src/native/sdl_thread/input.rs
 +++ b/crates/reims-vgpu-window/src/native/sdl_thread/input.rs
-@@ -78,12 +78,64 @@ use crate::config::{
-     BUTTON_EXTRA, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, BUTTON_SIDE, PointerBeyond,
-     PointerMotion, ScrollEvent, WindowCallbacks,
+@@ -99,20 +99,70 @@ use crate::config::{
+     BUTTON_EXTRA, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, BUTTON_SIDE, GuestScroll,
+     PointerBeyond, PointerMotion, ScrollEvent, ScrollPhase,
  };
+-use crate::geometry;
 +use crate::env::SystemKeys;
- use crate::game::Game;
- use crate::geometry::{self, Rect};
++use crate::geometry::{self, Rect};
+ #[cfg(any(target_os = "windows", test))]
+ use crate::grab::ProgramKey;
  use crate::grab::{self, Grab};
--use crate::keys::{KeyEvent, KeyState};
-+use crate::keys::{KeyEvent, KeyState, Modifiers};
+ use crate::input::Guest;
+ pub(crate) use crate::input::{At, ToHost};
+ use crate::keys::{CAPS_LOCK, KeyEvent, Modifiers, USAGE_CAPS_LOCK};
 +use crate::native::sdl_thread::keymap::MediaKeys;
  use crate::scroll::POINTS_PER_LINE;
- 
+ use crate::touch::{self, Touchpad};
+
 +/// How soon after the window gains the keyboard a click is the one that focused it, in
 +/// nanoseconds of SDL's event clock: the compositor gives the keyboard and the click together.
 +pub(crate) const FOCUS_CLICK_NS: u64 = 100_000_000;
@@ -333,9 +1572,6 @@ index eddc2ef7f..1c4f2516c 100644
 +const UNCAPTURED_SUFFIX: &str = " \u{2014} click to capture input";
 +/// What the title ends with where a click does not capture.
 +const FREE_POINTER_SUFFIX: &str = " \u{2014} free pointer \u{00B7} Ctrl+Alt+Enter: full screen";
-+
-+/// Return's usage, and the keypad's Enter's: with Ctrl and Alt, the chord for full screen.
-+const ENTER_USAGES: [u16; 2] = [0x28, 0x58];
 +
 +/// Print Screen's usage, which a macOS guest reads as F13.
 +const PRINT_SCREEN_USAGE: u16 = 0x46;
@@ -373,10 +1609,6 @@ index eddc2ef7f..1c4f2516c 100644
 +    }
 +}
 +
- /// What the window knows when an event reaches it.
- #[derive(Clone, Copy, Debug, Default, PartialEq)]
- pub(crate) struct At {
-@@ -100,8 +152,11 @@ pub(crate) struct At {
  /// What the window does after an event.
  #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
  pub(crate) struct Reaction {
@@ -384,18 +1616,12 @@ index eddc2ef7f..1c4f2516c 100644
 +    /// The keyboard grab, capture or the window's focus changed: the grab, the pointer's hold
 +    /// and the title follow it.
      pub(crate) held_changed: bool,
-+    /// The person pressed Ctrl+Alt+Enter: the window enters full screen, or leaves it.
-+    pub(crate) full_screen: bool,
- }
- 
- /// What the input sends the host, in the order it is sent.
-@@ -180,8 +235,20 @@ fn fixed(points: f64) -> i32 {
- pub(crate) struct Input {
-     /// The keys the guest was told are down.
-     keys: KeyState,
--    /// Whether the window holds the keyboard grab.
-+    /// Whether the window holds the keyboard grab, in [`PointerMode::Grab`].
-     grab: Grab,
+     /// The full-screen chord: the window goes into full screen, or out of it.
+     pub(crate) full_screen: bool,
+@@ -221,6 +271,18 @@ pub(crate) struct Input {
+     /// The keys held as the release chord last let the keyboard grab go, in the order they went
+     /// down, until the window's line of the grab's letting go takes them ([`Self::take_chord`]).
+     chord: Vec<u16>,
 +    /// How a click and the keyboard's grab work.
 +    mode: PointerMode,
 +    /// Whether input is captured, in [`PointerMode::Capture`].
@@ -408,13 +1634,13 @@ index eddc2ef7f..1c4f2516c 100644
 +    system_keys: SystemKeys,
 +    /// Whether they are the guest's now ([`Self::set_system`]).
 +    system: bool,
-     /// The `BUTTON_*` bits of the buttons the guest was told are down.
-     buttons: u32,
-     /// The pointer event last sent.
-@@ -232,6 +299,13 @@ impl Input {
+     /// Whether the window has the keyboard.
+     focused: bool,
+     /// When the last wheel event in parts of a line came, in ns.
+@@ -274,6 +336,13 @@ impl Input {
+     ) -> Input {
          Input {
-             beyond,
-             motion,
+             guest: Guest::with_links(beyond, motion),
 +            mode: PointerMode::of(crate::env::settings().free_pointer),
 +            // Windows alone has the hook that takes them ([`Self::set_system`]).
 +            system_keys: if cfg!(windows) {
@@ -425,7 +1651,7 @@ index eddc2ef7f..1c4f2516c 100644
              ..Input::default()
          }
      }
-@@ -290,18 +364,73 @@ impl Input {
+@@ -368,18 +437,80 @@ impl Input {
      /// until the release chord, which holds until the window next gains the keyboard. The OS holds
      /// it only while the window has the keyboard.
      pub(crate) fn holds_keyboard(&self) -> bool {
@@ -438,11 +1664,13 @@ index eddc2ef7f..1c4f2516c 100644
 +    }
 +
 +    /// How a click and the keyboard's grab work.
++    #[cfg(any(windows, test))]
 +    pub(crate) fn mode(&self) -> PointerMode {
 +        self.mode
 +    }
 +
 +    /// Whether input is captured ([`PointerMode::Capture`]).
++    #[cfg(test)]
 +    pub(crate) fn is_captured(&self) -> bool {
 +        self.captured
 +    }
@@ -467,9 +1695,14 @@ index eddc2ef7f..1c4f2516c 100644
 +    /// or capture, or a game's lock.
 +    fn release_chord(&self, held: Modifiers) -> bool {
 +        match self.mode {
-+            PointerMode::Grab => self.grab.release_chord(held, HOST_OS, self.game.is_on()),
++            PointerMode::Grab => self
++                .grab
++                .release_chord(held, HOST_OS, self.guest.game.is_on()),
 +            PointerMode::Free | PointerMode::Capture => {
-+                held.control && held.option && held.command && (self.captured || self.game.is_on())
++                held.control
++                    && held.option
++                    && held.command
++                    && (self.captured || self.guest.game.is_on())
 +            }
 +        }
 +    }
@@ -482,7 +1715,7 @@ index eddc2ef7f..1c4f2516c 100644
 +                .focused_at
 +                .is_some_and(|t| self.clicked_at.saturating_sub(t) < FOCUS_CLICK_NS)
      }
- 
+
      /// What the title ends with: the release chord while the window has the keyboard and holds
      /// its grab, or a game's lock holds the pointer, in the host's OS's names for its keys
      /// ([`grab::held_suffix`]); nothing otherwise.
@@ -490,72 +1723,52 @@ index eddc2ef7f..1c4f2516c 100644
 -        grab::held_suffix(
 -            HOST_OS,
 -            self.focused && self.holds_keyboard(),
--            self.game.is_on(),
+-            self.guest.game.is_on(),
 -        )
 +        match self.mode {
 +            PointerMode::Grab => grab::held_suffix(
 +                HOST_OS,
 +                self.focused && self.holds_keyboard(),
-+                self.game.is_on(),
++                self.guest.game.is_on(),
 +            ),
 +            PointerMode::Free => FREE_POINTER_SUFFIX,
 +            PointerMode::Capture if self.captured => CAPTURED_SUFFIX,
 +            PointerMode::Capture => UNCAPTURED_SUFFIX,
 +        }
      }
- 
+
      /// What to send, taken.
-@@ -335,6 +464,7 @@ impl Input {
-         }
-         if let (Some(point), Some(mode)) = (at.point, guest_mode(at)) {
-             if self.focused
-+                && self.may_hold_pointer()
-                 && geometry::contains(at.image, point)
-                 && let Some(motion) = self.motion.clone()
-                 && let Some(hold) = self.game.begin(motion.as_ref(), point)
-@@ -347,6 +477,7 @@ impl Input {
-                 _ => None,
-             };
-             if self.buttons != 0
-+                && self.may_hold_pointer()
-                 && let Some(beyond) = self.beyond.clone()
-                 && let Some(hold) =
-                     self.away
-@@ -426,14 +557,16 @@ impl Input {
+@@ -392,7 +523,11 @@ impl Input {
+     pub(crate) fn moved(&mut self, at: &At) {
+         self.touchpad.tell(self.guest.motion.as_deref());
+         if !self.is_elsewhere() {
+-            self.guest.moved(at, self.focused);
++            if self.may_hold_pointer() {
++                self.guest.moved(at, self.focused);
++            } else {
++                self.guest.moved_freely(at);
++            }
          }
      }
- 
--    /// Button `bit` went down: sent over the image, the click that focuses the window too; one
--    /// outside the image starts nothing.
+
+@@ -411,13 +546,45 @@ impl Input {
+         }
+     }
+
+-    /// Button `bit` went down ([`Guest::button_down`]).
 -    pub(crate) fn button_down(&mut self, bit: u32, at: &At) {
 +    /// Button `bit` went down: sent over the image, the click that focuses the window too where
 +    /// no click captures; one outside the image starts nothing. With the free pointer the click
 +    /// that focuses the window is not sent; where a click captures, a click in the image captures,
 +    /// and is sent unless it focused the window. Whether input was captured.
 +    pub(crate) fn button_down(&mut self, bit: u32, at: &At) -> bool {
-         if self.question {
+         if self.is_elsewhere() {
 -            return;
 +            return false;
          }
-         if self.game.press(self.motion.as_deref(), bit) {
--            return;
-+            return false;
-         }
-         if self.away.is_away() {
-             // A drag gone past the edge: the button goes where the pointer is.
-@@ -441,16 +574,40 @@ impl Input {
-                 self.buttons |= bit;
-                 self.away_buttons();
-             }
--            return;
-+            return false;
-         }
-         let (Some(point), Some(mode)) = (at.point, guest_mode(at)) else {
--            return;
-+            return false;
-         };
-         if bit == 0 || !geometry::contains(at.image, point) {
--            return;
+         self.end_glide();
++        if self.is_locked() || bit == 0 || at.over_image().is_none() {
++            self.guest.button_down(bit, None, at);
 +            return false;
 +        }
 +        let mut captured = false;
@@ -565,6 +1778,7 @@ index eddc2ef7f..1c4f2516c 100644
 +            PointerMode::Free if self.focusing() => return false,
 +            PointerMode::Free => {}
 +            // The click captures; the one that focuses the window is not sent.
++            PointerMode::Capture if !self.grab.holds_keyboard(HOST_OS) => return false,
 +            PointerMode::Capture if !self.captured => {
 +                self.captured = true;
 +                captured = true;
@@ -573,9 +1787,8 @@ index eddc2ef7f..1c4f2516c 100644
 +                }
 +            }
 +            PointerMode::Capture => {}
-         }
-         self.buttons |= bit;
-         self.pointer(point, at.image, mode, true);
++        }
+         self.guest.button_down(bit, None, at);
 +        captured
 +    }
 +
@@ -585,19 +1798,12 @@ index eddc2ef7f..1c4f2516c 100644
 +        self.clicked_at = timestamp;
 +        self.button_down(bit, at)
      }
- 
-     /// Button `bit` went up: sent where the guest was told it is down, wherever the pointer is,
-@@ -542,18 +699,92 @@ impl Input {
-             }
-             return Reaction::default();
+
+     /// Button `bit` went up ([`Guest::button_up`]).
+@@ -723,6 +890,13 @@ impl Input {
+                 ..Reaction::default()
+             };
          }
-+        if ENTER_USAGES.contains(&usage) && self.full_screen_chord() {
-+            // The window's own chord: Enter is not sent, and its up finds no key to lift.
-+            return Reaction {
-+                full_screen: !repeat,
-+                ..Reaction::default()
-+            };
-+        }
 +        if usage == PRINT_SCREEN_USAGE && self.system {
 +            // Print Screen itself is not sent, and its up finds no key to lift.
 +            if !repeat {
@@ -605,40 +1811,41 @@ index eddc2ef7f..1c4f2516c 100644
 +            }
 +            return Reaction::default();
 +        }
-         if let Some(event) = self.keys.key_down(usage, repeat) {
-             self.out.push(ToHost::Key(event));
+         if let Some(event) = self.guest.keys.key_down(usage, repeat) {
+             if usage == USAGE_CAPS_LOCK {
+                 CAPS_LOCK.pressed();
+@@ -730,11 +904,7 @@ impl Input {
+             self.end_glide();
+             self.guest.send_keys([event]);
          }
--        if self
--            .grab
--            .release_chord(self.keys.held_modifiers(), HOST_OS, self.game.is_on())
--        {
-+        if self.release_chord(self.keys.held_modifiers()) {
-             return self.release();
-         }
-         Reaction::default()
+-        if self.grab.release_chord(
+-            self.guest.keys.held_modifiers(),
+-            HOST_OS,
+-            self.guest.game.is_on(),
+-        ) {
++        if self.release_chord(self.guest.keys.held_modifiers()) {
+             let held = self.guest.keys.held().to_vec();
+             let reaction = self.release();
+             if reaction.held_changed {
+@@ -766,6 +936,63 @@ impl Input {
+         std::mem::take(&mut self.chord)
      }
- 
-+    /// Whether the modifiers held are the full-screen chord's: Ctrl and Alt, and no other.
-+    fn full_screen_chord(&self) -> bool {
-+        let held = self.keys.held_modifiers();
-+        held.control && held.option && !held.command && !held.shift
-+    }
-+
+
 +    /// Sends the guest its screenshot chord, pressed and let go. A key of the chord the person
 +    /// holds already stays as it is: it is neither pressed again nor lifted.
 +    fn screenshot(&mut self) {
 +        let pressed: Vec<u16> = SCREENSHOT_CHORD
 +            .into_iter()
-+            .filter(|&usage| !self.keys.is_held(usage))
++            .filter(|&usage| !self.guest.keys.is_held(usage))
 +            .collect();
 +        for &usage in &pressed {
-+            if let Some(event) = self.keys.key_down(usage, false) {
-+                self.out.push(ToHost::Key(event));
++            if let Some(event) = self.guest.keys.key_down(usage, false) {
++                self.guest.send_keys([event]);
 +            }
 +        }
 +        for &usage in pressed.iter().rev() {
-+            if let Some(event) = self.keys.key_up(usage) {
-+                self.out.push(ToHost::Key(event));
++            if let Some(event) = self.guest.keys.key_up(usage) {
++                self.guest.send_keys([event]);
 +            }
 +        }
 +    }
@@ -684,14 +1891,10 @@ index eddc2ef7f..1c4f2516c 100644
      /// The window gained the keyboard: it holds the keyboard grab again after a release
      /// ([`Grab::focus_gained`]), and the title names the chord where it does.
      pub(crate) fn focus_gained(&mut self) -> Reaction {
-@@ -561,9 +792,17 @@ impl Input {
-         let regrab = self.grab.focus_gained();
-         Reaction {
-             held_changed: regrab || self.holds_keyboard(),
-+            ..Reaction::default()
+@@ -779,6 +1006,13 @@ impl Input {
          }
      }
- 
+
 +    /// [`Self::focus_gained`] at `timestamp`, in SDL's event clock: a click soon after is the one
 +    /// that focused the window ([`FOCUS_CLICK_NS`]).
 +    pub(crate) fn focus_gained_at(&mut self, timestamp: u64) -> Reaction {
@@ -702,23 +1905,32 @@ index eddc2ef7f..1c4f2516c 100644
      /// The window lost the keyboard: every key and button held is lifted, a game's lock and a
      /// drag gone past the edge let go, and the title names no chord. The OS lets the keyboard
      /// grab go with the keyboard.
-@@ -573,8 +812,11 @@ impl Input {
-         self.lift_buttons();
-         self.let_go_game();
-         self.let_go_away();
+@@ -786,8 +1020,10 @@ impl Input {
+         self.focused = false;
+         self.lift_fingers();
+         self.guest.let_go();
 +        // Capture ends with the keyboard.
 +        let resigned = std::mem::take(&mut self.captured);
          Reaction {
 -            held_changed: self.holds_keyboard(),
 +            held_changed: resigned || self.holds_keyboard(),
-+            ..Reaction::default()
+             ..Reaction::default()
          }
      }
- 
-@@ -625,13 +867,19 @@ impl Input {
-             self.hold = Some(hold);
-         }
-         self.let_go_away();
+@@ -796,6 +1032,9 @@ impl Input {
+     /// ([`Grab::stands`]) nor the host's pointer meanwhile ([`Guest::stands`]).
+     pub(crate) fn stands(&mut self, stands: bool) {
+         self.grab.stands(stands);
++        if stands {
++            self.captured = false;
++        }
+         self.guest.stands(stands);
+     }
+
+@@ -839,14 +1078,19 @@ impl Input {
+     /// guest's mouse in is the tablet's ([`crate::game::Game::released`]).
+     pub(crate) fn release(&mut self) -> Reaction {
+         self.guest.release();
 +        let released = match self.mode {
 +            PointerMode::Grab => self.grab.release(),
 +            PointerMode::Free | PointerMode::Capture => std::mem::take(&mut self.captured),
@@ -726,21 +1938,21 @@ index eddc2ef7f..1c4f2516c 100644
          Reaction {
 -            held_changed: self.grab.release(),
 +            held_changed: released,
-+            ..Reaction::default()
+             ..Reaction::default()
          }
      }
- 
+
 -    /// The window is closing: every key and button held is lifted.
 +    /// The window is closing: every key and button held is lifted, and capture ends.
      pub(crate) fn closing(&mut self) {
 +        self.captured = false;
-         self.lift_keys();
-         self.lift_buttons();
-         self.let_go_game();
-@@ -806,6 +1054,255 @@ mod tests {
+         self.lift_fingers();
+         self.end_swipe(None);
+         self.guest.let_go();
+@@ -940,6 +1184,271 @@ mod tests {
          assert_eq!(unfocused.take(), vec![pointer(20, 20, BUTTON_LEFT)]);
      }
- 
+
 +    /// With the free pointer, a click and a drag are sent and nothing is captured or held
 +    #[test]
 +    fn a_free_pointer_s_click_and_drag_do_not_capture() {
@@ -944,6 +2156,22 @@ index eddc2ef7f..1c4f2516c 100644
 +        assert_eq!(input.take(), vec![pointer(20, 20, BUTTON_LEFT)]);
 +    }
 +
++    /// Pausing releases the grab, and a click while paused cannot take it back.
++    #[test]
++    fn paused_capture_requires_a_fresh_click_after_resuming() {
++        let mut input = focused();
++        input.mode = PointerMode::Capture;
++        let point = at((10.0, 10.0));
++        assert!(input.button_down_at(BUTTON_LEFT, 1_000_000_000, &point));
++        input.button_up(BUTTON_LEFT, &point);
++        input.stands(true);
++        assert!(!input.holds_keyboard());
++        assert!(!input.button_down_at(BUTTON_LEFT, 2_000_000_000, &point));
++        input.stands(false);
++        assert!(!input.holds_keyboard());
++        assert!(input.button_down_at(BUTTON_LEFT, 3_000_000_000, &point));
++    }
++
 +    /// Captured input ends at the release chord and at the keyboard's loss, each telling the
 +    /// window to let the holds go
 +    #[test]
@@ -993,14 +2221,30 @@ index eddc2ef7f..1c4f2516c 100644
      /// A click in the image is sent; one outside it starts nothing
      #[test]
      fn a_click_in_the_image_is_sent_and_one_outside_starts_nothing() {
+@@ -1851,7 +2360,9 @@ mod tests {
+             |input, _| {
+                 input.key(0x04, true, false);
+             },
+-            |input, over| input.button_down(BUTTON_LEFT, over),
++            |input, over| {
++                input.button_down(BUTTON_LEFT, over);
++            },
+         ];
+         let swiped = || {
+             let (mouse, mut input) = scrolling();
 diff --git a/crates/reims-vgpu-window/src/native/sdl_thread/keymap.rs b/crates/reims-vgpu-window/src/native/sdl_thread/keymap.rs
-index 5fbb02566..a4a1a48d4 100644
+index 62a1858471..a4a1a48d48 100644
 --- a/crates/reims-vgpu-window/src/native/sdl_thread/keymap.rs
 +++ b/crates/reims-vgpu-window/src/native/sdl_thread/keymap.rs
-@@ -5,6 +5,20 @@
+@@ -3,9 +3,22 @@
+ //! SDL names a key by its position (its scancode, from the host's evdev code on Linux and from the
+ //! keyboard's scan code on Windows), and its scancodes up to 0xE7 are the USB usages themselves: a
  //! key reaches the guest by position, so the guest's own layout applies, and the ISO key left of 1
- //! and the one right of left Shift are the guest's own. The scancodes past 0xE7 (media and application keys) are SDL's own, with no
- //! usage on the keyboard page: they are dropped, as are 0 to 3, which name no key.
+-//! and the one right of left Shift are the guest's own. The scancodes past 0xE7 (media and
+-//! application keys) are SDL's own, with no usage on the keyboard page: they are dropped, as are 0
+-//! to 3, which name no key.
++//! and the one right of left Shift are the guest's own. The scancodes past 0xE7 (media and application keys) are SDL's own, with no
++//! usage on the keyboard page: they are dropped, as are 0 to 3, which name no key.
 +//!
 +//! The media keys are apart ([`MediaKeys`]). Three of them have a usage on the keyboard page
 +//! (Mute 0x7F, Volume Up 0x80, Volume Down 0x81), which the guest's USB keyboard carries; a
@@ -1015,13 +2259,13 @@ index 5fbb02566..a4a1a48d4 100644
 +    SDL_SCANCODE_MEDIA_NEXT_TRACK, SDL_SCANCODE_MEDIA_PLAY_PAUSE,
 +    SDL_SCANCODE_MEDIA_PREVIOUS_TRACK, SDL_SCANCODE_MEDIA_STOP,
 +};
- 
+
  /// The first usage of a key (`a`).
  const FIRST: u16 = 0x04;
-@@ -19,6 +33,48 @@ pub(crate) fn usb_usage(scancode: i32) -> Option<u16> {
+@@ -20,6 +33,48 @@ pub(crate) fn usb_usage(scancode: i32) -> Option<u16> {
          .filter(|usage| (FIRST..=LAST).contains(usage))
  }
- 
+
 +/// Who has the media keys: the keyboard page's three sound keys (mute, volume up and down) and
 +/// the playback keys (play/pause, stop, previous, next).
 +#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1067,10 +2311,10 @@ index 5fbb02566..a4a1a48d4 100644
  #[cfg(test)]
  mod tests {
      use super::*;
-@@ -43,6 +99,35 @@ mod tests {
+@@ -44,6 +99,35 @@ mod tests {
          assert_eq!(usb_usage(231), Some(0xE7), "right GUI");
      }
- 
+
 +    /// The media keys go where they are: the sound keys to the guest's keyboard as before where
 +    /// the host has them too, every media key to a guest that has them, none to one that has not
 +    #[test]
@@ -1104,12 +2348,12 @@ index 5fbb02566..a4a1a48d4 100644
      #[test]
      fn keys_off_the_keyboard_page_are_dropped() {
 diff --git a/crates/reims-vgpu-window/src/native/sdl_thread/sdl.rs b/crates/reims-vgpu-window/src/native/sdl_thread/sdl.rs
-index 735f8cd6b..0c7ea9863 100644
+index e4b2067f0e..e6d24573cb 100644
 --- a/crates/reims-vgpu-window/src/native/sdl_thread/sdl.rs
 +++ b/crates/reims-vgpu-window/src/native/sdl_thread/sdl.rs
-@@ -60,6 +60,18 @@
- //! without the hook (potluck job m3-max-85443) and with it, until the Overview closed 3.8 s later
- //! (m3-max-85904). On Wayland the compositor's keyboard leave, and on Windows `WM_KILLFOCUS`, are
+@@ -71,6 +71,18 @@
+ //! without the hook (potluck job 85443) and with it, until the Overview closed 3.8 s later
+ //! (job 85904). On Wayland the compositor's keyboard leave, and on Windows `WM_KILLFOCUS`, are
  //! SDL's focus loss, which lifts them too.
 +//!
 +//! **Where `REIMS_VGPU_WINDOW_FREE_POINTER` is set** the keyboard's grab follows
@@ -1123,57 +2367,94 @@ index 735f8cd6b..0c7ea9863 100644
 +//! opens. On Windows a bar at the screen's top leaves it too, and minimizes (`bar_asked`),
 +//! another program may ask for it (`full_screen_asked`), and with the free pointer the Windows
 +//! keys are the guest's while the pointer is over the image (`after_event`).
- 
+
  use std::ffi::{CStr, c_int};
- use std::sync::Arc;
-@@ -106,6 +118,9 @@ pub(crate) struct State {
+ use std::sync::{Arc, OnceLock};
+@@ -84,7 +96,9 @@ use super::render::Target;
+ pub(crate) use super::ui::no_screens;
+ use crate::beyond::Hold;
+ use crate::close::{self, Answer};
+-use crate::geometry::{Lead, Rect, Shape};
++#[cfg(target_os = "linux")]
++use crate::geometry::Shape;
++use crate::geometry::{Lead, Rect};
+ #[cfg(target_os = "windows")]
+ use crate::grab::ProgramKey;
+ use crate::grab::{self, KeyboardChange};
+@@ -136,6 +150,9 @@ pub(crate) struct State {
      /// [`resized`]): what a resize's end tells which edges the person moved by.
      #[cfg(target_os = "windows")]
      placed: Option<((i32, i32), (i32, i32))>,
 +    /// Whether the window has its full-screen bar (Windows).
 +    #[cfg(windows)]
 +    bar: bool,
+     /// SDL's window is X11's: a window that keeps a shape takes whole steps of it once a drag
+     /// ends ([`resized`]).
+     #[cfg(target_os = "linux")]
+@@ -268,10 +285,8 @@ fn window_units(sdl: *mut SDL_Window) -> Units {
+     Units::new(density, scale)
  }
- 
- /// A window's input: SDL's events, queued until the shell sends them (`super::input`).
-@@ -123,9 +138,12 @@ impl Input {
-         self.0.closing();
+
+-/// The content size, in SDL's sizes, of a windowed window for a guest mode `mode`, on screen
+-/// `display` (the module doc): at least `shell::MIN_CONTENT` points; for a window that keeps
+-/// `shape`, the most whole steps of it inside that (`units::windowed_size`).
+-fn windowed_size(display: SDL_DisplayID, mode: (u16, u16), shape: Option<Shape>) -> (i32, i32) {
++/// The screen's work area in SDL's units, where known.
++fn usable_size(display: SDL_DisplayID) -> Option<(i32, i32)> {
+     let mut usable = SDL_Rect {
+         x: 0,
+         y: 0,
+@@ -280,8 +295,7 @@ fn windowed_size(display: SDL_DisplayID, mode: (u16, u16), shape: Option<Shape>)
+     };
+     // SAFETY: SDL's video runs on this thread.
+     let known = unsafe { SDL_GetDisplayUsableBounds(display, &mut usable) };
+-    let usable = known.then_some((usable.w, usable.h));
+-    units::windowed_size(mode, usable, TITLE_ROOM, units_of(display), shape)
++    known.then_some((usable.w, usable.h))
+ }
+
+ /// Makes and shows `window`'s SDL window (the module doc), and hands its render thread SDL's
+@@ -304,10 +318,12 @@ pub(in crate::native) fn open_for(
+         || unsafe { SDL_GetPrimaryDisplay() },
+         |s| SDL_DisplayID(s.id),
+     );
+-    let mode = window.mode().or(window.offered()).unwrap_or(DEFAULT_MODE);
++    let requested = window.mode().or(window.offered());
++    let mode = requested.unwrap_or(DEFAULT_MODE);
+     let shape = window.shape();
+-    let size = windowed_size(display, mode, shape);
+     let units = units_of(display);
++    let usable = usable_size(display);
++    let size = units::windowed_size(mode, usable, TITLE_ROOM, units, shape);
+     let min = shape.map_or_else(|| units.min_content(), |shape| units.fewest(shape));
+     let title = c_string(window.title());
+     let flags = surface | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN;
+@@ -323,6 +339,24 @@ pub(in crate::native) fn open_for(
+         return None;
      }
- 
--    /// The window gained the keyboard: whether the keyboard's grab or the title follows.
-+    /// The window gained the keyboard: whether the keyboard's grab or the title follows. A click
-+    /// soon after is the one that focused it (`input::FOCUS_CLICK_NS`), told by SDL's event clock.
-     pub(crate) fn focus_gained(&mut self) -> bool {
--        self.0.focus_gained().held_changed
-+        // SAFETY: SDL's clock, read on its video thread.
-+        let now = unsafe { SDL_GetTicksNS() };
-+        self.0.focus_gained_at(now).held_changed
-     }
- 
-     /// The window lost the keyboard: whether the title follows.
-@@ -152,6 +170,21 @@ impl Input {
-         self.0.holds_keyboard()
-     }
- 
-+    /// Where the pointer is held over `image`, in the window's points: the image while captured
-+    /// ([`input::Input::pointer_confinement`]).
-+    pub(crate) fn pointer_confinement(
-+        &self,
-+        image: crate::geometry::Rect,
-+    ) -> Option<crate::geometry::Rect> {
-+        self.0.pointer_confinement(image)
-+    }
-+
-+    /// Whether the window holds the keyboard's grab whenever it has the keyboard
-+    /// ([`input::PointerMode::Grab`]): `REIMS_VGPU_WINDOW_FREE_POINTER` unset.
-+    pub(crate) fn grabs_while_focused(&self) -> bool {
-+        self.0.mode() == input::PointerMode::Grab
-+    }
-+
-     /// What the title ends with: the release chord while something holds
-     /// ([`input::Input::title_suffix`]).
-     pub(crate) fn title_suffix(&self) -> &'static str {
-@@ -247,6 +280,10 @@ pub(crate) fn open(window: &Arc<Window>, borderless: bool, _taken: &[Frame]) ->
+     set_icon(sdl);
++    // The hidden window has its real frame at this monitor's DPI. Fit the client area before
++    // centring and showing it. Later resizes still follow the drawable, including across screens.
++    #[cfg(windows)]
++    let size = if !borderless && requested.is_some() && crate::env::settings().pixel_size {
++        // SAFETY: the UI thread owns this live SDL window.
++        let hwnd = unsafe { super::super::windows::handle_of(sdl) };
++        let chrome = super::super::windows::chrome_of(hwnd);
++        let fitted = units::pixel_window_size(mode, usable, chrome, units, shape);
++        // SAFETY: as above.
++        if fitted != size && !unsafe { SDL_SetWindowSize(sdl, fitted.0, fitted.1) } {
++            log::warn!("the window refused its initial pixel size: {}", sdl_error());
++            size
++        } else {
++            fitted
++        }
++    } else {
++        size
++    };
+     let centered = SDL_WINDOWPOS_CENTERED_DISPLAY(display);
+     let driver = video_driver();
+     #[cfg(target_os = "linux")]
+@@ -363,6 +397,10 @@ pub(in crate::native) fn open_for(
      // shown (SDL applies the full screen asked of a hidden window as it shows it).
      #[cfg(target_os = "windows")]
      let full_screen = unsafe { super::super::windows::FullScreenMark::of(sdl, window.title()) };
@@ -1183,47 +2464,26 @@ index 735f8cd6b..0c7ea9863 100644
 +    trackpad_window(sdl, true);
      window.surface().set_target(Target(sdl));
      window.surface().set_visible(true);
-     log::debug!(
-@@ -273,10 +310,204 @@ pub(crate) fn open(window: &Arc<Window>, borderless: bool, _taken: &[Frame]) ->
-             full_screen,
-             #[cfg(target_os = "windows")]
-             placed: place(sdl),
+     log::debug!("window {:?} on screen {}", window.title(), display.0);
+@@ -375,7 +413,7 @@ pub(in crate::native) fn open_for(
+     )
+     .staying_away_after_drops(!warps);
+     #[cfg(target_os = "windows")]
+-    let input = input.with_touchpad(super::super::windows::touchpad_is_there());
++    let input = input.with_touchpad(!usb_trackpad() && super::super::windows::touchpad_is_there());
+     Some(Opened {
+         sdl,
+         asked: size,
+@@ -395,10 +433,179 @@ pub(in crate::native) fn open_for(
+             stepped: None,
+             warps,
+             pixels,
 +            #[cfg(windows)]
 +            bar: false,
          },
      })
  }
- 
-+/// Enters full screen (`Some(true)`), leaves it (`Some(false)`) or does the other of the two
-+/// (`None`): the compositor's own full screen on the window's screen. A window that leaves it is
-+/// the size and place it was before.
-+pub(crate) fn set_full_screen(shell: &Shell, full: Option<bool>) {
-+    // SAFETY: the window is SDL's, on this thread.
-+    let now = (unsafe { SDL_GetWindowFlags(shell.sdl) } & SDL_WINDOW_FULLSCREEN).0 != 0;
-+    let full = full.unwrap_or(!now);
-+    if full == now {
-+        return;
-+    }
-+    // SAFETY: as above.
-+    if unsafe { SDL_SetWindowFullscreen(shell.sdl, full) } {
-+        log::info!(
-+            target: "reims_vgpu_window",
-+            "window {:?}: {} at the person's wish",
-+            shell.window.title(),
-+            if full { "full screen" } else { "a window again" }
-+        );
-+    } else {
-+        shell::refused(
-+            if full {
-+                "no full screen"
-+            } else {
-+                "no way out of full screen"
-+            },
-+            shell.window.title(),
-+        );
-+    }
-+}
-+
+
 +#[cfg(windows)]
 +type TrackpadHandler = extern "C" fn(*mut std::ffi::c_void, bool);
 +
@@ -1253,6 +2513,11 @@ index 735f8cd6b..0c7ea9863 100644
 +            }
 +        }
 +    });
++}
++
++#[cfg(windows)]
++pub(crate) fn usb_trackpad() -> bool {
++    crate::env::settings().usb_trackpad || TRACKPAD.get().is_some()
 +}
 +
 +#[cfg(windows)]
@@ -1335,9 +2600,9 @@ index 735f8cd6b..0c7ea9863 100644
 +    // SAFETY: the window is SDL's, on this thread.
 +    let (id, flags) = unsafe { (SDL_GetWindowID(shell.sdl).0, SDL_GetWindowFlags(shell.sdl)) };
 +    let full = (flags & SDL_WINDOW_FULLSCREEN).0 != 0;
-+    let system = shell.input.0.takes_system(full);
-+    let takes = system || (shell.input.0.takes_super() && shell.is_over_image());
-+    shell.input.0.set_system(system);
++    let system = shell.input.takes_system(full);
++    let takes = system || (shell.input.takes_super() && shell.is_over_image());
++    shell.input.set_system(system);
 +    if superkey::follow(id, takes, system) {
 +        log::debug!(
 +            target: "reims_vgpu_window",
@@ -1386,49 +2651,77 @@ index 735f8cd6b..0c7ea9863 100644
 +    });
 +}
 +
- /// Resizes a window following the guest's mode for `mode`, as it would open on its screen.
- pub(crate) fn follow(shell: &mut Shell, mode: (u16, u16), _taken: &[Frame]) {
-     let size = windowed_size(shell.os.display, mode);
-@@ -493,11 +724,12 @@ pub(crate) fn input_event(shell: &mut Shell, kind: u32, event: &SDL_Event) -> bo
+ /// Makes SDL's window titled `title` (`c_title`, the string SDL takes), its content `size` in
+ /// SDL's sizes, with `flags`; on Windows on screen `display` from the start (`make_on`), and
+ /// with the host's input method off before it can show
+@@ -428,7 +635,9 @@ pub(crate) unsafe fn create_window(
+             super::super::windows::input_method_off(sdl, title);
+             let hwnd = super::super::windows::handle_of(sdl);
+             super::super::windows::hold_session(hwnd);
+-            super::super::windows::take_gestures(hwnd);
++            if !usb_trackpad() {
++                super::super::windows::take_gestures(hwnd);
++            }
+         }
+     }
+     #[cfg(not(target_os = "windows"))]
+@@ -976,9 +1185,18 @@ pub(crate) fn cursor_changed(shell: &mut Shell) {
+ /// The full-screen chord: asks SDL to take `shell`'s window out of full screen where SDL says the
+ /// window system has it there, else into it (the module doc).
+ fn toggle_full_screen(shell: &Shell) {
++    set_full_screen(shell, None);
++}
++
++/// Switch to the requested state, or toggle at the keyboard chord.
++fn set_full_screen(shell: &Shell, target: Option<bool>) {
+     // SAFETY: the window is SDL's, on this thread.
+     let flags = unsafe { SDL_GetWindowFlags(shell.sdl) };
+-    let to = (flags & SDL_WINDOW_FULLSCREEN).0 == 0;
++    let now = (flags & SDL_WINDOW_FULLSCREEN).0 != 0;
++    let to = target.unwrap_or(!now);
++    if to == now {
++        return;
++    }
+     log::debug!(
+         "window {:?}: the full-screen chord, {}",
+         shell.window.title(),
+@@ -1055,11 +1273,12 @@ pub(crate) fn input_event(shell: &mut Shell, kind: u32, event: &SDL_Event) -> bo
              let at = at(shell, (b.x, b.y));
              let bit = input::button_bit(b.button);
              if b.down {
--                shell.input.0.button_down(bit, &at);
+-                shell.input.button_down(bit, &at);
 +                // Where a click captures, the holds follow it.
-+                shell.input.0.button_down_at(bit, b.timestamp, &at)
++                shell.input.button_down_at(bit, b.timestamp, &at)
              } else {
-                 shell.input.0.button_up(bit, &at);
+                 shell.input.button_up(bit, &at);
 +                false
              }
 -            false
          }
          k if k == SDL_EVENT_MOUSE_WHEEL.0 => {
              // SAFETY: a wheel event.
-@@ -514,8 +746,21 @@ pub(crate) fn input_event(shell: &mut Shell, kind: u32, event: &SDL_Event) -> bo
-         k if k == SDL_EVENT_KEY_DOWN.0 || k == SDL_EVENT_KEY_UP.0 => {
-             // SAFETY: a key event.
-             let key = unsafe { event.key };
--            keymap::usb_usage(key.scancode.0)
--                .is_some_and(|usage| shell.input.0.key(usage, key.down, key.repeat).held_changed)
+@@ -1105,9 +1324,17 @@ pub(crate) fn input_event(shell: &mut Shell, kind: u32, event: &SDL_Event) -> bo
+                     .input
+                     .host_caps_lock((key.r#mod & SDL_KMOD_CAPS) != SDL_KMOD_NONE);
+             }
+-            let reaction = keymap::usb_usage(key.scancode.0)
+-                .map(|usage| shell.input.key(usage, key.down, key.repeat))
+-                .unwrap_or_default();
 +            // A key that comes up is the guest's if its down was: the keys' state lifts only
 +            // what is down, whoever has the media keys by now.
 +            let media = if key.down {
-+                shell.input.0.media_keys()
++                shell.input.media_keys()
 +            } else {
 +                keymap::MediaKeys::Guest
 +            };
 +            let Some(usage) = keymap::usage(key.scancode.0, media) else {
 +                return false;
 +            };
-+            let reaction = shell.input.0.key(usage, key.down, key.repeat);
-+            if reaction.full_screen {
-+                set_full_screen(shell, None);
-+            }
-+            reaction.held_changed
-         }
-         _ => false,
-     }
-@@ -544,10 +789,10 @@ pub(crate) fn apply_hold(shell: &mut Shell) {
++            let reaction = shell.input.key(usage, key.down, key.repeat);
+             if reaction.full_screen {
+                 toggle_full_screen(shell);
+             }
+@@ -1148,10 +1375,10 @@ pub(crate) fn apply_hold(shell: &mut Shell) {
              let scale = if raw { c"0" } else { c"1" };
              // SAFETY: the window is SDL's, on this thread; both strings are NUL-terminated, and
              // SDL copies them.
@@ -1440,19 +2733,19 @@ index 735f8cd6b..0c7ea9863 100644
 +            }
 +            let locked = set_relative_mouse_mode(shell.sdl, true);
              log::debug!(
-                 target: "reims_vgpu_window",
                  "window {:?}: the pointer {} (locked: {locked})",
-@@ -575,8 +820,8 @@ pub(crate) fn apply_hold(shell: &mut Shell) {
+                 shell.window.title(),
+@@ -1179,8 +1406,8 @@ pub(crate) fn apply_hold(shell: &mut Shell) {
              // SAFETY: as above; in relative mode the warp sets where the pointer goes as it ends.
              unsafe {
-                 SDL_WarpMouseInWindow(shell.sdl, point.0 as f32, point.1 as f32);
+                 SDL_WarpMouseInWindow(shell.sdl, x, y);
 -                SDL_SetWindowRelativeMouseMode(shell.sdl, false);
              }
 +            set_relative_mouse_mode(shell.sdl, false);
              log::debug!(
-                 target: "reims_vgpu_window",
                  "window {:?}: the pointer is back at {point:?}",
-@@ -585,11 +830,9 @@ pub(crate) fn apply_hold(shell: &mut Shell) {
+                 shell.window.title()
+@@ -1188,11 +1415,9 @@ pub(crate) fn apply_hold(shell: &mut Shell) {
              shell.refresh_cursor();
          }
          Hold::Free => {
@@ -1464,20 +2757,29 @@ index 735f8cd6b..0c7ea9863 100644
 -            }
 +            set_relative_mouse_mode(shell.sdl, false);
              log::debug!(
-                 target: "reims_vgpu_window",
                  "window {:?}: the drag past the image's edge ended, the pointer let go where it is",
-@@ -705,7 +948,9 @@ pub(crate) fn keys_follow(shell: &Shell) {
+                 shell.window.title()
+@@ -1349,7 +1574,9 @@ pub(crate) fn keys_follow(shell: &Shell) {
      if (flags & SDL_WINDOW_INPUT_FOCUS).0 == 0 {
          return;
      }
 -    let close = close_on_alt_f4(shell.input.holds_keyboard());
 +    // Where REIMS_VGPU_WINDOW_FREE_POINTER is set, SDL closes the window at Alt+F4 as ever.
-+    let grab = shell.input.holds_keyboard() && shell.input.grabs_while_focused();
++    let grab = shell.input.holds_keyboard() && shell.input.mode() == input::PointerMode::Grab;
 +    let close = close_on_alt_f4(grab);
      // SAFETY: both are NUL-terminated strings SDL copies.
      unsafe { SDL_SetHint(c"SDL_WINDOWS_CLOSE_ON_ALT_F4".as_ptr(), close.as_ptr()) };
  }
-@@ -1000,6 +1245,14 @@ pub(crate) fn close(shell: &mut Shell) -> bool {
+@@ -1359,7 +1586,7 @@ pub(crate) fn keys_follow(shell: &Shell) {
+ /// guest's trackpad lift.
+ #[cfg(target_os = "windows")]
+ pub(crate) fn gestures_follow(shell: &mut Shell) {
+-    let takes = shell.input.takes_shell_gestures();
++    let takes = !usb_trackpad() && shell.input.takes_shell_gestures();
+     // SAFETY: SDL's window, open, on the UI thread, which made it.
+     let hwnd = unsafe { super::super::windows::handle_of(shell.sdl) };
+     if super::super::windows::take_shell_gestures(hwnd, takes) && !takes {
+@@ -1690,6 +1917,14 @@ pub(crate) fn close(shell: &mut Shell) -> bool {
      }
      #[cfg(target_os = "windows")]
      drop(shell.os.full_screen.take());
@@ -1492,7 +2794,7 @@ index 735f8cd6b..0c7ea9863 100644
      // SAFETY: the window is SDL's, on this thread.
      unsafe { SDL_HideWindow(shell.sdl) };
      false
-@@ -1116,4 +1369,35 @@ mod tests {
+@@ -2097,4 +2332,35 @@ mod tests {
              "keyboard grab let go: the compositor's shortcuts are its own again"
          );
      }
@@ -1529,13 +2831,13 @@ index 735f8cd6b..0c7ea9863 100644
 +    }
  }
 diff --git a/crates/reims-vgpu-window/src/native/sdl_thread/ui.rs b/crates/reims-vgpu-window/src/native/sdl_thread/ui.rs
-index 3989a3d26..6f0a3a9b6 100644
+index a061364840..d058ff6af4 100644
 --- a/crates/reims-vgpu-window/src/native/sdl_thread/ui.rs
 +++ b/crates/reims-vgpu-window/src/native/sdl_thread/ui.rs
-@@ -226,9 +226,15 @@ const HINTS: [(&CStr, &CStr); 7] = [
+@@ -321,9 +321,15 @@ const HINTS: [(&CStr, &CStr); 9] = [
      (c"SDL_ALLOW_ALT_TAB_WHILE_GRABBED", c"0"),
  ];
- 
+
 -/// Sets SDL's settings (the module doc).
 +/// Sets SDL's settings (the module doc). Where `REIMS_VGPU_WINDOW_FREE_POINTER` is set, the
 +/// window holds the keyboard's grab only while captured, if ever, and Alt+Tab stays SDL's default:
@@ -1550,13 +2852,13 @@ index 3989a3d26..6f0a3a9b6 100644
          unsafe { SDL_SetHint(name.as_ptr(), value.as_ptr()) };
      }
 diff --git a/crates/reims-vgpu-window/src/native/windows.rs b/crates/reims-vgpu-window/src/native/windows.rs
-index 87ad8ac3c..a315d13a1 100644
+index 527d92c290..a399b73e43 100644
 --- a/crates/reims-vgpu-window/src/native/windows.rs
 +++ b/crates/reims-vgpu-window/src/native/windows.rs
-@@ -24,6 +24,13 @@
- //!   3.4.18's code, `WIN_GrabKeyboard`). No hook sees Win+L or Ctrl+Alt+Del: they stay
- //!   Windows' own. Windows calls the hook on that thread, so it is answered
- //!   between the thread's events and jobs.
+@@ -55,6 +55,13 @@
+ //!   (`ImmAssociateContextEx` with no context and no flags), on the UI thread, which made it. SDL
+ //!   gives a window a context again only as text input starts (`SDL_StartTextInput`), which the
+ //!   library never calls, and its first window as its video ends (`IME_Quit`).
 +//! - **The Windows keys** where a click does not capture ([`superkey`]): the guest's while the
 +//!   pointer is over the image, through a hook of the window's own that takes those keys alone.
 +//! - **The system keys** where `REIMS_VGPU_WINDOW_SYSTEM_KEYS` asks: the same hook also takes
@@ -1567,19 +2869,19 @@ index 87ad8ac3c..a315d13a1 100644
  //! - **The compositor's GPU**: Windows names none to a window's client ([`compositor_device`]),
  //!   so the window presents on the runtime's device, as a window does where Linux names none.
  //! - **The release chord's keys** ([`HOST_OS`]): the Windows keys are SDL's GUI keys, the keys
-@@ -77,7 +84,7 @@ use sdl3_sys::everything::{
+@@ -161,7 +168,7 @@ use sdl3_sys::everything::{
      SDL_Window,
  };
  use windows_sys::Win32::Foundation::{
--    FALSE, HWND, LPARAM, LRESULT, RPC_E_CHANGED_MODE, S_FALSE, S_OK, TRUE, WPARAM,
-+    FALSE, LPARAM, LRESULT, RPC_E_CHANGED_MODE, S_FALSE, S_OK, TRUE, WPARAM,
+-    FALSE, HWND, LPARAM, LRESULT, RECT, RPC_E_CHANGED_MODE, S_FALSE, S_OK, TRUE, WPARAM,
++    FALSE, LPARAM, LRESULT, RECT, RPC_E_CHANGED_MODE, S_FALSE, S_OK, TRUE, WPARAM,
  };
- use windows_sys::Win32::System::Com::{
-     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-@@ -100,6 +107,14 @@ use crate::grab::HostOs;
+ use windows_sys::Win32::Graphics::Gdi::{
+     DEVMODEW, DM_DISPLAYFREQUENCY, DM_PELSHEIGHT, DM_PELSWIDTH, ENUM_CURRENT_SETTINGS,
+@@ -199,6 +206,14 @@ use crate::sdl::units::{self, Edge, Units};
  /// The OS whose names the title gives the release chord's keys: Ctrl+Alt+Win (the module doc).
  pub(super) const HOST_OS: HostOs = HostOs::Windows;
- 
+
 +pub(crate) mod bar;
 +pub(crate) mod remote;
 +pub(crate) mod superkey;
@@ -1591,9 +2893,45 @@ index 87ad8ac3c..a315d13a1 100644
  /// The GPU the compositor composites SDL's window on: none known on Windows (the module doc).
  ///
  /// # Safety
+@@ -442,7 +457,7 @@ unsafe extern "system" fn session_proc(
+     wparam: WPARAM,
+     lparam: LPARAM,
+ ) -> LRESULT {
+-    if touchpad::handles(hwnd, message, wparam) {
++    if !super::sdl_thread::sdl::usb_trackpad() && touchpad::handles(hwnd, message, wparam) {
+         return 0;
+     }
+     if message != WM_QUERYENDSESSION {
+@@ -491,13 +506,16 @@ pub(super) fn hook_messages() {
+ /// on the UI thread: each message SDL takes from the thread's queue, and each a window gets as a
+ /// modal loop starts and while it runs. A loop's start has the window's input lift what it holds,
+ /// a drag of a window that keeps a shape is made whole steps of it ([`shape_drag`]), and a key a
+-/// program made is told; SDL handles every message as it would without the hook.
++/// program made is told. Only the registered full-screen message is consumed by this hook.
+ unsafe extern "C" fn message_hook(_userdata: *mut c_void, msg: *mut MSG) -> bool {
+     // SAFETY: SDL hands a Win32 MSG, which sdl3-sys leaves opaque without a windows-sys feature
+     // of its own (it has none for this windows-sys): windows-sys's is the same C struct.
+     let Some(msg) = (unsafe { msg.cast::<WinMsg>().as_ref() }) else {
+         return true;
+     };
++    if remote::handled(msg) {
++        return false;
++    }
+     if starts_modal_loop(msg.message) {
+         super::sdl_thread::sdl::modal_loop_started(msg.hwnd);
+     }
+@@ -611,7 +629,7 @@ unsafe fn shape_drag(msg: &WinMsg) {
+ /// The borders of the window whose handle is `hwnd` past its content, each side (left, top,
+ /// right, bottom), in screen pixels: its frame's rectangle, the one a drag sizes, less its client
+ /// area's (`GetWindowInfo`). `None` where Windows tells neither.
+-fn chrome_of(hwnd: HWND) -> Option<[i32; 4]> {
++pub(super) fn chrome_of(hwnd: HWND) -> Option<[i32; 4]> {
+     // SAFETY: WINDOWINFO is plain data, for which all zeroes is a valid value.
+     let mut info: WINDOWINFO = unsafe { std::mem::zeroed() };
+     info.cbSize = size_of::<WINDOWINFO>() as u32;
 diff --git a/crates/reims-vgpu-window/src/native/windows/bar.rs b/crates/reims-vgpu-window/src/native/windows/bar.rs
 new file mode 100644
-index 000000000..34ce375ce
+index 0000000000..34ce375ce8
 --- /dev/null
 +++ b/crates/reims-vgpu-window/src/native/windows/bar.rs
 @@ -0,0 +1,605 @@
@@ -2204,10 +3542,10 @@ index 000000000..34ce375ce
 +}
 diff --git a/crates/reims-vgpu-window/src/native/windows/remote.rs b/crates/reims-vgpu-window/src/native/windows/remote.rs
 new file mode 100644
-index 000000000..536efe0ac
+index 0000000000..42b386f9dc
 --- /dev/null
 +++ b/crates/reims-vgpu-window/src/native/windows/remote.rs
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,68 @@
 +//! Full screen asked for from outside the process: a program on the host posts the registered
 +//! message [`MESSAGE`] to a display's window (the top-level window of class `SDL_app` in QEMU's
 +//! process), with what it asks in `wParam`: 0 for a window, 1 for full screen, anything else for
@@ -2216,11 +3554,8 @@ index 000000000..536efe0ac
 +//! (`super::super::sdl_thread::sdl::full_screen_asked`).
 +
 +use std::cell::Cell;
-+use std::ffi::c_void;
-+
-+use sdl3_sys::everything::SDL_SetWindowsMessageHook;
-+
-+use super::win32::{MSG, RegisterWindowMessageW, wide};
++use super::WinMsg;
++use super::win32::{RegisterWindowMessageW, wide};
 +
 +/// The message's name, which `RegisterWindowMessageW` gives every process the same number for.
 +pub(crate) const MESSAGE: &str = "ReimsVgpuWindow.FullScreen";
@@ -2255,19 +3590,15 @@ index 000000000..536efe0ac
 +        return;
 +    }
 +    NUMBER.with(|n| n.set(number));
-+    // SAFETY: SDL's video runs on this thread; the hook is this module's, for the process.
-+    unsafe { SDL_SetWindowsMessageHook(Some(hook), std::ptr::null_mut()) };
 +}
 +
-+/// SDL's message hook: the registered message is taken, every other is SDL's.
-+unsafe extern "C" fn hook(_userdata: *mut c_void, msg: *mut sdl3_sys::everything::MSG) -> bool {
-+    // SAFETY: SDL hands the `MSG` it took off the queue, valid for the call.
-+    let msg = unsafe { &*msg.cast::<MSG>() };
-+    if msg.message != NUMBER.with(Cell::get) {
-+        return true;
++/// Handle the registered message through the single shared SDL hook.
++pub(super) fn handled(msg: &WinMsg) -> bool {
++    if msg.message == 0 || msg.message != NUMBER.with(Cell::get) {
++        return false;
 +    }
 +    crate::native::sdl_thread::sdl::full_screen_asked(msg.hwnd as isize, asked(msg.wParam));
-+    false
++    true
 +}
 +
 +#[cfg(test)]
@@ -2285,7 +3616,7 @@ index 000000000..536efe0ac
 +}
 diff --git a/crates/reims-vgpu-window/src/native/windows/superkey.rs b/crates/reims-vgpu-window/src/native/windows/superkey.rs
 new file mode 100644
-index 000000000..1db806e44
+index 0000000000..1db806e447
 --- /dev/null
 +++ b/crates/reims-vgpu-window/src/native/windows/superkey.rs
 @@ -0,0 +1,321 @@
@@ -2612,10 +3943,10 @@ index 000000000..1db806e44
 +}
 diff --git a/crates/reims-vgpu-window/src/native/windows/win32.rs b/crates/reims-vgpu-window/src/native/windows/win32.rs
 new file mode 100644
-index 000000000..a7fa8eb5e
+index 0000000000..83b5d174a8
 --- /dev/null
 +++ b/crates/reims-vgpu-window/src/native/windows/win32.rs
-@@ -0,0 +1,313 @@
+@@ -0,0 +1,296 @@
 +//! The Win32 calls the window makes itself, beside SDL's: a low-level keyboard hook
 +//! (`super::superkey`), a small window of its own (`super::bar`) and a registered message
 +//! (`super::remote`). Declared here as Windows documents them, so the crate takes no dependency
@@ -2656,23 +3987,6 @@ index 000000000..a7fa8eb5e
 +    pub(crate) right: i32,
 +    /// One past the bottom edge.
 +    pub(crate) bottom: i32,
-+}
-+
-+/// `MSG`, which SDL's message hook is handed.
-+#[repr(C)]
-+pub(crate) struct MSG {
-+    /// The window it is for.
-+    pub(crate) hwnd: HWND,
-+    /// Which message.
-+    pub(crate) message: u32,
-+    /// Its first value.
-+    pub(crate) wParam: usize,
-+    /// Its second value.
-+    pub(crate) lParam: isize,
-+    /// When it was posted.
-+    pub(crate) time: u32,
-+    /// Where the pointer was.
-+    pub(crate) pt: POINT,
 +}
 +
 +/// `KBDLLHOOKSTRUCT`, which a low-level keyboard hook is handed.
@@ -2930,10 +4244,10 @@ index 000000000..a7fa8eb5e
 +        .collect()
 +}
 diff --git a/crates/reims-vgpu-window/src/present.rs b/crates/reims-vgpu-window/src/present.rs
-index 135745dd6..225335cfb 100644
+index 1eb22bbfa4..45f34b33d8 100644
 --- a/crates/reims-vgpu-window/src/present.rs
 +++ b/crates/reims-vgpu-window/src/present.rs
-@@ -24,7 +24,13 @@
+@@ -55,7 +55,13 @@
  //! A window whose surface the GPU does not present to, on Wayland, never appears at all: the
  //! compositor maps a window only once a frame is presented to it. reims-ctl's start says its
  //! window is open only on the first line.
@@ -2942,15 +4256,15 @@ index 135745dd6..225335cfb 100644
 +//! the process's count, every window's summed ([`frames_presented`]): a host that reads it twice
 +//! has the windows' frame rate over the time between. A render thread draws only when there is
 +//! something new to show, so a window whose guest shows nothing new counts nothing.
- 
+
 +use std::sync::atomic::{AtomicU64, Ordering};
  use std::time::Duration;
- 
+
  use ash::vk;
-@@ -44,6 +50,27 @@ pub(crate) const RETRY: Duration = Duration::from_millis(8);
- /// presented between: past that, the window stays as it is.
- const RENEWALS: u32 = 3;
- 
+@@ -95,6 +101,27 @@ const GONE: u32 = RENEWALS + 3;
+ /// row (the module doc, "A frame the display was refused"): 62 draws at most.
+ const UNDRAWN_FOR: Duration = Duration::from_secs(60);
+
 +/// The frames the process's windows have presented ([`frames_presented`]).
 +static PRESENTED: AtomicU64 = AtomicU64::new(0);
 +
@@ -2975,29 +4289,29 @@ index 135745dd6..225335cfb 100644
  /// What a draw did.
  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
  pub enum Drawn {
-@@ -138,6 +165,8 @@ pub(crate) struct Presenting {
-     renewals: Renewals,
-     /// What the host was told of the window, once ([`Told`]).
-     told: Option<Told>,
+@@ -306,6 +333,8 @@ pub(crate) struct Presenting {
+     /// Its device was lost after a frame, which the person is not told of yet
+     /// ([`Presenting::take_loss`]).
+     loss: bool,
 +    /// Where its frames presented count.
 +    presents: Presents,
  }
- 
+
  /// What the host is told of a window, once, on stderr (`crate::told`): the first of its first
-@@ -227,6 +256,9 @@ impl Presenting {
-             return false;
+@@ -452,6 +481,9 @@ impl Presenting {
+             Drawn::Refused => Drawn::Retry,
+             drawn => drawn,
          };
-         let drawn = presenter.draw(drawable, scale, region, cursor, overlay);
 +        if drawn == Drawn::Presented {
 +            self.presents.0.fetch_add(1, Ordering::Relaxed);
 +        }
          if drawn == Drawn::Presented && self.told.is_none() {
              self.told = Some(Told::Shown);
              told::shown(self.display);
-@@ -444,6 +476,45 @@ mod tests {
-         assert_eq!(p.told, Some(Told::Empty), "a lost device");
+@@ -961,6 +993,47 @@ mod tests {
+         assert_eq!(told, 1);
      }
- 
+
 +    /// Each frame presented counts once, and a draw that presented nothing (no image, nothing
 +    /// drawn, an ended presenter, a lost device) counts none; a window's presenting counts into
 +    /// the process's count, which only grows
@@ -3014,13 +4328,15 @@ index 135745dd6..225335cfb 100644
 +                    Drawn::Presented,
 +                    Drawn::Retry,
 +                    Drawn::Nothing,
++                    Drawn::Unshown,
++                    Drawn::Undrawn,
 +                    Drawn::Presented,
 +                    Drawn::Ended,
 +                ])
 +            },
 +            || None,
 +        );
-+        for _ in 0..5 {
++        for _ in 0..7 {
 +            p.draw((4, 4), 1.0, REGION, None, None);
 +        }
 +        assert_eq!(COUNT.load(Ordering::Relaxed), 2);
@@ -3037,25 +4353,36 @@ index 135745dd6..225335cfb 100644
 +        assert!(frames_presented() > before, "the process's count");
 +    }
 +
-     /// Presenters that end too many times in a row leave the window as it is
+     /// Presenters that end too many times in a row before a first frame leave the window as it is
      #[test]
      fn presenters_ending_in_a_row_leave_the_window_as_it_is() {
 diff --git a/crates/reims-vgpu-window/src/sdl/shell.rs b/crates/reims-vgpu-window/src/sdl/shell.rs
-index ae13309a3..5175ce108 100644
+index b049bdf792..cba00277a6 100644
 --- a/crates/reims-vgpu-window/src/sdl/shell.rs
 +++ b/crates/reims-vgpu-window/src/sdl/shell.rs
-@@ -55,7 +55,7 @@ use super::cursor::CursorCache;
+@@ -64,7 +64,7 @@ use super::cursor::CursorCache;
  use super::os::{self, Input};
  use super::{c_string, sdl_error};
  use crate::close::{self, Answer, Step};
--use crate::geometry::{self, Layout};
-+use crate::geometry::{self, Layout, Rect};
+-use crate::geometry::{self, Insets, Layout, Shape};
++use crate::geometry::{self, Insets, Layout, Rect, Shape};
+ use crate::grab::{self, KeyboardChange};
  use crate::handle::Window;
- 
- /// The guest's mode a window is sized for before the guest sets one or the display offers one.
-@@ -432,6 +432,15 @@ impl Shell {
-         if held_changed {
-             self.held_changed();
+ use crate::input::ToHost;
+@@ -493,7 +493,9 @@ impl Shell {
+             }
+             k if k == SDL_EVENT_WINDOW_FOCUS_GAINED.0 => {
+                 self.shown_again();
+-                let held_changed = self.input.focus_gained().held_changed;
++                // SAFETY: a focus event has the SDL common header.
++                let timestamp = unsafe { event.common.timestamp };
++                let held_changed = self.input.focus_gained_at(timestamp).held_changed;
+                 self.input.host_caps_lock(os::caps_lock());
+                 held_changed
+             }
+@@ -519,6 +521,15 @@ impl Shell {
+         if let Some(gained) = focus {
+             self.log_focus(gained);
          }
 +        // What Windows adds follows the window: the Windows keys and the full-screen bar.
 +        #[cfg(windows)]
@@ -3067,13 +4394,14 @@ index ae13309a3..5175ce108 100644
 +    pub(crate) fn is_over_image(&self) -> bool {
 +        self.over_image
      }
- 
-     /// The person closed the window: the input lets go ([`os::Input::close_requested`]), and the
-@@ -464,8 +473,33 @@ impl Shell {
+
+     /// Logs at info that the window gained the keyboard (`gained`) or lost it, with whether SDL
+@@ -574,9 +585,34 @@ impl Shell {
              self.grab_asked = wanted;
              os::grab_keyboard(self, wanted);
          }
 +        self.confine_pointer();
+         #[cfg(windows)]
          os::keys_follow(self);
          self.refresh_title();
 +        self.refresh_cursor();
@@ -3101,9 +4429,9 @@ index ae13309a3..5175ce108 100644
 +        // SAFETY: as above.
 +        unsafe { SDL_SetWindowMouseGrab(self.sdl, grab) };
      }
- 
-     /// Sets the title: the window's, then the release chord while something holds
-@@ -509,6 +543,9 @@ impl Shell {
+
+     /// Whether the VM or its picture stands may have changed: the window holds neither the keyboard
+@@ -650,6 +686,9 @@ impl Shell {
              self.layout = layout;
              self.density = density;
              self.refresh_cursor();
@@ -3112,11 +4440,11 @@ index ae13309a3..5175ce108 100644
 +            }
          }
          self.window.surface().set_layout(layout);
-         os::laid_out(self);
-@@ -586,6 +623,23 @@ fn cursor_step(has_pointer: bool, over_image: bool, hidden: bool) -> CursorStep
+         #[cfg(target_os = "linux")]
+@@ -728,6 +767,23 @@ fn cursor_step(has_pointer: bool, over_image: bool, hidden: bool) -> CursorStep
      }
  }
- 
+
 +/// `image`, in the window's points, as SDL's mouse rect: the whole points it covers.
 +#[expect(
 +    clippy::as_conversions,
@@ -3137,42 +4465,200 @@ index ae13309a3..5175ce108 100644
  /// Logs that SDL refused `what` for the window titled `title`.
  pub(crate) fn refused(what: &str, title: &str) {
      log::warn!(
-@@ -640,6 +694,16 @@ trait Closing {
+@@ -791,6 +847,9 @@ trait Closing {
  impl Closing for Shell {
      fn let_go(&mut self) {
-         self.input.close_requested();
-+        // Capture ends before the person is asked (`REIMS_VGPU_WINDOW_FREE_POINTER` off).
-+        if self.input.pointer_confinement(self.layout.image).is_none() {
-+            self.confine_pointer();
-+        }
-+        let wanted = self.input.holds_keyboard();
-+        if wanted != self.grab_asked {
-+            self.grab_asked = wanted;
-+            os::grab_keyboard(self, wanted);
-+            self.refresh_title();
+         self.input.closing();
++        if self.grab_asked && !self.input.holds_keyboard() {
++            self.held_changed();
 +        }
      }
- 
-     fn let_go_at_the_end(&mut self) {
-@@ -651,6 +715,7 @@ impl Closing for Shell {
+
+     fn flush(&mut self) {
+@@ -798,6 +857,7 @@ impl Closing for Shell {
      }
- 
+
      fn ungrab(&mut self) {
 +        self.confine_pointer();
          if self.grab_asked {
              self.grab_asked = false;
              os::grab_keyboard(self, false);
+diff --git a/crates/reims-vgpu-window/src/sdl/units.rs b/crates/reims-vgpu-window/src/sdl/units.rs
+index c078bfcda4..584c473e65 100644
+--- a/crates/reims-vgpu-window/src/sdl/units.rs
++++ b/crates/reims-vgpu-window/src/sdl/units.rs
+@@ -280,6 +280,35 @@ pub(crate) fn windowed_size(
+     });
+     let (width, height) = geometry::initial_content_size(mode, room);
+     let size = (units.whole(width), units.whole(height));
++    fit_initial_size(size, units, shape)
++}
++
++/// Weims on Windows supplies physical pixels. SDL centres the client area, so reserve the
++/// larger of each pair of frame margins on both sides. Use a conservative frame in points
++/// only when Windows could not report this window's actual borders.
++#[cfg(any(windows, test))]
++pub(crate) fn pixel_window_size(
++    mode: (u16, u16),
++    usable: Option<(i32, i32)>,
++    chrome: Option<[i32; 4]>,
++    units: Units,
++    shape: Option<Shape>,
++) -> (i32, i32) {
++    let room = usable.map_or((0.0, 0.0), |(w, h)| {
++        let [left, top, right, bottom] = chrome.unwrap_or_else(|| {
++            let edge = units.whole(12.0);
++            [edge, units.whole(48.0), edge, edge]
++        });
++        let inside =
++            |side, margin: i32| (f64::from(side) - 2.0 * f64::from(margin.max(0))).max(1.0);
++        (inside(w, left.max(right)), inside(h, top.max(bottom)))
++    });
++    let (width, height) = geometry::initial_content_size(mode, room);
++    fit_initial_size((width.floor() as i32, height.floor() as i32), units, shape)
++}
++
++/// Both opening policies use the same minimum size, aspect ratio and mode alignment.
++fn fit_initial_size(size: (i32, i32), units: Units, shape: Option<Shape>) -> (i32, i32) {
+     if let Some(shape) = shape {
+         return units.shaped(size, shape, Lead::Both);
+     }
+@@ -333,6 +362,48 @@ pub(crate) fn fitted_position(
+ mod tests {
+     use super::*;
+
++    /// Weims mode pixels survive desktop scaling. The upstream default remains point-based.
++    #[test]
++    fn weims_opens_in_physical_pixels_on_a_scaled_desktop() {
++        let mode = (1920, 1080);
++        let usable = Some((2560, 1528));
++        let chrome = Some([11, 45, 11, 11]);
++        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
++            let units = Units::new(1.0, scale);
++            assert_eq!(
++                pixel_window_size(mode, usable, chrome, units, None),
++                (1920, 1080)
++            );
++            assert_eq!(
++                pixel_window_size(mode, None, None, units, None),
++                (1920, 1080)
++            );
++        }
++        let units = Units::new(1.0, 1.5);
++        assert_eq!(windowed_size(mode, usable, 48.0, units, None), (2560, 1440));
++    }
++
++    /// Oversized clients leave room for the centred frame and stay on the guest's size steps.
++    #[test]
++    fn weims_fits_the_title_and_side_borders_inside_the_work_area() {
++        let units = Units::new(1.0, 1.5);
++        let usable = Some((2560, 1528));
++        let chrome = Some([11, 45, 11, 11]);
++        for mode in [(3840, 2160), (3440, 1440), (1600, 2560)] {
++            let (w, h) = pixel_window_size(mode, usable, chrome, units, None);
++            assert!(w + 22 <= 2560 && h + 90 <= 1528);
++            assert_eq!((w % 16, h % 2), (0, 0));
++        }
++        assert_eq!(
++            pixel_window_size((100, 100), usable, chrome, units, None),
++            units.min_content()
++        );
++        let shape = Shape::new(16, 9).expect("16:9");
++        let (w, h) = pixel_window_size((3840, 2160), usable, None, units, Some(shape));
++        assert!(w + 36 <= 2560 && h + 144 <= 1528);
++        assert_eq!(w * 9, h * 16);
++    }
++
+     /// A drag of the left or top edge trims that edge: the opposite edge stays where it was
+     #[test]
+     fn a_left_or_top_edge_drag_trims_the_edge_dragged() {
 diff --git a/crates/reims-vgpu/src/lib.rs b/crates/reims-vgpu/src/lib.rs
-index d17593527..ce1abcd48 100644
+index af1ee57cb1..620c195fc6 100644
 --- a/crates/reims-vgpu/src/lib.rs
 +++ b/crates/reims-vgpu/src/lib.rs
-@@ -61,5 +61,8 @@ pub type DefaultPlatform = RtPlatform;
+@@ -74,5 +74,8 @@ pub use reims_vgpu_window::geometry::{SHAPE_STEP_MAX, Shape, ShapeRefused};
  pub use reims_vgpu_window::{
      BUTTON_EXTRA, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, BUTTON_SIDE, CloseFn, KeyFn,
-     MomentumPhase, PointerFn, ScrollEvent, ScrollFn, ScrollPhase, WheelFn, WindowCallbacks,
+     MomentumPhase, PointerFn, ResumeFn, ScrollEvent, ScrollFn, ScrollPhase, WindowCallbacks,
 -    WindowConfig,
 +    WindowConfig, frames_presented,
  };
 +
 +#[cfg(windows)]
 +pub use reims_vgpu_window::set_trackpad_handler;
+diff --git a/scripts/install-ctl.sh b/scripts/install-ctl.sh
+index 295eedec8b..de019f729e 100755
+--- a/scripts/install-ctl.sh
++++ b/scripts/install-ctl.sh
+@@ -872,8 +872,11 @@ if [[ $WINDOWS == 1 ]]; then
+   CHANNEL="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$ROOT/rust-toolchain.toml")"
+   [[ -n $CHANNEL ]] || die "$(shown "$ROOT/rust-toolchain.toml") names no channel"
+   export RUSTUP_TOOLCHAIN="$CHANNEL-x86_64-pc-windows-gnullvm"
+-  rustup toolchain install --profile minimal "$RUSTUP_TOOLCHAIN" ||
+-    die "rustup could not install $RUSTUP_TOOLCHAIN, the toolchain the build runs on Windows"
++  # Do not synchronise the dated channel on an offline Weims rebuild.
++  if [[ ${WEIMS_BUILD_ONLY:-} != 1 ]] || ! rustup run "$RUSTUP_TOOLCHAIN" rustc --version >/dev/null 2>&1; then
++    rustup toolchain install --no-self-update --profile minimal "$RUSTUP_TOOLCHAIN" ||
++      die "rustup could not install $RUSTUP_TOOLCHAIN, the toolchain the build runs on Windows"
++  fi
+   # Every C and C++ build below runs CLANG64's clang and llvm-ar, whatever
+   # compiler the environment names. A user's CC named Visual Studio's cl.exe:
+   # cc-rs gave SDL3's CMake build (sdl3-sys, through the cmake crate) MSVC's C
+@@ -1048,7 +1051,11 @@ if [[ $SKIP_QEMU == 0 ]]; then
+   # Rootstock, which runs arm64 VMs on x86-64 in TCG's place, where this QEMU's
+   # source has it for this system.
+   ROOTSTOCK=""
+-  [[ $PLATFORM != *-x86_64 ]] || ROOTSTOCK="$("$ROOT/scripts/rootstock.sh" option "$ROOT/vendor/qemu" "$PLATFORM")"
++  # Weims stages the Windows experiment separately. Never add a monitor
++  # to its normal runtime, even if the backend is present in the sources.
++  if [[ $PLATFORM == *-x86_64 && ! ( $WINDOWS == 1 && ${WEIMS_BUILD_ONLY:-} == 1 ) ]]; then
++    ROOTSTOCK="$("$ROOT/scripts/rootstock.sh" option "$ROOT/vendor/qemu" "$PLATFORM")"
++  fi
+   CONFIGURE=("$ROOT/vendor/qemu/configure" --prefix="$PREFIX" "${QEMU_CONFIGURE[@]}" ${ROOTSTOCK:+"$ROOTSTOCK"}
+     --enable-reims-vgpu --disable-docs --disable-tests --disable-werror
+     --disable-containers --container-command=no)
+@@ -1071,14 +1078,14 @@ if [[ $SKIP_QEMU == 0 ]]; then
+   # A build that stops configures again on the next run: when ninja has meson
+   # regenerate build.ninja, meson reuses the dependencies it found before, a
+   # removed one too, which the dry run above does not catch.
+-  ninja -C "$BUILD" || { rm -f "$BUILD/configured-with"; die "QEMU's build stopped; the next run configures it again"; }
++  ninja ${WEIMS_NINJA_JOBS:+-j"$WEIMS_NINJA_JOBS"} -C "$BUILD" || { rm -f "$BUILD/configured-with"; die "QEMU's build stopped; the next run configures it again"; }
+   STAGE="$QEMU_BUILDS/qemu-stage"
+   rm -rf "$STAGE"
+   if [[ $WINDOWS == 1 ]]; then
+     # QEMU's meson, a Windows program, gets the prefix as MSYS2 hands it a path,
+     # under MSYS2's own folder (C:/msys64/reims-ctl-qemu), which the stage holds
+     # without its drive.
+-    DESTDIR="$(cygpath -w "$STAGE")" ninja -C "$BUILD" install >/dev/null
++    DESTDIR="$(cygpath -w "$STAGE")" ninja ${WEIMS_NINJA_JOBS:+-j"$WEIMS_NINJA_JOBS"} -C "$BUILD" install >/dev/null
+     staged="$(find "$STAGE" -path "*/bin/$QEMU_BINARY" -print -quit)"
+     [[ -n $staged ]] || die "QEMU's install has no bin/$QEMU_BINARY"
+     PREFIX="${staged%/bin/*}" PREFIX="${PREFIX#"$STAGE"}"
+@@ -1142,6 +1149,14 @@ else
+   kept_qemu "$QEMU_DIR" | while read -r why; do warn "$why"; done
+ fi
+
++# Weims packages the two system emulators with its own Manager. Keep the
++# staged tree but do not install a desktop launcher, replace reims-util or
++# register this development build as the user's reims-ctl installation.
++if [[ $WINDOWS == 1 && ${WEIMS_BUILD_ONLY:-} == 1 ]]; then
++  printf '%s\n' "$(cygpath -w "$QEMU_DIR")" >"$DATA/weims-stage.txt"
++  exit 0
++fi
++
+ # ------------------------------------------------------------------ reims-ctl
+
+ # set_aside FILE: FILE renamed beside itself to FILE.old-N, the first N free, and copied back to
+diff --git a/scripts/rootstock.sh b/scripts/rootstock.sh
+index 0dea5d6736..a39d867ca1 100755
+--- a/scripts/rootstock.sh
++++ b/scripts/rootstock.sh
+@@ -27,5 +27,7 @@ none() { echo "arm64 VMs will run on TCG, which is slower: $*" >&2; exit 0; }
+ option() {
+   grep -qs "^option('rootstock'" "$1/meson_options.txt" || return 0
+-  [[ $2 != windows-* || -f $1/accel/rootstock/rootstock-windows.c ]] || return 0
++  if [[ $2 == windows-* ]]; then
++    [[ $2 == windows-x86_64 && -f $1/accel/rootstock/rootstock-windows.c ]] || return 0
++  fi
+   echo --enable-rootstock
+ }

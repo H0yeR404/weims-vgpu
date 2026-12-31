@@ -4,7 +4,7 @@
 
 # weims-vgpu
 
-**GPU-accelerated macOS Tahoe in a window on Windows, set up with one click.**
+**Manage Intel and Apple silicon macOS guests on Windows.**
 
 [![Release](https://img.shields.io/github/v/release/H0yeR404/weims-vgpu?style=flat-square&label=release&color=2ea44f)](https://github.com/H0yeR404/weims-vgpu/releases/latest)
 [![Preview](https://img.shields.io/github/v/release/H0yeR404/weims-vgpu?include_prereleases&style=flat-square&label=preview&color=f59e0b)](https://github.com/H0yeR404/weims-vgpu/releases)
@@ -13,16 +13,34 @@
 [![License](https://img.shields.io/badge/license-GPL--2.0--or--later-blue?style=flat-square)](LICENSE)
 
 ![Host](https://img.shields.io/badge/host-Windows%2010%20%2F%2011%20x64-0078D4?style=flat-square)
-![Guest](https://img.shields.io/badge/guest-macOS%2026%20Tahoe-000000?style=flat-square&logo=apple&logoColor=white)
-![Hypervisor](https://img.shields.io/badge/hypervisor-QEMU%20%2B%20WHPX-FF6600?style=flat-square&logo=qemu&logoColor=white)
+![Guest](https://img.shields.io/badge/guest-Intel%20%2B%20ARM64-000000?style=flat-square&logo=apple&logoColor=white)
+![Hypervisor](https://img.shields.io/badge/hypervisor-WHPX%20%2B%20Rootstock-FF6600?style=flat-square&logo=qemu&logoColor=white)
 ![Graphics](https://img.shields.io/badge/graphics-Metal%20%E2%86%92%20Vulkan%201.3-AC162C?style=flat-square&logo=vulkan&logoColor=white)
 ![Manager](https://img.shields.io/badge/manager-.NET%2010-512BD4?style=flat-square&logo=dotnet&logoColor=white)
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
-[Stable downloads](https://github.com/H0yeR404/weims-vgpu/releases/latest) · [Quick Start](#quick-start--windows--150) · [Guest Tools](#guest-tools-clipboard-files-and-shared-folders) · [Build from source](#build-from-source) · [Tested environment](#tested-environment)
+[Stable downloads](https://github.com/H0yeR404/weims-vgpu/releases/latest) · [Quick Start](#preview-start) · [Guest Tools](#guest-tools-clipboard-files-and-shared-folders) · [Build from source](#build-from-source) · [Tested environment](#tested-environment)
 
 </div>
+
+<a id="preview-start"></a>
+
+## Weims Manager 2.0.0-preview.1 · Choose a recovery method
+
+[Weims Manager 2.0.0-preview.1 · Release notes](docs/release-2.0.0-preview.1.md) · [ARM64](docs/arm64.md)
+
+Extract the entire portable archive, run Weims.Manager.exe and prepare the bundled components under Runtime. To isolate settings, pass the same new `--data-dir` to Manager and the CLI. Importing an Intel `state/config.json` uses its existing disk. Back it up first and keep one writer per backing chain.
+
+**Intel**　Open Recovery → Intel recovery. Choose Big Sur 11, Monterey 12, Ventura 13, Sonoma 14, Sequoia 15 or Tahoe 26 (default), or supply a local `BaseSystem.dmg` or `.img`. Mac models, OpenCore, recovery media and direct physical disks are Intel features. The menu lists image requests supported by the helper. Availability from Apple and installation results vary by release.
+
+**macOS 27 ARM64**　Choose IPSW restore, a version, `latest` or a local `.ipsw`, then set disk size, CPUs, RAM and network access. An online restore may download tens of GB. Local images still need Apple signing. Close the wizard and start the restored VM from the main list. The first start includes a restart after creating the Data volume.
+
+Intel uses q35, WHPX and OpenCore. ARM64 uses vmapple, Ambrosia and Reims graphics. Compatible macOS 27 guests automatically use Rootstock 0.1.0-beta.2, including backed qcow2 images. Missing WHP, a bad monitor checksum or a version mismatch produces a visible TCG fallback with slower execution and no audio.
+
+**Guest Tools**　Enable networking and integration. After login, insert the installer. ARM64 0.5.0 and Intel 0.4.1 have separate packages and pin the Broker TLS fingerprint over `10.0.2.2`. They share the folder, two-way text and file clipboard, upload limit and time zone controls. ARM64 users can enable title-bar snap bypass from the W menu after granting Accessibility access.
+
+**Limits**　ARM64 does not support Rosetta 2, hardware breakpoints or nested virtualization. On Windows, concurrent CPU writes to a page being imported by the GPU can be lost. Use a test copy.
 
 > **1.5.0 stable release** · [Download](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.5.0) · [Version notes](docs/release-1.5.0.md)
 
@@ -48,37 +66,37 @@ Use your Windows touchpad in macOS and choose a time zone from the macOS menu ba
 
 | | |
 | --- | --- |
-| **Accelerated graphics** | macOS draws with Metal, translated to Vulkan on your GPU; 56 fps in a window-drag test on the tested machine. |
+| **Accelerated graphics (Intel 1.x)** | macOS draws with Metal, translated to Vulkan on your GPU; 56 fps in a window-drag test on the tested machine. |
 | **One-click setup** | Manager prepares the runtime and Apple recovery image and creates the boot image and disk. No WSL or manual EFI changes are needed. |
 | **A window that behaves** | macOS's resolution follows the window, the pointer moves in and out freely, full screen switches while the VM runs. |
 | **Guest Tools** | Shared clipboard, copy and paste of files, and folders of this PC mounted in macOS. |
 | **iPhone, iPad and USB** | An iPhone or iPad plugged into this PC goes to the VM: Finder syncs and backs it up, Xcode installs and debugs apps on it. A USB stick or disk, USB 3 enclosures included, goes as a disk. |
-| **Mac models** | A VM is an iMac (27-inch, 2020) or a MacBook Pro (16-inch, 2019). |
+| **Mac models (Intel only)** | A VM is an iMac (27-inch, 2020) or a MacBook Pro (16-inch, 2019). |
 | **Command line** | Everything Manager does, from `Weims.Cli.exe`. |
 | **Live performance** | CPU, GPU, memory and frame rate of the running VM, once a second. |
 | **Five appearances** | Light and Dark in VS Code's colours, Snow and Shadow over their pictures, or a picture of your own; in English, Simplified Chinese or Japanese. |
 
-## Quick Start — Windows · 1.5.0
+## Quick Start — Windows · 2.0.0-preview.1
 
-> The manager is still under development. Automatic preparation has reached the Tahoe recovery menu on the test host; a complete fresh installation to the desktop has not been validated.
+> Extract `Weims-Manager-2.0.0-preview.1-win-x64.zip` and start Manager. Setup targets the separate Weims Manager Preview folder.
 
 Requirements: Windows 10 2004+/11 x64, BIOS/UEFI virtualization, **Windows Hypervisor Platform (WHPX)** enabled (restart Windows after enabling it), and a GPU and driver supporting Vulkan 1.3. Enable WHPX in **Turn Windows features on or off**. The app does not enable firmware virtualization or Windows features for you. WSL2, MSYS2, Rust and the .NET SDK are **not needed for the packaged app**. Internet access to GitHub, Apple and upstream download servers is required.
 
 > **Windows 10:** up to 1.2.2, VMs could fail to start there with `WHPX: Failed to create a virtual processor, hr=80070057`. Runtimes since 1.2.3 carry upstream's fix for it. We have no Windows 10 host and have not checked it ourselves: if a VM still does not start there, please open an issue with the VM's log.
 
-### Install and create a VM
+### Intel installation
 
 > Already have a VM? Keep its disks and settings and update the runtime. The remaining creation steps are for new VMs only.
 
-1. Shut down all VMs and close Manager. Run `Weims-Manager-1.5.0-Setup-x64.exe` or extract `Weims-Manager-1.5.0-win-x64.zip`.
-2. Open **Weims Manager → Create VM**. Choose a new VM location, name and disk capacity (default **200 GiB**). Keep automatic Apple Tahoe recovery download enabled, or select your own compatible `BaseSystem.dmg` / `.img`. Full ISO and ARM macOS are not supported.
+1. Extract `Weims-Manager-2.0.0-preview.1-win-x64.zip` and start Manager. Setup targets the separate Weims Manager Preview folder.
+2. Choose a new location, name, version and disk size (200 GiB by default) in Intel recovery.
 3. Click **Create**. The app prepares PowerShell and QEMU/Reims, downloads and verifies Apple recovery, generates OpenCore with a new machine identity, prepares OVMF and matching graphics drivers/ROM, converts recovery media, and creates the empty disk. No manual WSL, EFI editing, firmware copying or SMC-key entry is needed. Existing destinations are rejected. Sparse capacity does not reserve physical disk space.
 4. Start the VM. In OpenCore select recovery (press **Space** if hidden). In **Disk Utility → View → Show All Devices**, erase **only the new empty system disk**, identified by its capacity, as **GUID Partition Map / APFS**. Never erase the recovery or OpenCore disks.
-5. Close Disk Utility, choose **Reinstall macOS Tahoe**, and select the new volume. Allow downloads and restarts; choose the installer/system entry as installation progresses. After reaching the desktop, shut down macOS (the VM window closes by itself), detach recovery in the Manager, save and boot again.
+5. Close Disk Utility, choose **Reinstall macOS**, and select the new volume. Allow downloads and restarts; choose the installer/system entry as installation progresses. After reaching the desktop, shut down macOS (the VM window closes by itself), detach recovery in the Manager, save and boot again.
 
 macOS's resolution follows the VM's window: drag an edge and the image fills the new size. The window opens at the startup resolution set under **Display & Input** (**800–4096 × 600–2160**). New VMs have the free pointer on: the pointer moves in and out of the window, and Windows keeps its own shortcuts, except that the Windows key goes to macOS as Command while the pointer is inside the VM's image. With it off, a click in the window captures keyboard and pointer and **Ctrl+Alt+Win** releases them; games that need relative mouse motion use that mode. While the VM runs, **Ctrl+Alt+Enter** in its window, or **Full screen / window** in Manager, switches between a window and full screen; in full screen, resting the pointer at the top centre of the screen shows a small bar that minimizes the window or returns to a window. macOS has sound output. The clipboard, copying and pasting files, and shared folders need Guest Tools, described below.
 
-macOS takes a VM for an iMac (27-inch, 2020) or, with the runtime of this version, a MacBook Pro (16-inch, 2019): choose in **Create VM**, and change it later under **Hardware & Network → Mac model** while the VM is stopped. Another model comes with another serial number, so iCloud, iMessage and the App Store see a new device; sign out of your Apple Account in macOS before the change and sign in again after it. The disk, the system UUID and the network address stay, and going back to a model brings back the serial number it had. Graphics and hardware video decoding work the same on both.
+**Intel only**　macOS takes a VM for an iMac (27-inch, 2020) or, with the runtime of this version, a MacBook Pro (16-inch, 2019): choose in **Create VM**, and change it later under **Hardware & Network → Mac model** while the VM is stopped. Another model comes with another serial number, so iCloud, iMessage and the App Store see a new device; sign out of your Apple Account in macOS before the change and sign in again after it. The disk, the system UUID and the network address stay, and going back to a model brings back the serial number it had. Graphics and hardware video decoding work the same on both.
 
 While a VM runs, **Overview → Live performance** shows once a second what it takes of this PC: CPU against the VM's processors, GPU as Task Manager shows it for QEMU, the memory QEMU holds, and the frames the VM's window shows a second. The frame rate needs the runtime of this version, and stays low while nothing on screen changes.
 
@@ -97,19 +115,21 @@ Gesture forwarding pauses while a game locks the pointer or a drag goes past the
 Run in Windows PowerShell from the application's installation/extraction directory. `create` prepares the same components automatically; omit `--recovery` to download from Apple.
 
 ```powershell
-.\Weims.Cli.exe create --destination D:\VMs\macOS-Tahoe --disk-gib 200
+.\Weims.Cli.exe create --destination D:\VMs\macOS-Tahoe --macos 26 --disk-gib 200
 .\Weims.Cli.exe start --config D:\VMs\macOS-Tahoe\state\config.json
 .\Weims.Cli.exe status --config D:\VMs\macOS-Tahoe\state\config.json
 .\Weims.Cli.exe shutdown --config D:\VMs\macOS-Tahoe\state\config.json
 .\Weims.Cli.exe shutdown-now --config D:\VMs\macOS-Tahoe\state\config.json
 .\Weims.Cli.exe model --config D:\VMs\macOS-Tahoe\state\config.json --model MacBookPro16,1
+.\Weims.Cli.exe arm64 list
+.\Weims.Cli.exe arm64 status --name Mac27
 ```
 
 `shutdown` asks macOS to shut down the way its Apple menu does, so it asks about unsaved documents first. `shutdown-now`, or **Shut down now** in Manager, shuts macOS down at once without asking, and unsaved work is lost. Use it when macOS does not answer `shutdown`, for example in Setup Assistant. After a runtime update it works from the VM's second start.
 
 For an existing VM, use its actual `state/config.json` with `start`; do not recreate its disk. A VM made with an earlier version gets its boot image made again at its first start, with this runtime's graphics drivers and the same Mac identity; the previous image stays beside it as `OpenCore.img.previous`. Run `setup` first if this profile has no runtime. GUI and CLI use the same profile: an updater-retained custom profile takes precedence; otherwise an existing `%LOCALAPPDATA%\Weims\Manager-Preview` is reused, or `%LOCALAPPDATA%\Weims\Manager` is used for fresh stable installs. Use `--data-dir` to choose another profile. Please do not launch the same disk twice. `shutdown` asks macOS to quit all apps and shut down; macOS asks about unsaved documents first, and QEMU exits when the guest has powered off. `stop` is only needed for a VM started by 1.1.0 or older whose QEMU stayed behind after shutdown.
 
-[Weims Manager 1.5.0 · Version notes](docs/release-1.5.0.md) · Guest Tools 0.4.1
+[Weims Manager 2.0.0-preview.1 · Release notes](docs/release-2.0.0-preview.1.md) · [ARM64](docs/arm64.md) · Guest Tools 0.4.1 (Intel) / 0.5.0 (ARM64)
 
 ## Appearance, language and updates
 
@@ -125,7 +145,7 @@ The updater preserves the chosen settings directory for subsequent GUI and CLI l
 
 ## One-click runtime setup
 
-Manager downloads and verifies runtime 1.5.0 with gesture support from GitHub. Choose **One-click setup** on first use or **Update runtime now** if Manager installed your previous runtime. Custom paths stay in place. You can change them in advanced settings. Downloading macOS recovery and missing dependencies still requires internet access.
+The portable and setup builds bundle the verified 2.0.0-preview.1 runtime. One-click setup extracts it into a fresh directory and preserves custom paths. ARM64 requires the new runtime containing the controller and both QEMU targets.
 
 ## Guest Tools: clipboard, files and shared folders
 
@@ -135,7 +155,7 @@ Guest Tools shares the clipboard between Windows and macOS while the VM's window
 2. In Manager, turn on **Enable Guest Tools integration for this VM** and click **Install Guest Tools…**. An install disk appears in macOS.
 3. In macOS, open the disk and double-click **Install Weims Guest Tools**. It installs for the current user, pairs with this VM and ejects the disk. Nothing is typed.
 
-Copy on one side, paste on the other. Text up to 4 MiB is carried, and what a password manager marks as sensitive stays out of the clipboard history on the other side. A newer Manager updates Guest Tools in macOS by itself. To remove it, run **Uninstall Weims Guest Tools.command** from the install disk. The CLI has the same functions: `tools-enable`, `tools-install`, `tools-status`.
+Text is limited to 4 MiB. Intel retains signed automatic updates and its uninstall command. To update the separately signed ARM64 app, insert its installer again. Use the removal command in the ARM64 ZIP to uninstall it. `tools-enable` · `tools-install` · `tools-status`
 
 ### Set the macOS time zone
 
@@ -164,12 +184,14 @@ Nothing in Windows is changed for this: no Windows share is created, no administ
 
 ## USB devices
 
-The **USB** page gives this PC's USB devices to the running VM. An iPhone or iPad is given as itself: macOS sees it as if it were plugged into a Mac, it shows up in Finder for syncing and backups, and in Xcode for device debugging. A USB stick or disk is given as a disk: Windows keeps its own driver and lets go of the disk, and macOS sees a USB disk with the same contents, at the disk's own speed. USB 3 enclosures that use UAS work this way too.
+Both architectures offer USB redirection. Direct disk attachment requires Intel. Eject storage in macOS before returning it.
+
+**Intel**　The **USB** page gives this PC's USB devices to the running VM. An iPhone or iPad is given as itself: macOS sees it as if it were plugged into a Mac, it shows up in Finder for syncing and backups, and in Xcode for device debugging. A USB stick or disk is given as a disk: Windows keeps its own driver and lets go of the disk, and macOS sees a USB disk with the same contents, at the disk's own speed. USB 3 enclosures that use UAS work this way too.
 
 ![An iPhone given to the VM, in Finder](docs/images/usb-iphone-finder.webp)
 
 1. Start the VM and open the **USB** page.
-2. For a stick or a disk, **How the device is given** offers **As a disk**, the default, or **As a USB device**. A USB 3 UAS disk goes only as a disk.
+2. **Intel only**　For a stick or a disk, **How the device is given** offers **As a disk**, the default, or **As a USB device**. A USB 3 UAS disk goes only as a disk.
 3. Click **Give to the VM** beside the device and approve Windows' administrator prompt.
 4. If Manager asks, unplug the device and plug it in again. macOS switches an iPhone's or iPad's mode itself.
 5. When you are done, eject a disk in macOS first, then click **Give back to Windows**. Stopping the VM gives the devices back too.
@@ -178,14 +200,14 @@ While the VM has a device, Windows cannot use it; Windows' own drivers come back
 
 ## Build from source
 
-The source tree builds its runtime from upstream [Reims vGPU](https://github.com/steelbrain/reims-vgpu), which supports Windows hosts itself, with one patch for the window and one for QEMU, which adds the device for the media keys and carries fixes upstream made after the pinned revision. Its boot image tool, reims-util, gets one more, which adds the MacBook Pro. Releases since 1.2.0 ship the runtime built this way.
+See [building from source](docs/reproduce.md). Preview pins four repositories and four patches. The runtime uses the Rootstock release archive selected by its controller.
 
 What it changes for a VM, compared with 1.1.1:
 
 - macOS's resolution follows the window: resize the window and the image fills it. The fixed and compatibility display modes are gone.
-- The guest has sound output.
+- Sound is available with Intel and Rootstock. TCG disables audio.
 - Captured input is released with Ctrl+Alt+Win.
-- A VM made with an earlier version gets its OpenCore image made again at its first start, with the new runtime's drivers and the same Mac identity. The previous image stays beside it as `OpenCore.img.previous`.
+- **Intel only**　A VM made with an earlier version gets its OpenCore image made again at its first start, with the new runtime's drivers and the same Mac identity. The previous image stays beside it as `OpenCore.img.previous`.
 - The GPU needs Vulkan 1.3.
 
 Install [Git for Windows](https://git-scm.com/downloads/win), [PowerShell 7](https://github.com/PowerShell/PowerShell/releases), [MSYS2](https://www.msys2.org/) in a path without spaces, and the [.NET 10 SDK](https://dotnet.microsoft.com/download). Then, in PowerShell 7:
@@ -200,7 +222,7 @@ pwsh -File manager/build.ps1 -SelfContained
 ./manager/artifacts/Weims-Manager/Weims.Manager.exe
 ```
 
-`fetch.ps1` fetches the pinned upstream sources and applies the patch. `build.ps1` runs upstream's own installer in MSYS2's CLANG64 environment, which installs the MSYS2 packages and the Rust toolchain it needs, and assembles `build/weims-runtime`. Manager started from the checkout uses that folder. A first build took about ten minutes on the tested host. [Building from source](docs/reproduce.md) has the details, the tests and release packaging.
+Default runtime folder `build/preview/runtime`. [Rootstock · ABI 8](docs/reproduce.md)
 
 ## Tested environment
 

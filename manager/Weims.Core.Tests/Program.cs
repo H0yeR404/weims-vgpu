@@ -32,9 +32,178 @@ try
     string FileAt(string name) { var p = Path.Combine(temp, name); File.WriteAllText(p, "test"); return p; }
     var engine = new EngineSettings { Qemu = FileAt("qemu-system-x86_64.exe"), RuntimeBin = temp, Bios = temp };
     FileAt("qemu-img.exe"); FileAt("reims-vgpu-compile.exe");
+    {
+        var data = Path.Combine(temp, "ARM 测试");
+        System.Diagnostics.ProcessStartInfo Plan(params string[] args)
+            => Arm64Control.Plan([..args, "--runtime", temp, "--data-dir", data], application);
+        Reject(() => Plan("list"), "Intel-only runtime cannot run ARM64 commands");
+        var ctl = FileAt("reims-ctl.exe");
+        var qemu = FileAt("qemu-system-aarch64.exe");
+        var ipsw = FileAt("mac OS 测试.ipsw");
+        string vm = Path.Combine(temp, "ARM VM");
+        string[] create = ["create", "--name", "arm-27", "--destination", vm, "--ipsw", ipsw];
+        var p = Plan([..create, "--network", "false", "--memory-gib", "8", "--cpus", "4", "--disk-gib", "128"]);
+        Check(p.FileName == ctl && !p.UseShellExecute && p.WorkingDirectory == temp && p.Environment["REIMS_CTL_QEMU"] == qemu,
+            "ARM64 runs only the selected controller and aarch64 QEMU");
+        Check(p.ArgumentList.SequenceEqual(["create", "arm-27", "--dir", vm, "--ipsw", ipsw, "--disk-size", "128G",
+            "--cpus", "4", "--memory", "8G", "--network", "false"]), "ARM64 create uses literal IPSW and directory paths without starting");
+        Check(p.Environment["XDG_CONFIG_HOME"] == Path.Combine(data, "arm64", "config")
+            && p.Environment["XDG_DATA_HOME"] == Path.Combine(data, "arm64", "data")
+            && p.Environment["XDG_CACHE_HOME"] == Path.Combine(data, "arm64", "cache")
+            && !p.Environment.ContainsKey("REIMS_CTL_CONFIG_DIR") && !p.Environment.ContainsKey("REIMS_CTL_DATA_DIR")
+            && !Directory.Exists(data) && !Directory.Exists(vm), "ARM64 registry, disks and cache are isolated; planning creates no files");
+        Check(Plan([..create[..^1], "27.2.1"]).ArgumentList.Last() == "27.2.1"
+            && Plan([..create[..^1], "latest"]).ArgumentList.Last() == "latest", "explicit ARM64 download selectors");
+        Check(Plan("list").ArgumentList.SequenceEqual(["list", "--json"]), "ARM64 status list uses JSON");
+        Check(Plan("start", "--name", "arm-27").ArgumentList.SequenceEqual(["start", "arm-27"]), "ARM64 explicit start delegates first boot");
+        Check(Plan("shutdown", "--name", "arm-27").ArgumentList.SequenceEqual(["stop", "arm-27", "--timeout", "0"]), "ARM64 graceful shutdown never powers off on timeout");
+        Check(Plan("set", "--name", "arm-27", "--network", "true").ArgumentList.SequenceEqual(["set", "arm-27", "--network", "true"]),
+            "ARM64 edits only specified settings");
+        Reject(() => Plan("delete", "--name", "arm-27"), "ARM64 rejects arbitrary commands");
+        Reject(() => Plan("start", "--name", "--headless"), "ARM64 rejects option in place of name");
+        Reject(() => Plan("shutdown", "--name", "arm-27", "--force", "true"), "ARM64 rejects forced shutdown");
+        Reject(() => Plan([..create, "--start", "true"]), "ARM64 creation cannot start a VM");
+        Reject(() => Plan([..create, "--disk-gib", "31"]), "ARM64 rejects too small a disk before download");
+        Reject(() => Plan([..create, "--ipsw", "latest"]), "ARM64 rejects conflicting IPSW requests");
+        Reject(() => Plan([..create[..^1], "missing.ipsw"]), "a missing local IPSW never becomes a download");
+        var guests = Arm64Control.ParseGuests("""[{"name":"arm-27","dir":"F:/Weims/arm-27","state":"stopped","pid":null}]""");
+        Check(Arm64Control.CanStart(guests.Single(), guests), "controller JSON identifies the expected stopped ARM64 VM");
+        var liveEngine = Arm64Control.ParseGuests("""[{"name":"arm-27","dir":"F:/Weims/arm-27","state":"running","accelerator":"rootstock"}]""").Single();
+        Check(liveEngine.Accelerator == "rootstock" && guests[0].Accelerator == null, "the live engine is optional in ARM64 list JSON");
+        const string experiment = "WEIMS_ROOTSTOCK_EXPERIMENT";
+        string? inherited = Environment.GetEnvironmentVariable(experiment);
+        try
+        {
+            Environment.SetEnvironmentVariable(experiment, "1");
+            Check(!Plan("start", "--name", "arm-27").Environment.ContainsKey(experiment)
+                && !Plan("list").Environment.ContainsKey(experiment), "an inherited experiment flag cannot opt in an ARM64 runtime");
+        }
+        finally { Environment.SetEnvironmentVariable(experiment, inherited); }
+        Check(!Arm64Control.CanStart(guests[0] with { Dir = "F:/elsewhere" }, guests), "ARM64 start refuses a stale selection");
+        Check(!Arm64Control.CanStart(guests[0], [..guests, new("second", "F:/other", "paused")]), "ARM64 start refuses an occupied profile");
+        Reject(() => Arm64Control.ParseGuests("""[{"name":"A","dir":"F:/A","state":"stopped"},{"name":"a","dir":"F:/b","state":"running"}]"""), "ambiguous ARM64 selections are refused");
+        Reject(() => Arm64Control.ParseGuests("""[{"name":"A","dir":"relative","state":"stopped"}]"""), "ARM64 requires absolute controller paths");
+        Reject(() => Arm64Control.GuardTarget(Plan("list")).GetAwaiter().GetResult(), "an ARM64 list needs no target or lock");
+        var selected = guests[0] with { Dir = Directory.CreateDirectory(vm).FullName };
+        var live = selected with { State = "running" };
+        var vmFile = Path.Combine(vm, "vm.toml");
+        var boot = Plan("start", "--name", selected.Name);
+        var change = Plan("set", "--name", selected.Name, "--cpus", "4");
+        var stop = Plan("shutdown", "--name", selected.Name);
+        var media = Plan("tools-install", "--name", selected.Name);
+        var armPackage = Arm64Control.ToolsPath(application);
+        Check(media.ArgumentList.SequenceEqual(["send", selected.Name, armPackage]) && !media.UseShellExecute
+            && armPackage == Path.Combine(application, "guest-tools", "Weims-Guest-Tools-ARM64.zip"),
+            "ARM64 Guest Tools sends only the bundled ZIP without a shell or Intel pairing ticket");
+        Reject(() => Plan("send", "--name", selected.Name), "ARM64 exposes no arbitrary file transfer command");
+        Reject(() => Plan("tools-install", "--name", selected.Name, "--destination", ipsw), "ARM64 media cannot use a custom file");
+        Reject(() => Plan("tools-install", "--name", selected.Name, "--network", "true"), "ARM64 media cannot change the VM network");
+        Directory.CreateDirectory(Path.GetDirectoryName(armPackage)!);
+        File.WriteAllText(armPackage, "modified");
+        try { Arm64Control.GuardTarget(media).GetAwaiter().GetResult(); throw new Exception("tampered media accepted"); }
+        catch (InvalidDataException) { Check(true, "tampered ARM64 archive rejected before controller lookup"); }
+        File.Delete(armPackage);
+        Check(File.Exists(Arm64Control.ToolsPath(AppContext.BaseDirectory)), "ARM64 ZIP reaches build outputs");
+        Reject(() => Arm64Control.VerifyTarget(boot, [selected]), "a missing ARM64 settings file blocks start");
+        File.WriteAllText(vmFile, "name = \"arm-27\"\nprofile = \"q35-x86_64\"\n[other]\nprofile = \"vmapple-arm64\"\n");
+        Reject(() => Arm64Control.VerifyTarget(boot, [selected]), "an Intel VM with a nested ARM64 label cannot start");
+        Reject(() => Arm64Control.VerifyTarget(change, [selected]), "an Intel VM cannot receive ARM64 settings");
+        Reject(() => Arm64Control.VerifyTarget(stop, [live]), "an Intel VM cannot receive an ARM64 shutdown");
+        Reject(() => Arm64Control.VerifyTarget(media, [live]), "an Intel VM cannot receive ARM64 Guest Tools");
+        File.WriteAllText(vmFile, "name = 'other'\nprofile = 'vmapple-arm64'\n");
+        Reject(() => Arm64Control.VerifyTarget(stop, [live]), "a stale ARM64 registry name blocks shutdown");
+        File.WriteAllText(vmFile, "# controller\nname = \"arm-27\"\nprofile = \"vmapple-arm64\"\ncpus = 4\n");
+        Arm64Control.VerifyTarget(boot, [selected, new("other", Path.Combine(temp, "absent"), "stopped")]);
+        var disk = FileAt("mac27.qcow2");
+        var settings = new Arm64Control.Settings(4, 8192, disk, Path.Combine(temp, "mac27.sock"), true,
+            false, null, true, false, "1920x1080", false);
+        var arm = selected with { Arm64 = settings };
+        var armVm = Arm64Machines.Project(arm);
+        Check(armVm.IsArm64 && !armVm.IsIntel && armVm.NetworkEnabled && armVm.SshPort == 0 &&
+            !File.Exists(armVm.ConfigPath) && armVm.DirectoryPath == vm, "reading the unified ARM64 library never writes a VM");
+        armVm.Validate();
+        Reject(() => LaunchPlan.Build(armVm, engine, temp, "", "Intel"), "ARM64 never enters the Intel launch path");
+        Reject(() => Arm64Machines.Project(arm with { Arm64 = settings with { Bridged = true } }), "unsupported bridged profile cannot silently switch to NAT");
+        Check(Arm64Machines.Changes(armVm, settings).Length == 0, "ARM64 leaves controller defaults and disk metadata untouched");
+        armVm.IntegrationEnabled = true;
+        armVm.SaveOnly("integration_enabled");
+        Check(Arm64Machines.Project(arm).IntegrationEnabled, "a new ARM64 profile persists opt-in services separately");
+        armVm.NetworkEnabled = false;
+        armVm.Microphone = true;
+        armVm.AudioEnabled = false;
+        armVm.SshPort = 2400;
+        armVm.Resolution = "1440x900";
+        var editArm = Plan(["set", "--name", armVm.Name, ..Arm64Machines.Changes(armVm, settings)]);
+        Check(editArm.ArgumentList.SequenceEqual(["set", armVm.Name, "--network", "false", "--audio", "false",
+            "--audio-input", "default", "--ssh-port", "2400", "--resolution", "1440x900"]),
+            "unified settings map only changed fields to reims-ctl");
+        Check(!Integration.Supervise(armVm, true).Online, "network off never starts an ARM64 Broker");
+        armVm.TrackpadGestures = true; armVm.SystemKeys = "focused"; armVm.FreePointer = true;
+        Arm64Machines.ConfigureInput(boot, armVm);
+        Check(boot.Environment["WEIMS_ARM64_USB"] == "1" && boot.Environment["WEIMS_ARM64_TRACKPAD"] == "1"
+            && boot.Environment["REIMS_VGPU_WINDOW_SYSTEM_KEYS"] == "focused" && boot.Environment["REIMS_VGPU_WINDOW_FREE_POINTER"] == "1",
+            "ARM64 input switches reach only the controller child");
+        var ports = Enumerable.Range(0, 4).Select(i => UsbPorts.Address(armVm, new(), i)).Append(UsbPorts.Address(armVm, new())).ToList();
+        Check(ports.All(v => v["bus"]!.GetValue<string>() == "weims.0")
+            && ports.Select(v => v["port"]!.GetValue<string>()).SequenceEqual(["1","2","3","4","5"]),
+            "four ARM64 USB devices and Guest Tools use dedicated root ports");
+        Reject(() => UsbPorts.Address(armVm, new(), 4), "USB redirection cannot reserve the installer port");
+        using (var image = Arm64Control.VerifiedMedia(InstallMedia.ImagePath(armVm), InstallMedia.ArmImage).GetAwaiter().GetResult())
+            Check(image.Position == 0 && image.Length >= 1 << 20, "read-only ARM64 installer matches its embedded digest");
+        var manifestPath = Path.Combine(temp, "weims-runtime.json");
+        string Hash(string path) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)));
+        void Manifest(string version, int abi, string hash) => File.WriteAllText(manifestPath, System.Text.Json.JsonSerializer.Serialize(new
+        {
+            format = 1, arm64 = new { accelerator = "auto", rootstock_compiled = true, rootstock_available = true, monitor_version = version,
+                monitor_abi = abi, monitor_sha256 = hash, ctl_sha256 = Hash(ctl), qemu_sha256 = Hash(qemu), usb_bus = "weims.0" }
+        }));
+        (bool Devices, bool Rootstock) Support() => Arm64Control.RuntimeSupport(boot).GetAwaiter().GetResult();
+        Check(Support() == (false, false), "no manifest cannot opt in to ARM devices or Rootstock");
+        Manifest("0.1.0-beta.2", 8, Arm64Control.MonitorHash);
+        Check(Support() == (true, false), "a missing monitor keeps compatible devices on TCG");
+        var badMonitor = FileAt("rootstock.bin");
+        Check(Support() == (true, false), "a changed monitor forces TCG");
+        Manifest("0.1.0-beta.2", 8, Hash(badMonitor));
+        Check(Support() == (true, false), "a modified manifest cannot bless a substituted monitor");
+        Manifest("0.1.0-beta.3", 9, Arm64Control.MonitorHash);
+        Check(Support() == (true, false), "incompatible monitor ABI and version stay out of automatic selection");
+        File.AppendAllText(qemu, "different");
+        Check(Support() == (false, false), "a different QEMU cannot inherit the published device map");
+        File.Delete(manifestPath);
+        Arm64Control.VerifyTarget(change, [selected]);
+        Arm64Control.VerifyTarget(stop, [live], live);
+        Arm64Control.VerifyTarget(stop, [live], live with { Accelerator = "rootstock" });
+        Arm64Control.VerifyTarget(media, [live], live);
+        Reject(() => Arm64Control.VerifyTarget(media, [selected]), "a stopped ARM64 VM cannot receive the disc");
+        Reject(() => Arm64Control.VerifyTarget(media, [live with { State = "unknown" }]), "unknown ARM64 state cannot receive the disc");
+        Reject(() => Arm64Control.VerifyTarget(media, [live], live with { Dir = temp }), "a changed VM path blocks ARM64 Guest Tools");
+        Check(true, "optional accelerator telemetry cannot block graceful shutdown");
+        Check(true, "ARM64 verifies only the selected controller header before start, edit or shutdown");
+        Reject(() => Arm64Control.VerifyTarget(change, [live]), "running ARM64 settings are protected");
+        Reject(() => Arm64Control.VerifyTarget(stop, [live], live with { Dir = temp }), "a changed ARM64 directory blocks shutdown");
+        Check(Arm64Control.RestorePercent("guest: Verifying: 43%") == 43 && Arm64Control.RestorePercent("guest: Installing macOS: 100%") == 100
+            && Arm64Control.RestorePercent("guest: 101%") == null && Arm64Control.RestorePercent("guest: unrelated") == null,
+            "only a valid ARM64 restore percentage reaches the progress indicator");
+        Directory.CreateDirectory(data);
+        JsonFiles.Write(Path.Combine(data, "engine.json"), engine);
+        Check(Arm64Control.Plan(["list", "--data-dir", data], application).FileName == ctl, "ARM64 can use the selected Manager runtime");
+    }
     var c = new VmConfig(Path.Combine(temp,"vm","state","config.json"), new JsonObject { ["future_field"] = "preserve me" });
     c.Cpus = 8; c.MemoryMiB = 8192; c.Resolution = "1920x1080"; c.Mac = "52:54:00:12:34:56";
     c.QmpPort = 4550; c.SshPort = 2330; c.Disk = FileAt("disk , 测试.qcow2"); c.OpenCore = FileAt("OpenCore.img"); c.FirmwareCode = FileAt("CODE.fd"); c.FirmwareVars = FileAt("VARS.fd"); c.Rom = FileAt("Graphics.rom");
+    Check(c.IsIntel && c.NetworkEnabled && c.Data["architecture"] == null && c.Data["network_enabled"] == null,
+        "legacy Intel VM opens without conversion and keeps networking");
+    var intelAddress = UsbPorts.Address(c, new(), 1);
+    Check(intelAddress["bus"]!.GetValue<string>() == "xhci.0" && intelAddress["port"] == null,
+        "Intel USB port allocation is unchanged");
+    var isolatedIntel = new VmConfig(c.ConfigPath, (JsonObject)c.Data.DeepClone()) { NetworkEnabled = false };
+    var disconnected = LaunchPlan.Build(isolatedIntel, engine, temp, "", "test").Arguments;
+    Check(disconnected.Contains("-nic") && disconnected.Contains("none") && !disconnected.Contains("-netdev")
+        && disconnected.Contains("whpx"), "Intel network switch keeps WHPX and removes SLIRP");
+    Check(GuidedSetup.Releases.Select(v => v.Slug).SequenceEqual(["tahoe","sequoia","sonoma","ventura","monterey","big-sur"])
+        && GuidedSetup.Releases.All(v => GuidedSetup.RecoveryVersion(v.Number) == v && GuidedSetup.RecoveryVersion(v.Name) == v),
+        "Intel recovery matches six online-installer versions, Tahoe first");
+    Reject(() => GuidedSetup.RecoveryVersion("27"), "an ARM64 release is rejected before Intel setup");
     c.Save(); Check(VmConfig.Load(c.ConfigPath).Data["future_field"]!.GetValue<string>() == "preserve me", "unknown config fields survive save");
     {
         // Manager selects the VM last started: the runtime record stays after a VM stops.
@@ -56,6 +225,9 @@ try
     Reject(() => GuidedSetup.Create("valid",Path.Combine(temp,"guided"),FileAt("bad.iso"),200,engine,temp,new Progress<string>(),default).GetAwaiter().GetResult(), "guided setup refuses ISO before downloading");
     var plan = LaunchPlan.Build(c, engine, temp, new string('s',64), "test-vm");
     Check(plan.Arguments.Any(a => a.Contains("disk ,, 测试.qcow2")), "QEMU keyval comma escaping");
+    Check(plan.Environment["WEIMS_WINDOW_PIXEL_SIZE"] == "1" &&
+        plan.Arguments.Any(a => a.StartsWith("reims-graphics-pci,") && a.EndsWith("resolution=" + c.Resolution)),
+        "the Intel window and GPU agree on the requested physical pixels");
     // Guest Tools must not reach QEMU at all: same arguments and environment whether integration is on or off.
     Check(!c.IntegrationEnabled && c.ClipboardMode == "text" && Integration.InRange(c.IntegrationPort), "Guest Tools integration is off by default with a port inside its range");
     c.IntegrationEnabled = true; c.ClipboardMode = "off"; c.IntegrationPort = Integration.PortBase + 63;
@@ -113,7 +285,24 @@ try
     c.DisplayMode="fixed"; LaunchPlan.Build(c,engine,temp,"","test"); Check(true, "a display mode stored by an earlier version does not block a start");
     c.DisplayMode="auto"; c.Save(); Check(VmConfig.Load(c.ConfigPath).DisplayMode=="auto", "display mode key persists for earlier versions");
     var record = Path.Combine(temp,"weims-runtime.json");
+    JsonFiles.Write(record, new { format=1, capabilities=new[] { "free-pointer", "whpx-nested-virt" }, qemu_bytes=new FileInfo(engine.Qemu).Length });
+    var whpxArgs = LaunchPlan.Build(c,engine,temp,"","test").Arguments;
+    Check(whpxArgs[whpxArgs.IndexOf("-accel") + 1] == "whpx,nested-virt=off", "disable unused nested virtualization on runtimes supporting the WHPX option");
+    const string legacyVmx = "Skylake-Client-noTSX-IBRS,kvm=on,vendor=GenuineIntel,+invtsc,vmware-cpuid-freq=on,vmx=on,+ssse3,+sse4.2,+popcnt,+avx,+aes,+xsave,+xsaveopt,check";
+    string CpuArgument()
+    {
+        var launch = LaunchPlan.Build(c, engine, temp, "", "test").Arguments;
+        return launch[launch.IndexOf("-cpu") + 1];
+    }
+    Check(CpuArgument() == VmConfig.DefaultCpu, "WHPX keeps the default model and host checks");
+    c.Data["cpu"] = legacyVmx;
+    Check(CpuArgument() == VmConfig.DefaultCpu && c.Cpu == legacyVmx, "WHPX without nesting drops only the stock VMX request for this launch");
+    c.Data["cpu"] = legacyVmx + ",+avx2";
+    Check(CpuArgument() == c.Cpu, "custom CPU flags with VMX survive launch planning");
+    c.Data["cpu"] = legacyVmx;
     JsonFiles.Write(record, new { format=1, capabilities=new[] { "free-pointer" }, qemu_bytes=new FileInfo(engine.Qemu).Length });
+    Check(CpuArgument() == legacyVmx, "older WHPX runtimes keep the original VMX request");
+    c.Data.Remove("cpu");
     c.FreePointer=true; Check(engine.SupportsFreePointer && LaunchPlan.Build(c,engine,temp,"","test").Environment["REIMS_VGPU_WINDOW_FREE_POINTER"]=="1", "runtime record enables free pointer");
     JsonFiles.Write(record, new { format=1, capabilities=Array.Empty<string>(), qemu_bytes=new FileInfo(engine.Qemu).Length }); Check(!engine.SupportsFreePointer, "record without the capability does not enable it");
     JsonFiles.Write(record, new { format=1, capabilities=new[] { "free-pointer" }, qemu_bytes=new FileInfo(engine.Qemu).Length + 1 }); Check(!engine.SupportsFreePointer, "record beside another QEMU counts for nothing");
@@ -179,6 +368,9 @@ try
     c.Save();
     var disabledPad = VmConfig.Load(c.ConfigPath);
     Check(!disabledPad.TrackpadGestures && !LaunchPlan.Build(disabledPad,engine,temp,"","test").Arguments.Contains(trackpad), "an explicit opt-out persists with a capable runtime");
+    foreach (var vm in new[] { defaultPad, disabledPad })
+        Check(LaunchPlan.Build(vm,engine,temp,"","test").StartInfo(engine.Qemu,temp).Environment["REIMS_VGPU_WINDOW_TRACKPAD"] == "usb",
+            "use only Weims USB gestures, including when the device is absent");
     disabledPad.TrackpadGestures = true;
     disabledPad.Save();
     Check(LaunchPlan.Build(VmConfig.Load(c.ConfigPath),engine,temp,"","test").Arguments.SequenceEqual(withPad), "turning gestures back on persists across a reload");
@@ -292,11 +484,18 @@ try
         using var unixTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var unixServer = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         unixServer.Bind(new UnixDomainSocketEndPoint(socketPath)); unixServer.Listen(1);
-        Task ServeUnix(Func<string, JsonNode> reply, int requests) => Task.Run(async () =>
+        Task ServeUnix(Func<string, JsonNode> reply, int requests, int? minor = null, List<JsonNode>? seen = null) => Task.Run(async () =>
         {
             using var peer = await unixServer.AcceptAsync(unixTimeout.Token); using var ns = new NetworkStream(peer); using var r = new StreamReader(ns); using var w = new StreamWriter(ns, new UTF8Encoding(false)) { AutoFlush = true };
-            await w.WriteLineAsync("{\"QMP\":{\"version\":{}}}");
-            for (int i = 0; i < requests; i++) { var request = JsonNode.Parse((await r.ReadLineAsync(unixTimeout.Token))!)!; await w.WriteLineAsync("{\"event\":\"STOP\"}"); await w.WriteLineAsync(new JsonObject { ["return"] = reply(request["execute"]!.GetValue<string>()), ["id"] = request["id"]!.DeepClone() }.ToJsonString()); }
+            await w.WriteLineAsync(minor is null ? "{\"QMP\":{\"version\":{}}}" :
+                System.Text.Json.JsonSerializer.Serialize(new { QMP = new { version = new { qemu = new { major = 11, minor } } } }));
+            for (int i = 0; i < requests; i++)
+            {
+                var request = JsonNode.Parse((await r.ReadLineAsync(unixTimeout.Token))!)!;
+                seen?.Add(request);
+                await w.WriteLineAsync("{\"event\":\"STOP\"}");
+                await w.WriteLineAsync(new JsonObject { ["return"] = reply(request["execute"]!.GetValue<string>()), ["id"] = request["id"]!.DeepClone() }.ToJsonString());
+            }
         });
         JsonObject Reply(string command) => command == "query-name" ? new JsonObject { ["name"] = "expected" } : command == "query-status" ? new JsonObject { ["status"] = "running" } : new JsonObject();
         var serveUnix = ServeUnix(Reply, 3);
@@ -305,6 +504,29 @@ try
         // A runtime record naming a socket is managed over that socket; this test process stands in for QEMU.
         using var self = System.Diagnostics.Process.GetCurrentProcess();
         JsonFiles.Write(c.RuntimePath, new { pid = Environment.ProcessId, executable = Environment.ProcessPath, started_utc = self.StartTime.ToUniversalTime().ToString("o"), qmp_socket = socketPath, qmp_name = "expected" });
+        var sent = new List<JsonNode>();
+        var graceful = ServeUnix(Reply, 4, 2, sent);
+        await VmService.Shutdown(c);
+        await graceful;
+        Check(sent.Select(r => r["execute"]!.GetValue<string>()).SequenceEqual(["qmp_capabilities", "query-name", "query-status", "send-key"]),
+            "QEMU 11.2: verify the running VM and queue one graceful shutdown request");
+        var chord = sent[^1]["arguments"]!;
+        Check(chord["hold-time"]!.GetValue<int>() == 200 &&
+            chord["keys"]!.AsArray().All(k => k!["type"]!.GetValue<string>() == "qcode") &&
+            chord["keys"]!.AsArray().Select(k => k!["data"]!.GetValue<string>()).SequenceEqual(["ctrl","alt","meta_l","power"]),
+            "the timed shutdown chord matches reims-ctl and leaves key releases to QEMU");
+        sent.Clear();
+        var paused = ServeUnix(command => command == "query-status" ? new JsonObject { ["status"] = "paused" } : Reply(command), 3, 2, sent);
+        bool refusedKeys = false;
+        try { await VmService.Shutdown(c); } catch (IOException) { refusedKeys = true; }
+        await paused;
+        Check(refusedKeys && sent.Last()["execute"]!.GetValue<string>() == "query-status", "no queued shutdown keys for a paused guest");
+        sent.Clear();
+        var legacy = ServeUnix(Reply, 5, 1, sent);
+        await VmService.Shutdown(c);
+        await legacy;
+        Check(sent.Skip(2).All(r => r["execute"]!.GetValue<string>() == "input-send-event") &&
+            sent.Last()["arguments"]!["events"]!.AsArray().Count == 4, "older runtimes retain the previous three-step shutdown and release");
         var serveState = ServeUnix(Reply, 3);
         var socketState = await VmService.State(c);
         Check(socketState.Running && !socketState.CanEdit, "runtime record with a socket is managed over that socket");

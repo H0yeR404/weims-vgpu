@@ -110,7 +110,8 @@ public partial class MainWindow
     async Task<bool> ReadyToInstall()
     {
         foreach (var machine in vm.Machines) if (!(await VmService.State(machine)).CanEdit) return false;
-        var processes = Process.GetProcessesByName("qemu-system-x86_64");
+        var processes = Process.GetProcessesByName("qemu-system-x86_64")
+            .Concat(Process.GetProcessesByName("qemu-system-aarch64")).ToArray();
         bool any = processes.Length != 0; foreach (var process in processes) process.Dispose();
         if (any) return false;
         var managers = Process.GetProcessesByName("Weims.Manager");
@@ -162,6 +163,7 @@ public partial class MainWindow
     void CancelUpdate(object sender, RoutedEventArgs e) => updateCancellation?.Cancel();
 
     // Installing an earlier version in place of this one.
+    bool olderLoaded;
     List<ManagerRelease> olderReleases = [];
     async void ListOlder(object sender, RoutedEventArgs e)
     {
@@ -176,6 +178,7 @@ public partial class MainWindow
     /// <summary>Puts the releases older than this one in the picker, newest first.</summary>
     public void ShowOlder(List<ManagerRelease> releases)
     {
+        olderLoaded = true;
         olderReleases = releases;
         OlderPicker.ItemsSource = releases.Select(r => r.Tag.TrimStart('v') + (r.Version.Preview != null ? Text.Get("（预览版）", " (preview)", "（プレビュー）") : "")).ToList();
         OlderPicker.SelectedIndex = releases.Count > 0 ? 0 : -1;

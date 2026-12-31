@@ -4,7 +4,14 @@ This is an independent Windows integration of [steelbrain/reims-vgpu](https://gi
 
 ## The source tree after 1.2.0-pre.1
 
-The runtime is built from upstream reims-vgpu at the commit `sources.json` names, which supports Windows hosts itself. metal2vulkan (a Cargo dependency) is used unmodified at the revision that commit names. This project applies three patches. `manager/patches/window.patch` changes reims-vgpu's window crate: the free pointer and, where it is off, input that a click in the image captures, which upstream's window no longer has since its commit `6daba044b`; the Windows key for the guest while the pointer is over its image; full screen switched while the VM runs, with a bar at the top of the screen; and the keys Windows acts on itself for the guest. `manager/patches/qemu.patch` changes QEMU (the commit's `vendor/qemu` submodule): it adds `usb-media-keys`, a USB consumer control for a keyboard's volume, mute and playback keys. `manager/patches/util.patch` adds the MacBookPro16,1 to the Mac models [steelbrain/reims-util](https://github.com/steelbrain/reims-util) makes boot images for, with that model's serial codes from OpenCorePkg's macserial tables (BSD-3-Clause), as the models reims-util already has; reims-util is built with it from the commit upstream names (`92ec95fa5cb351613c4505627c5076e0163a9884`). All original authors retain their copyrights, and upstream source notices remain intact when the patches are applied. See sources.json for base revisions and the patches' checksums.
+The build uses the revisions and patch checksums in `sources.json`. Upstream supports Windows hosts. metal2vulkan is a Cargo dependency at the revision Reims names.
+
+- `manager/patches/window.patch` adds pointer capture, system keys, full screen, trackpad callbacks and frame counting. It also aligns the Cargo lock, stages the runtime for Weims and reads first-boot QMP events between console polls.
+- `manager/patches/qemu.patch` adds the Weims USB media keys and trackpad, the frame counter and the Windows WHP backend for Rootstock.
+- `manager/patches/util.patch` adds MacBookPro16,1 to [steelbrain/reims-util](https://github.com/steelbrain/reims-util). Its model codes come from OpenCorePkg's macserial tables (BSD-3-Clause).
+- [steelbrain/rootstock](https://github.com/steelbrain/rootstock) supplies the experimental monitor and host library. `manager/patches/rootstock.patch` uses the Windows system random generator in the host library. The Windows runtime uses the 0.1.0-beta.2 release monitor. See `licenses/rootstock` in the runtime for its notices. The newer source monitor is for separate model tests.
+
+All original authors retain their copyrights. The patches preserve the upstream source notices.
 
 ## Releases up to 1.2.0-pre.1
 

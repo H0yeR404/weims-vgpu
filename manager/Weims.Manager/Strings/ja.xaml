@@ -31,8 +31,8 @@
 <sys:String x:Key="FullScreenHint">VM のウィンドウで Ctrl+Alt+Enter を押しても切り替えられます。全画面表示中は、ポインターを画面上端の中央に置くとバーが表示されます。</sys:String>
 <sys:String x:Key="S26">はじめに</sys:String>
 <sys:String x:Key="S27">VM を作成</sys:String>
-<sys:String x:Key="S28">macOS 復元から macOS をインストール</sys:String>
-<sys:String x:Key="S29">BaseSystem.dmg または .img を選んで、ストレージと起動ファイルを準備します。</sys:String>
+<sys:String x:Key="S28">macOS 26 以前 · Intel（x86-64）</sys:String>
+<sys:String x:Key="S29">Big Sur から Tahoe までの復元イメージを Apple から取得するか、手元の BaseSystem.dmg または .img を選びます。</sys:String>
 <sys:String x:Key="S30">表示ウィンドウは独立して動作します</sys:String>
 <sys:String x:Key="S31">このマネージャーを閉じても VM は実行を続けます。システム終了は macOS 内で行ってください。解像度、ハードウェア、入力の変更は次回の起動時に適用されます。</sys:String>
 <sys:String x:Key="S32">起動の互換性設定を内蔵</sys:String>
@@ -42,7 +42,7 @@
 <sys:String x:Key="S36">CPU コア数</sys:String>
 <sys:String x:Key="S37">メモリ（MiB）</sys:String>
 <sys:String x:Key="S38">ネットワーク · NAT</sys:String>
-<sys:String x:Key="S39">VM はホストのネットワークを共有します。復元からのインストールにはインターネット接続が必要です。</sys:String>
+<sys:String x:Key="S39">ホスト経由で接続します。オフにすると Guest Tools と SSH 転送が停止します。オンライン復元には接続が必要です。</sys:String>
 <sys:String x:Key="S40">SSH 転送 → ゲストのポート 22</sys:String>
 <sys:String x:Key="S42">ポートは 127.0.0.1 にのみバインドされます。VM ごとに別のポートを使ってください。</sys:String>
 <sys:String x:Key="S43">システムディスク</sys:String>
@@ -66,7 +66,7 @@
 <sys:String x:Key="S61">1. BaseSystem.dmg / .img と新しいディレクトリを選びます。
 2. 新しいグラフィックス経路用に構成した OpenCore、OVMF、ROM ファイルを用意します。
 3. システムディスクを作成し、別のウィンドウで macOS 復元からインストールします。</sys:String>
-<sys:String x:Key="S62">セットアップウィザードを開く</sys:String>
+<sys:String x:Key="S62">Intel の復元</sys:String>
 <sys:String x:Key="S63">インストールメディア</sys:String>
 <sys:String x:Key="S64">VM が選択されていません</sys:String>
 <sys:String x:Key="S65">次回の起動時に復元イメージを接続（読み取り専用）</sys:String>
@@ -98,9 +98,9 @@
 <sys:String x:Key="S91">QEMU を強制停止…</sys:String>
 <sys:String x:Key="S92">まず macOS 内でシステム終了してください。強制停止すると、保存されていないデータが失われる可能性があります。</sys:String>
 <sys:String x:Key="S93">最新の情報に更新</sys:String>
-<sys:String x:Key="S94">Weims · 復元セットアップ</sys:String>
-<sys:String x:Key="S95">Mac のワークスペースを作成</sys:String>
-<sys:String x:Key="S96">保存場所を選んでください。ダウンロードと起動ファイルの準備は Weims が行います。</sys:String>
+<sys:String x:Key="S94">Weims · Intel の復元</sys:String>
+<sys:String x:Key="S95">macOS をインストール · Intel</sys:String>
+<sys:String x:Key="S96">macOS 11〜15、26 用。オンラインの復元イメージまたはローカルファイルを選びます。</sys:String>
 <sys:String x:Key="S97">01  復元イメージとストレージ</sys:String>
 <sys:String x:Key="S98">名前（英字、数字、アンダースコア、ハイフン）</sys:String>
 <sys:String x:Key="S99">またはローカルの BaseSystem.dmg / .img を使用（ダウンロードをオフ）</sys:String>
@@ -199,12 +199,12 @@
 <sys:String x:Key="S193">{Path.GetFileName(exe)} が終了コード {process.ExitCode} で終了しました\n</sys:String>
 <sys:String x:Key="S194">ウィンドウサイズ</sys:String>
 <sys:String x:Key="S195">macOS はウィンドウに合わせます。ウィンドウのサイズを変えると、macOS はそのサイズを解像度として使います。上の解像度は、ウィンドウを開いたときのサイズです。</sys:String>
-<sys:String x:Key="S198">Apple から macOS Tahoe の復元イメージをダウンロード</sys:String>
+<sys:String x:Key="S198">選択した復元イメージを Apple からダウンロード</sys:String>
 <sys:String x:Key="S199">ランタイム、OpenCore、ファームウェア、グラフィックスドライバーは自動で準備します。Python、MSYS2、WSL のセットアップは不要です。インターネット接続が必要です。</sys:String>
 <sys:String x:Key="S200">詳細設定 · 自分の起動ファイルを使用</sys:String>
 <sys:String x:Key="S201">自動準備の代わりに、自分の起動ファイルとポートを使用</sys:String>
 <sys:String x:Key="S202">準備が終わったら macOS 復元を起動し、専用のウィンドウで macOS をインストールします。</sys:String>
-<sys:String x:Key="S203">1.5.0 · 大切なデータはバックアップしてください。</sys:String>
+<sys:String x:Key="S203">2.0.0-preview.1 · 大切なデータはバックアップしてください。</sys:String>
  <sys:String x:Key="UpdateTitle">ソフトウェア・アップデート</sys:String>
  <sys:String x:Key="UpdateCheck">アップデートを確認</sys:String>
  <sys:String x:Key="UpdateAuto">アップデートを自動的に確認</sys:String>
@@ -217,11 +217,11 @@
  <sys:String x:Key="UpdateInstall">今すぐアップデート</sys:String>
  <sys:String x:Key="UpdateNotes">リリースノート</sys:String>
  <sys:String x:Key="UpdateHelp">公式の GitHub リポジトリからダウンロードし、SHA256 を検証してからインストールします。インストールの前にすべての VM を終了してください。マネージャーは再起動します。ポータブル版は、ユーザーごとの Weims Manager フォルダーにインストールされます。VM のディスクとランタイムのパスは保持されます。</sys:String>
- <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 1.5.0
+ <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 2.0.0-preview.1
 
-• VM ウインドウがアクティブな間は、Windows 高精度タッチパッドで macOS のスクロール、拡大縮小、デスクトップの切り替えができます。対応するランタイムが必要です。ジェスチャをオフにした VM では、その設定が維持されます。
-• macOS のメニューバーで Weims Guest Tools → 時間帯… を開き、Windows と同じ時間帯を選ぶか、都市名や UTC オフセットで検索できます。「適用」をクリックして認証すると時間帯が変わります。
-• Guest Tools 0.4.1 では UTC オフセットが完全に一致する候補を表示します。認証を待っている間もウインドウを閉じられます。待ち時間は最長 2 分です。</sys:String>
+• Intel と ARM64 を同じ一覧で管理できます。Intel は OpenCore と WHPX を維持し、復元は 6 バージョンに対応します。
+• macOS 27 は IPSW から復元します。Rootstock と Metal を優先し、TCG では音声が無効になります。
+• ARM64 Guest Tools はペアリング、共有、クリップボード、スナップ回避に対応します。コピーでお試しください。</sys:String>
  <sys:String x:Key="RuntimeWelcome">セットアップは Weims にお任せください</sys:String>
  <sys:String x:Key="RuntimeAutomatic">必要なコンポーネントを検証してパスを保存します。同梱のランタイムがあればそれを使い、不足する依存関係は必要に応じてダウンロードします。</sys:String>
  <sys:String x:Key="RuntimeComponents">仮想マシンのコンポーネント</sys:String>
@@ -301,4 +301,41 @@
 <sys:String x:Key="UpdateOlderHint">必要なときは以前のバージョンに戻せます。VM、ディスク、設定はそのままです。一覧には、上のチャネルで GitHub にあるこのバージョンより古いリリースが表示され、インストーラーは同じく SHA256 で検証されます。先に VM をシステム終了し、USB デバイスを戻してください。プレビューから正式リリースに戻すと、Weims Manager Preview をアンインストールし、アップデートチャネルを正式リリースにします。</sys:String>
 <sys:String x:Key="UpdateOlderList">以前のバージョンを表示</sys:String>
 <sys:String x:Key="UpdateOlderInstall">このバージョンをインストール</sys:String>
+<sys:String x:Key="ArmTitle">macOS 27 · Apple Silicon（ARM64）</sys:String>
+<sys:String x:Key="ArmManage">IPSW 復元</sys:String>
+<sys:String x:Key="ArmHint">オンライン版またはローカル IPSW を選択します。Rootstock が利用できない場合は低速な TCG に切り替わります。</sys:String>
+<sys:String x:Key="ArmIpsw">IPSW ファイル、バージョン番号または latest</sys:String>
+<sys:String x:Key="ArmDisk">ディスク (GiB)</sys:String>
+<sys:String x:Key="ArmMemory">メモリ (GiB)</sys:String>
+<sys:String x:Key="ArmCpus">CPU コア</sys:String>
+<sys:String x:Key="ArmNetwork">ゲストのネットワークを有効化</sys:String>
+<sys:String x:Key="ArmCreateInfo">バージョン番号や latest は数十 GB をダウンロードする場合があります。復元時に Apple に署名を要求します。復元後に VM は起動しません。</sys:String>
+<sys:String x:Key="ArmToolsHint">Guest Tools の接続にはネットワークと連携をオンにします。ログイン後、W メニューでスナップの回避を有効にできます。</sys:String>
+<sys:String x:Key="ArmToolsConfirm">読み取り専用のインストールディスクを挿入しますか？ネットワークと連携がオンなら自動ペアリングし、それ以外はオフラインの Files を使います。前のディスクは取り出してください。</sys:String>
+<sys:String x:Key="ArmToolsSend">ディスクを挿入</sys:String>
+<sys:String x:Key="ArmToolsSending">ARM64 用のパッケージを確認し、ディスクを挿入しています。</sys:String>
+<sys:String x:Key="ArmToolsSent">Files の ZIP をダウンロードフォルダにコピーし、展開して Install Weims Guest Tools を開いてください。Files を取り出し、W メニューの「タイトルバーのドラッグ時に吸着を無効化」を選択します。</sys:String>
+<sys:String x:Key="ArmToolsFailed">ディスクを挿入できません。パッケージと起動状態を確認し、前の Files ディスクを取り出してから更新してください。</sys:String>
+<sys:String x:Key="ArmRefreshHint">「更新」で、このプロファイルの ARM64 VM を表示します。</sys:String>
+<sys:String x:Key="ArmMissing">reims-ctl と ARM64 QEMU を含む Weims ランタイムを選択してください。</sys:String>
+<sys:String x:Key="ArmNone">このプロファイルには ARM64 VM がありません。</sys:String>
+<sys:String x:Key="ArmStarting">初回起動時にファームウェアをダウンロードする場合があります。データボリュームの作成後に自動で再起動し、起動初期のエラー時にも再試行することがあります。この画面を閉じても、開始済みの起動処理はバックグラウンドで続きます。</sys:String>
+<sys:String x:Key="ArmRunning">処理が完了するまで画面を閉じないでください。</sys:String>
+<sys:String x:Key="ArmFailed">操作が完了しませんでした。ランタイム、空き容量、VM の状態を確認してください。</sys:String>
+<sys:String x:Key="ArmCreated">復元が完了しました。ウィンドウを閉じると一覧から設定と起動ができます。</sys:String>
+<sys:String x:Key="ArmStopping">macOS の終了を待っています。未保存の書類を確認してください。</sys:String>
+<sys:String x:Key="ArmStale">状態が変わったか、別の VM が起動中です。更新して再試行してください。</sys:String>
+<sys:String x:Key="ArmInvalid">名前、IPSW、ディスク容量（32～2840 GiB）、CPU、メモリを確認してください。</sys:String>
+<sys:String x:Key="ArmRestoreStep">復元中 · 現在のステップ</sys:String>
+<sys:String x:Key="IntelVersion">macOS バージョン</sys:String>
+<sys:String x:Key="ArmSsh">0 にすると SSH 転送が無効になります。</sys:String>
+<sys:String x:Key="ArmPairSent">10 分以内に Weims Guest Tools ディスクを開き、Install Weims Guest Tools をダブルクリックしてください。</sys:String>
+<sys:String x:Key="ArmSoundOn">仮想オーディオを有効にする</sys:String>
+<sys:String x:Key="ArmSoundInfo">Rootstock は virtio-sound を使います。TCG では再生とマイク入力が無効です。</sys:String>
+<sys:String x:Key="ArmFallback">Rootstock が利用できず低速な TCG で起動しました。WHP、モニターの検証結果、実行ログを確認してください。</sys:String>
+<sys:String x:Key="ArmStarted">ARM64 VM を起動しました</sys:String>
+<sys:String x:Key="ArmUsbHint">ARM64 は USB 転送のみ対応します。物理ディスクの直接接続には Intel が必要です。ストレージを戻す前に macOS で取り出してください。</sys:String>
+<sys:String x:Key="ArmServices">ネットワークと連携をオンにして macOS にログインし、Guest Tools をインストールします。アクセシビリティを許可すると W メニューでスナップ回避を使えます。クリップボード共有はこの VM が前面にあるときのみ有効です。</sys:String>
+<sys:String x:Key="UsbAsDisk">ディスクとして</sys:String>
+<sys:String x:Key="UsbAsDevice">USB デバイスとして</sys:String>
 </ResourceDictionary>

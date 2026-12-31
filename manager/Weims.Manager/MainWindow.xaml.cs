@@ -30,7 +30,7 @@ public partial class MainWindow : Window
         vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(MainViewModel.Page)) FollowUpdateDot(); };
         // What runs by itself as the window opens, the environment's detection and the update check, is left out where
         // the caller says so (the interface's tests).
-        Loaded += async (_, _) => { UpdateCapability(); await vm.Refresh(); timer.Start(); if (detectOnLoad) { await Work(DetectEnvironment); automaticUpdateChecks = true; FollowAutomaticChecks(); await CheckUpdatesQuietly(); } };
+        Loaded += async (_, _) => { UpdateCapability(); await vm.Refresh(); timer.Start(); if (detectOnLoad) { await Work(async () => { await DetectEnvironment(); await vm.ReloadArm(first: true); }); automaticUpdateChecks = true; FollowAutomaticChecks(); await CheckUpdatesQuietly(); } };
         timer.Tick += async (_, _) => { if (refreshing || vm.Busy) return; refreshing = true; try { await vm.Refresh(); } finally { refreshing = false; Pace(); } };
         Closed += (_, _) => { timer.Stop(); updateTimer.Stop(); closing.Cancel(); setupCancellation?.Cancel(); updateCancellation?.Cancel(); };
         RefreshUpdateText(); RefreshRuntimeSummary();
@@ -95,6 +95,7 @@ public partial class MainWindow : Window
     async Task ShowMacModel()
     {
         var c = vm.Selected; string? model = null;
+        if (c?.IsArm64 == true) return;
         MacModelPicker.Items.Refresh();
         if (c != null) try { model = await Task.Run(() => BootImage.Read(c.OpenCore).Model); } catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException) { }
         if (c != vm.Selected) return;
@@ -127,7 +128,7 @@ public partial class MainWindow : Window
     void MinimizeWindow(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     void MaximizeWindow(object sender, RoutedEventArgs e) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     async void MachineChanged(object sender, SelectionChangedEventArgs e) { if (!IsLoaded) return; if (!vm.Busy) await vm.Refresh(); await ShowMacModel(); }
-    async void RefreshState(object sender, RoutedEventArgs e) => await Work(async () => { UpdateCapability(); await vm.Refresh(); vm.Message = vm.Status; });
+    async void RefreshState(object sender, RoutedEventArgs e) => await Work(async () => { await vm.ReloadArm(); UpdateCapability(); await vm.Refresh(); vm.Message = vm.Status; });
     async void ImportVm(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog { Title = Text.Get("选择新通道虚拟机的 state/config.json", "Select the VM state/config.json for the new graphics path", "新しいグラフィックス経路の VM の state/config.json を選択"), Filter = Text.Get("虚拟机配置|config.json|JSON 配置|*.json", "VM configuration|config.json|JSON configuration|*.json", "VM の構成|config.json|JSON 構成|*.json") };
@@ -137,7 +138,8 @@ public partial class MainWindow : Window
     {
         EnsureValidFields(); var c = Current(); await VmService.RequireStopped(c);
         if (c.FreePointer && !vm.Engine.SupportsFreePointer) throw new InvalidOperationException(Text.Get("当前运行组件不支持自由鼠标。", "This runtime does not support free pointer.", "このランタイムはフリーポインターに対応していません。"));
-        c.Save(); vm.Message = Text.Get("配置已保存，下次启动生效。", "Settings saved. Changes apply at the next start.", "設定を保存しました。変更は次回の起動時に適用されます。");
+        if (c.IsArm64) await vm.Arm.Save(c); else c.Save();
+        vm.Message = Text.Get("配置已保存，下次启动生效。", "Settings saved. Changes apply at the next start.", "設定を保存しました。変更は次回の起動時に適用されます。");
     });
     async void StartVm(object sender, RoutedEventArgs e) => await Work(async () =>
     {
@@ -154,6 +156,16 @@ public partial class MainWindow : Window
         try { await EnsureRuntime(replace); }
         catch (OperationCanceledException) { vm.Message = Text.Get("已取消环境准备，虚拟机未启动。", "Setup cancelled. The VM was not started.", "セットアップをキャンセルしました。VM は起動していません。"); return; }
         if (replace) { try { await DetectEnvironment(); } catch (OperationCanceledException) { } }
+        if (Current().IsArm64)
+        {
+            var target = Current();
+            if (!ConfirmDialog.Ask(this, (string)FindResource("S24"),
+                $"{target.Name}\n{target.DirectoryPath}\n\n{FindResource("ArmStarting")}",
+                (string)FindResource("S24"), (string)FindResource("S75"), ConfirmDialog.Kind.Question)) return;
+            var started = await vm.Arm.Start(target);
+            vm.Message = (string)FindResource(started.Accelerator == "tcg" ? "ArmFallback" : "ArmStarted") + " " + target.Name;
+            return;
+        }
         await BootImage.EnsureCurrent(Current(), vm.Engine, vm.DataDirectory, new Progress<string>(s => vm.Message = s), CancellationToken.None);
         string key = LaunchPlan.ResolveOsk(Environment.GetEnvironmentVariable("WEIMS_OSK"));
         var run = await VmService.Start(Current(), vm.Engine, key, Path.Combine(AppContext.BaseDirectory, "launch-vm.ps1"));
@@ -220,13 +232,17 @@ public partial class MainWindow : Window
     {
         var dir = LogDirectory();
         if (!Directory.Exists(dir)) throw new DirectoryNotFoundException(Text.Get("尚无运行日志。", "No runtime logs yet.", "実行ログはまだありません。"));
-        vm.Details = await Task.Run(() => string.Join("\n", new[] { "stderr.log", "stdout.log", "serial.log" }.Where(n => File.Exists(Path.Combine(dir,n))).Select(n => n + "\n" + ReadTail(Path.Combine(dir,n)))));
+        var files = Current().IsArm64 ? new[] { "qemu.log" } : new[] { "stderr.log", "stdout.log", "serial.log" };
+        vm.Details = await Task.Run(() => string.Join("\n", files.Where(n => File.Exists(Path.Combine(dir,n))).Select(n => n + "\n" + ReadTail(Path.Combine(dir,n)))));
         vm.Message = Text.Get("已读取最近日志尾部；启动密钥不出现在参数预览中。", "Recent log tails loaded. Startup keys are hidden in argument previews.", "最近のログの末尾を読み込みました。引数のプレビューでは起動キーを表示しません。");
     });
     static string ReadTail(string path)
     {
         using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        f.Seek(Math.Max(0, f.Length - 32000), SeekOrigin.Begin); using var r = new StreamReader(f); return r.ReadToEnd();
+        f.Seek(Math.Max(0, f.Length - 32000), SeekOrigin.Begin); using var r = new StreamReader(f);
+        // Never include device identifiers, installer tickets or machine identity in the diagnostics pane.
+        return string.Join("\n", r.ReadToEnd().Split('\n').Where(s => !System.Text.RegularExpressions.Regex.IsMatch(s,
+            @"(?i)serial|udid|uuid|ecid|iobridge|os[kK]=|ticket|token|password|fingerprint|private.key|(?:[a-f0-9]{2}[:-]){5}[a-f0-9]{2}")));
     }
     async void OpenLogs(object sender, RoutedEventArgs e) => await Work(() => { var dir = LogDirectory(); if (!Directory.Exists(dir)) throw new DirectoryNotFoundException(Text.Get("尚无运行日志。", "No runtime logs yet.", "実行ログはまだありません。")); Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { dir }, UseShellExecute = false }); return Task.CompletedTask; });
     // ---- Guest Tools ----
@@ -315,6 +331,20 @@ public partial class MainWindow : Window
         if (!ConfirmDialog.Ask(this, Text.Get("确认重置配对", "Confirm pairing reset", "ペアリングのリセットの確認"), Text.Get("重置后，这台虚拟机里所有已配对的 Guest Tools 都要重新配对。继续？", "After a reset every paired Guest Tools helper in this VM has to pair again. Continue?", "リセットすると、この VM 内のペアリング済みの Guest Tools ヘルパーはすべて、もう一度ペアリングする必要があります。続けますか？"),
                 Text.Get("重置配对", "Reset pairing", "ペアリングをリセット"), Text.Get("取消", "Cancel", "キャンセル"))) return;
         await Work(async () => { await Integration.Command(Current(), "pair-reset"); vm.Message = Text.Get("配对已重置。", "Pairing reset.", "ペアリングをリセットしました。"); });
+    }
+    async void OpenArm64(object sender, RoutedEventArgs e)
+    {
+        if (vm.Busy) return;
+        if (!File.Exists(Path.Combine(vm.Engine.RuntimeBin, "reims-ctl.exe"))
+            || !File.Exists(Path.Combine(vm.Engine.RuntimeBin, "qemu-system-aarch64.exe")))
+        {
+            vm.Page = 5;
+            vm.Message = (string)FindResource("ArmMissing");
+            return;
+        }
+        var wizard = new Arm64Window(vm.Engine.RuntimeBin, vm.DataDirectory) { Owner = this };
+        wizard.ShowDialog();
+        await Work(() => vm.ReloadArm(wizard.SelectedName));
     }
     void NewVm(object sender, RoutedEventArgs e)
     {

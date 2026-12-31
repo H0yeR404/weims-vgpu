@@ -10,6 +10,24 @@ public static class GuidedSetup
 {
     public static string Helper(EngineSettings engine) => Path.Combine(Path.GetDirectoryName(engine.Qemu) ?? "", "reims-util.exe");
     public static string BootFiles(EngineSettings engine) => Path.Combine(Path.GetDirectoryName(engine.Qemu) ?? "", "boot");
+    public sealed record Release(string Slug, string Number, string Name)
+    {
+        public string Label => $"macOS {Number}  {Name}";
+    }
+
+    // Keep this subset in the order offered by reims-util online-installer.
+    public static IReadOnlyList<Release> Releases { get; } = [
+        new("tahoe", "26", "Tahoe"), new("sequoia", "15", "Sequoia"),
+        new("sonoma", "14", "Sonoma"), new("ventura", "13", "Ventura"),
+        new("monterey", "12", "Monterey"), new("big-sur", "11", "Big Sur")
+    ];
+
+    public static Release RecoveryVersion(string version) => Releases.FirstOrDefault(v =>
+        v.Slug.Equals(version, StringComparison.OrdinalIgnoreCase) || v.Number == version
+        || v.Name.Equals(version, StringComparison.OrdinalIgnoreCase))
+        ?? throw new ArgumentException(Text.Get("可选 Intel 恢复版本为 11、12、13、14、15 和 26。",
+            "Choose Intel recovery 11, 12, 13, 14, 15 or 26.", "Intel の復元は 11、12、13、14、15、26 から選んでください。"));
+
     public static bool Available(EngineSettings engine) => File.Exists(Helper(engine)) && File.Exists(Path.Combine(BootFiles(engine), "ReimsGraphics.rom"));
 
     public static async Task EnsureRuntime(EngineSettings engine, string data, IProgress<string> progress, CancellationToken token)
@@ -29,8 +47,10 @@ public static class GuidedSetup
     }
 
     public static async Task<VmConfig> Create(string name, string destination, string? image, int diskGiB,
-        EngineSettings engine, string data, IProgress<string> progress, CancellationToken token, string? model = null)
+        EngineSettings engine, string data, IProgress<string> progress, CancellationToken token, string? model = null,
+        string version = "tahoe", bool network = true)
     {
+        var release = RecoveryVersion(version);
         // Validate user choices before any network or runtime installation. A model name that is no choice is
         // refused here; whether the runtime can make it is asked once the runtime is there.
         if (model != null && MacModel.Find(model) == null) MacModel.Require(engine, model);
@@ -51,9 +71,12 @@ public static class GuidedSetup
         await RunHelper(engine, args, data, progress, token);
         if (string.IsNullOrWhiteSpace(image))
         {
-            progress.Report(Text.Get("从 Apple 下载并校验 macOS Tahoe 恢复镜像…", "Downloading and verifying macOS Tahoe recovery from Apple…", "Apple から macOS Tahoe の復元イメージをダウンロードして検証しています…"));
-            var recovery = Path.Combine(data, "recovery"); Directory.CreateDirectory(recovery);
-            var result = await RunHelper(engine, ["--json", "online-installer", "tahoe", "-o", recovery], data, progress, token);
+            progress.Report(Text.Get($"从 Apple 下载并校验 {release.Label} 恢复镜像…",
+                $"Downloading and verifying {release.Label} recovery from Apple…",
+                $"Apple から {release.Label} の復元イメージをダウンロードして検証しています…"));
+            var recovery = Path.Combine(data, "recovery", release.Slug);
+            Directory.CreateDirectory(recovery);
+            var result = await RunHelper(engine, ["--json", "online-installer", release.Slug, "-o", recovery], data, progress, token);
             // The helper's verified output is authoritative, not an arbitrary cached DMG.
             image = result.GetProperty("result").GetProperty("image").GetString();
         }
@@ -61,6 +84,7 @@ public static class GuidedSetup
         var request = new RecoveryRequest(name, destination, image!, diskGiB, Path.Combine(work, "OpenCore.img"),
             Path.Combine(work, "OVMF_CODE.fd"), Path.Combine(work, "OVMF_VARS.fd"), Path.Combine(boot, "ReimsGraphics.rom"), ports.Qmp, ports.Ssh);
         var config = await RecoveryService.Create(request, engine, progress, token);
+        config.NetworkEnabled = network;
         config.FreePointer = engine.SupportsFreePointer; config.DisplayMode = "auto"; config.BootSet = BootImage.SetId(engine) ?? ""; config.Save();
         foreach (var license in Directory.EnumerateFiles(work, "*License*")) File.Copy(license, Path.Combine(config.DirectoryPath, "firmware", Path.GetFileName(license)));
         return config;

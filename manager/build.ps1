@@ -3,16 +3,16 @@ param([string]$DotNet='dotnet', [switch]$SelfContained, [string]$OutputDirectory
 $ErrorActionPreference='Stop'
 $out=if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $PSScriptRoot 'artifacts/Weims-Manager' }
 $mode=if ($SelfContained) { 'true' } else { 'false' }
-& $DotNet publish "$PSScriptRoot/Weims.Manager/Weims.Manager.csproj" -c Release -r win-x64 --self-contained $mode -o $out --nologo
+& $DotNet publish "$PSScriptRoot/Weims.Manager/Weims.Manager.csproj" -c Release -r win-x64 --self-contained $mode -o $out --nologo -m:6 -p:UseSharedCompilation=false
 if ($LASTEXITCODE -ne 0) { throw 'Manager publish failed' }
-& $DotNet publish "$PSScriptRoot/Weims.Cli/Weims.Cli.csproj" -c Release -r win-x64 --self-contained $mode -o $out --nologo
+& $DotNet publish "$PSScriptRoot/Weims.Cli/Weims.Cli.csproj" -c Release -r win-x64 --self-contained $mode -o $out --nologo -m:6 -p:UseSharedCompilation=false
 if ($LASTEXITCODE -ne 0) { throw 'CLI publish failed' }
 # The Guest Tools broker lives next to Manager and the CLI; both start it from their own folder.
-& $DotNet publish "$PSScriptRoot/Weims.Broker/Weims.Broker.csproj" -c Release -r win-x64 --self-contained $mode -o $out --nologo
+& $DotNet publish "$PSScriptRoot/Weims.Broker/Weims.Broker.csproj" -c Release -r win-x64 --self-contained $mode -o $out --nologo -m:6 -p:UseSharedCompilation=false
 if ($LASTEXITCODE -ne 0) { throw 'Broker publish failed' }
 # USB passthrough: Weims.Usb.exe beside Manager and the CLI, which start it, and libusb-win32's driver, which its
 # elevated helper copies into System32\drivers for the time a VM has a device. The helper checks the same hash.
-& $DotNet publish "$PSScriptRoot/Weims.Usb/Weims.Usb.csproj" -c Release -r win-x64 --self-contained $mode -o $out --nologo
+& $DotNet publish "$PSScriptRoot/Weims.Usb/Weims.Usb.csproj" -c Release -r win-x64 --self-contained $mode -o $out --nologo -m:6 -p:UseSharedCompilation=false
 if ($LASTEXITCODE -ne 0) { throw 'USB component publish failed' }
 $libusb=Join-Path $PSScriptRoot 'third_party/libusb-win32'
 if ((Get-FileHash -LiteralPath "$libusb/libusb0.sys" -Algorithm SHA256).Hash -ne 'CDA0070FE4F7C5DE5D3BB06FA6D7E29E6F6740C0F2FA319FB5C1AF235D78D616') { throw 'third_party/libusb-win32/libusb0.sys does not match its pinned hash' }
@@ -47,7 +47,8 @@ Copy-Item -LiteralPath "$root/NOTICE.md" -Destination "$out/NOTICE.md"
 Copy-Item -LiteralPath "$PSScriptRoot/README.zh-CN.md" -Destination "$out/使用说明.md"
 Copy-Item -LiteralPath "$PSScriptRoot/README.md" -Destination "$out/README.md"
 Copy-Item -LiteralPath "$PSScriptRoot/README.ja.md" -Destination "$out/README.ja.md"
-Get-ChildItem "$root/docs/release-1.5.0*.md" | Copy-Item -Destination $out
+Copy-Item -LiteralPath "$root/docs/arm64.md" -Destination $out
+Get-ChildItem "$root/docs/release-*.md" -Include "release-1.5.0*.md","release-2.0.0-preview.1*.md" | Copy-Item -Destination $out
 # For local testing before a runtime release. Only the output catalog refers to the bundled ZIP.
 if ($RuntimeArchive) {
     $archive = Get-Item -LiteralPath $RuntimeArchive

@@ -1,8 +1,1651 @@
+diff --git a/accel/rootstock/meson.build b/accel/rootstock/meson.build
+index 390ef3f6fb..94e269bcc9 100644
+--- a/accel/rootstock/meson.build
++++ b/accel/rootstock/meson.build
+@@ -1,5 +1,12 @@
+-specific_ss.add(when: 'CONFIG_ROOTSTOCK', if_true: files(
+-  'log-later.c',
+-  'rootstock-all.c',
+-  'whole.c',
+-))
++if host_os == 'windows'
++  specific_ss.add(when: 'CONFIG_ROOTSTOCK', if_true: files(
++    'rootstock-windows.c',
++    'windows-whp.c',
++  ))
++else
++  specific_ss.add(when: 'CONFIG_ROOTSTOCK', if_true: files(
++    'log-later.c',
++    'rootstock-all.c',
++    'whole.c',
++  ))
++endif
+diff --git a/accel/rootstock/next-block.h b/accel/rootstock/next-block.h
+index 4efacefabe..8095da3530 100644
+--- a/accel/rootstock/next-block.h
++++ b/accel/rootstock/next-block.h
+@@ -28,8 +28,8 @@ static inline int next_block(const uint8_t *state, int n, int ahead)
+             continue;
+         }
+         for (int way = -1; way <= 1; way += 2) {
+-            for (int far = 1; far <= ahead; far++) {
+-                int at = i + way * far;
++            for (int distance = 1; distance <= ahead; distance++) {
++                int at = i + way * distance;
+
+                 if (at < 0 || at >= n || (state[at] != BLOCK_EMPTY &&
+                                           state[at] != BLOCK_TAKEN)) {
+diff --git a/accel/rootstock/rootstock-windows.c b/accel/rootstock/rootstock-windows.c
+new file mode 100644
+index 0000000000..5e5af8655a
+--- /dev/null
++++ b/accel/rootstock/rootstock-windows.c
+@@ -0,0 +1,748 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/* Rootstock on x64 Windows. Only the x86 monitor executes inside WHP. */
++#include "qemu/osdep.h"
++#include <winhvplatform.h>
++#include <cpuid.h>
++#include <glib/gstdio.h>
++#include "qemu/error-report.h"
++#include "qemu/guest-random.h"
++#include "qemu/main-loop.h"
++#include "qemu/module.h"
++#include "qemu/units.h"
++#include "qapi/error.h"
++#include "accel/accel-cpu-ops.h"
++#include "accel/accel-ops.h"
++#include "cpu.h"
++#include "hw/core/boards.h"
++#include "hw/core/sysbus.h"
++#include "hw/intc/arm_gic_common.h"
++#include "hw/intc/arm_gicv2m.h"
++#include "system/accel-blocker.h"
++#include "system/address-spaces.h"
++#include "system/cpus.h"
++#include "system/rootstock.h"
++#include "system/runstate.h"
++#include "system/system.h"
++#include "lines.h"
++
++#include "migration/blocker.h"
++#include "windows-whp.h"
++
++struct RootstockState {
++    AccelState parent_obj;
++    char *monitor, *check;
++    uint8_t *image;
++    size_t image_size;
++    uint64_t log_seen;
++    unsigned pa_bits, spis;
++    SysBusDevice *gic;
++    MonitorEngine engine;
++    RSPartition vm;
++    HMODULE module;
++    Error *migration;
++    bool transaction, ready, ended;
++    GString *line;
++};
++
++OBJECT_DECLARE_SIMPLE_TYPE(RootstockState, ROOTSTOCK_ACCEL)
++
++bool rootstock_allowed;
++static RootstockState *rs;
++/* Callbacks from the graphics library may outlive vm_shutdown(). */
++static SRWLOCK lifetime = SRWLOCK_INIT;
++
++static MonitorShared *shared(void)
++{
++    return (MonitorShared *)(rs->vm.low + RS_SHARED);
++}
++
++static void must(HRESULT hr, const char *what)
++{
++    if (FAILED(hr)) {
++        error_report("rootstock: %s failed (WHP %#lx)", what, hr);
++        exit(EXIT_FAILURE);
++    }
++}
++
++static bool load_monitor(RootstockState *s, Error **errp)
++{
++    const char *path = s->monitor;
++    g_autoptr(GError) err = NULL;
++    GStatBuf stat;
++
++    /* Never look in the VM's working directory for a replacement monitor. */
++    if (!path || !g_path_is_absolute(path) || g_stat(path, &stat) != 0) {
++        error_setg(errp, "the pinned Rootstock monitor was not found");
++        return false;
++    }
++    if (stat.st_size != 2814753) {
++        error_setg(errp, "expected the Rootstock beta.2 monitor (ABI 8)");
++        return false;
++    }
++    if (!g_file_get_contents(path, (char **)&s->image, &s->image_size, &err)) {
++        error_setg(errp, "%s", err->message);
++        return false;
++    }
++    if (!rs_image_valid(s->image, s->image_size)) {
++        error_setg(errp, "Rootstock beta.2 monitor hash or ABI mismatch");
++        return false;
++    }
++    return true;
++}
++
++/* No partition creation, even on the successful check= path. */
++static bool load_whp(RootstockState *s, WHV_X64_CPUID_RESULT *power,
++                     Error **errp)
++{
++    HRESULT hr;
++    unsigned a, b, c, d;
++    const uint32_t needed_c = (1U << 1) | (1U << 12) | (1U << 13) |
++        (1U << 20) | (1U << 21) | (1U << 22) | (1U << 23) | (1U << 24) |
++        (1U << 25) | (1U << 26) | (1U << 27) | (1U << 28) | (1U << 29);
++    const uint32_t needed_b = 1 | (1U << 3) | (1U << 5) | (1U << 7) |
++                              (1U << 8) | (1U << 20);
++
++    s->module = LoadLibraryExW(L"WinHvPlatform.dll", NULL,
++                               LOAD_LIBRARY_SEARCH_SYSTEM32);
++    if (!s->module) {
++        error_setg(errp, "Windows Hypervisor Platform is unavailable");
++        return false;
++    }
++#define RS_LOAD(name) do {                                                      \
++    s->vm.api.name = (__typeof__(&name))GetProcAddress(s->module, #name);       \
++    if (!s->vm.api.name) {                                                     \
++        error_setg(errp, "Windows Hypervisor Platform lacks " #name);           \
++        return false;                                                          \
++    }                                                                          \
++} while (0);
++    RS_API(RS_LOAD)
++#undef RS_LOAD
++    hr = rs_capabilities(&s->vm);
++    if (FAILED(hr)) {
++        error_setg(errp, "Windows Hypervisor Platform or its clock is "
++                   "unavailable (%#lx)", hr);
++        return false;
++    }
++    /* beta.2 needs TSC deadline. Never silently substitute a later image
++     * with the APIC countdown fallback or the LOOKS contract. */
++    power->Function = 0x80000007;
++    if (!__get_cpuid_count(power->Function, 0, &power->Eax, &power->Ebx,
++                           &power->Ecx, &power->Edx) ||
++        !(power->Edx & (1U << 8)) ||
++        !__get_cpuid_count(1, 0, &a, &b, &c, &d) || (c & needed_c) != needed_c ||
++        !__get_cpuid_count(7, 0, &a, &b, &c, &d) || (b & needed_b) != needed_b ||
++        !__get_cpuid_count(0x80000001, 0, &a, &b, &c, &d) ||
++        !(c & (1U << 5)) || !(d & (1U << 11)) || !(d & (1U << 20)) ||
++        !__get_cpuid_count(0x80000008, 0, &a, &b, &c, &d) || (a & 255) < 37) {
++        error_setg(errp, "missing a beta.2 CPU feature (including invariant "
++                   "TSC, TSC deadline, x2APIC and AVX2)");
++        return false;
++    }
++    s->pa_bits = MIN(40U, MIN(s->vm.physical_bits, a & 255) - 1);
++    return true;
++}
++
++static bool probe(RootstockState *s, WHV_X64_CPUID_RESULT *power,
++                  Error **errp)
++{
++    if (!load_monitor(s, errp)) {
++        return false;
++    }
++    if (s->check && !strcmp(s->check, "abi")) {
++        return true;
++    }
++    if (!load_whp(s, power, errp)) {
++        return false;
++    }
++    if (s->check && strcmp(s->check, "on") &&
++        !g_regex_match_simple("\\A27(\\.[0-9]+){0,2}\\z", s->check, 0, 0)) {
++        error_setg(errp, "unsupported guest version");
++        return false;
++    }
++    return true;
++}
++
++unsigned int rootstock_pa_bits(void)
++{
++    return rs->pa_bits;
++}
++
++void rootstock_set_gic(DeviceState *gic, unsigned spis)
++{
++    g_assert(spis && spis <= 64 * ARRAY_SIZE(shared()->level));
++    rs->gic = SYS_BUS_DEVICE(gic);
++    rs->spis = spis;
++}
++
++void rootstock_set_engine(uint64_t at, uint32_t intid)
++{
++    rs->engine.at = at;
++    rs->engine.spi = intid - GIC_INTERNAL;
++}
++
++void rootstock_add_engine_key(unsigned name, const uint8_t *key, size_t len)
++{
++    MonitorEngineKey *entry;
++
++    g_assert(rs->engine.keys < ARRAY_SIZE(rs->engine.key));
++    entry = &rs->engine.key[rs->engine.keys++];
++    g_assert(len <= sizeof(entry->key));
++    entry->name = name;
++    entry->bits = 8 * len;
++    memcpy(entry->key, key, len);
++}
++
++uint32_t rootstock_msi_spi(uint64_t address, uint32_t data)
++{
++    return gicv2m_msi_intid(address, data);
++}
++
++static void line(uint32_t intid, bool level, bool edge)
++{
++    unsigned n = intid - GIC_INTERNAL;
++    HRESULT hr = S_OK;
++
++    AcquireSRWLockShared(&lifetime);
++    if (rs && n < rs->spis) {
++        MonitorShared *s = shared();
++        bool notify = edge ? pulse_line(s->raised, n) :
++                             move_line(s->level, s->raised, n, level);
++        if (notify && rs->ready) {
++            hr = rs_interrupt(&rs->vm, qatomic_read(&s->irq_cpu));
++        }
++    }
++    ReleaseSRWLockShared(&lifetime);
++    must(hr, "signal SPI");
++}
++
++void rootstock_set_spi(uint32_t intid, bool level)
++{
++    line(intid, level, false);
++}
++
++void rootstock_pulse_spi(uint32_t intid)
++{
++    line(intid, true, true);
++}
++
++/* The listener owns the BQL. The library's ahead operations do not.
++ * Neither needs the BQL of a vCPU while waiting for a WHP exit. */
++static bool ahead(RSSlot slot, RSRemoval how)
++{
++    HRESULT hr = S_FALSE;
++
++    AcquireSRWLockShared(&lifetime);
++    if (rs && slot.at >= RS_4G) {
++        RSPartition *vm = &rs->vm;
++        must(rs_freeze(vm), "drain before graphics map change");
++        if (slot.host) {
++            hr = rs_map(vm, slot);
++        } else {
++            hr = rs_unmap(vm, slot.at, slot.length, how);
++        }
++        rs_thaw(vm);
++    }
++    ReleaseSRWLockShared(&lifetime);
++    if (!slot.host) {
++        must(hr, "unmap graphics memory");
++    }
++    return hr == S_OK;
++}
++
++bool rootstock_map_ahead(void *host, uint64_t arm, uint64_t size)
++{
++    RSSlot s = { .at = arm, .length = size, .host = host, .ahead = true };
++    return ahead(s, RS_UNDO_AHEAD);
++}
++
++void rootstock_unmap_ahead(uint64_t arm, uint64_t size)
++{
++    ahead((RSSlot) { .at = arm, .length = size }, RS_UNDO_AHEAD);
++}
++
++bool rootstock_unmap_before_del(uint64_t arm, uint64_t size)
++{
++    return ahead((RSSlot) { .at = arm, .length = size }, RS_BEFORE_DELETE);
++}
++
++static bool section_slot(MemoryRegionSection *section, RSSlot *s)
++{
++    MemoryRegion *mr = section->mr;
++    uint64_t start = section->offset_within_address_space;
++    uint64_t end, at;
++
++    if (!memory_region_is_ram(mr) && !memory_region_is_romd(mr)) {
++        return false;
++    }
++    at = ROUND_UP(start, 4096);
++    end = QEMU_ALIGN_DOWN(start + int128_get64(section->size), 4096);
++    if (at >= end) {
++        return false;
++    }
++    *s = (RSSlot) {
++        .at = at, .length = end - at,
++        .host = (uint8_t *)memory_region_get_ram_ptr(mr) +
++                section->offset_within_region + (at - start),
++        .readonly = mr->readonly || mr->rom_device || section->readonly,
++        .plain = mr != current_machine->ram && !memory_region_is_ram_device(mr)
++                 && at < RS_4G,
++    };
++    return true;
++}
++
++static void change_region(MemoryRegionSection *section, bool add)
++{
++    RSSlot s;
++    HRESULT hr;
++    if (!section_slot(section, &s)) {
++        return;
++    }
++    if (!rs->transaction) {
++        must(rs_freeze(&rs->vm), "drain before changing RAM");
++        rs->transaction = true;
++    }
++    hr = add ? rs_map(&rs->vm, s) :
++               rs_unmap(&rs->vm, s.at, s.length, RS_DELETE);
++    if (hr != S_OK) {
++        error_report("rootstock: cannot %s RAM at %#" PRIx64
++                     " length %#" PRIx64 " (%#lx)",
++                     add ? "map" : "unmap", s.at, s.length, hr);
++        exit(EXIT_FAILURE);
++    }
++}
++
++static void region_add(MemoryListener *listener, MemoryRegionSection *section)
++{
++    change_region(section, true);
++}
++
++static void region_del(MemoryListener *listener, MemoryRegionSection *section)
++{
++    change_region(section, false);
++}
++
++static void commit(MemoryListener *listener)
++{
++    if (rs->transaction) {
++        MonitorBoot *boot = (MonitorBoot *)(rs->vm.low + RS_BOOT);
++        uint64_t before = shared()->plain_changes;
++        rs_plain(&rs->vm, shared(), boot->firmware);
++        if (rs->ready && shared()->plain_changes != before) {
++            for (unsigned i = 0; i < rs->vm.cpus; i++) {
++                must(rs_interrupt(&rs->vm, i), "invalidate device mappings");
++            }
++        }
++        rs->transaction = false;
++        rs_thaw(&rs->vm);
++    }
++}
++
++static MemoryListener listener = {
++    .name = "rootstock-whp",
++    .region_add = region_add,
++    .region_del = region_del,
++    .commit = commit,
++    .priority = MEMORY_LISTENER_PRIORITY_ACCEL,
++};
++
++static MonitorSpan firmware_span(MemoryRegion *ram, uint64_t entry)
++{
++    MemoryRegionSection s = memory_region_find(get_system_memory(), entry, 1);
++    MonitorSpan span = { 0 };
++
++    if (!s.mr) {
++        return span;
++    }
++    if (s.mr != ram) {
++        MemoryRegionSection all = memory_region_find(
++            get_system_memory(),
++            s.offset_within_address_space - s.offset_within_region,
++            memory_region_size(s.mr));
++        RSSlot slot;
++        if (all.mr == s.mr && section_slot(&all, &slot) &&
++            slot.at + slot.length <= RS_4G) {
++            span = (MonitorSpan) { slot.at, slot.length };
++        }
++        if (all.mr) {
++            memory_region_unref(all.mr);
++        }
++    }
++    memory_region_unref(s.mr);
++    return span;
++}
++
++/* QEMU calls this at the reset barrier, after the board set the ARM PC.
++ * Rebuild the monitor, rather than write ARM state into x86 registers. */
++static void post_reset(CPUState *cpu)
++{
++    MachineState *ms = current_machine;
++    MonitorImageHeader *image;
++    MonitorBoot *boot;
++    MemoryRegionSection ram;
++    CPUARMState *env;
++
++    if (cpu != first_cpu) {
++        return;
++    }
++    if (!rs->gic || rs->gic->mmio[0].addr == (hwaddr)-1 ||
++        rs->gic->mmio[1].addr == (hwaddr)-1 ||
++        ARM_CPU(cpu)->gt_cntfrq_hz != RS_HZ) {
++        error_report("rootstock: expected GICv3 and a 24 MHz system counter");
++        exit(EXIT_FAILURE);
++    }
++
++    ram = memory_region_find(ms->ram, 0, 1);
++    g_assert(ram.mr);
++    env = cpu_env(cpu);
++    image = (MonitorImageHeader *)rs->image;
++    boot = (MonitorBoot *)(rs->vm.low + RS_BOOT);
++    AcquireSRWLockExclusive(&lifetime);
++    must(rs_freeze(&rs->vm), "drain before reset");
++    rs->ready = false;
++    rs->ended = false;
++    rs->log_seen = 0;
++    g_string_truncate(rs->line, 0);
++    rs_tables(rs->vm.low);
++    memset(rs->vm.low + RS_IMAGE, 0, image->memory);
++    memcpy(rs->vm.low + RS_IMAGE, rs->image, rs->image_size);
++    memset(shared(), 0, sizeof(MonitorShared));
++    *boot = (MonitorBoot) {
++        .ram = { ram.offset_within_address_space, ms->ram_size },
++        .arm_entry = env->pc,
++        .arm_x0 = env->xregs[0],
++        .spis = rs->spis,
++        .gicd = rs->gic->mmio[0].addr,
++        .gicr = rs->gic->mmio[1].addr,
++        .firmware = firmware_span(ram.mr, env->pc),
++        .engine = rs->engine,
++    };
++    rs_boot_info(&rs->vm, boot, rs->vm.low_size, image->memory);
++    memory_region_unref(ram.mr);
++    rs_plain(&rs->vm, shared(), boot->firmware);
++    must(rs_reset(&rs->vm), "initialize x86 monitor vCPUs");
++    rs_thaw(&rs->vm);
++    ReleaseSRWLockExclusive(&lifetime);
++}
++
++static void monitor_log(void)
++{
++    MonitorShared *s = shared();
++    uint64_t end = qatomic_load_acquire(&s->log_end);
++
++    if (end - rs->log_seen > MONITOR_LOG_LEN) {
++        rs->log_seen = end - MONITOR_LOG_LEN;
++    }
++    for (; rs->log_seen != end; rs->log_seen++) {
++        char c = qatomic_read(&s->log[rs->log_seen % MONITOR_LOG_LEN]);
++        if (c == '\n' || rs->line->len == 1024) {
++            info_report("rootstock: %s", rs->line->str);
++            g_string_truncate(rs->line, 0);
++        } else {
++            g_string_append_c(rs->line, g_ascii_isprint(c) ? c : '?');
++        }
++    }
++}
++
++/* Called only with BQL, after the vCPU acknowledged leaving WHP. */
++static void monitor_call(uint32_t call)
++{
++    switch (call) {
++    case MONITOR_CALL_LOG:
++        monitor_log();
++        return;
++    case MONITOR_CALL_READY:
++        AcquireSRWLockExclusive(&lifetime);
++        rs->ready = true;
++        /* A line may have risen since this VP last inspected the bitmap. */
++        for (unsigned i = 0; i < ARRAY_SIZE(shared()->raised); i++) {
++            if (qatomic_read(&shared()->raised[i])) {
++                must(rs_interrupt(&rs->vm, qatomic_read(&shared()->irq_cpu)),
++                     "deliver pending interrupt");
++                break;
++            }
++        }
++        ReleaseSRWLockExclusive(&lifetime);
++        return;
++    case MONITOR_CALL_RESET:
++    case MONITOR_CALL_OFF:
++        rs->ended = true;
++        must(rs_stop(&rs->vm), "stop monitor vCPUs");
++        if (call == MONITOR_CALL_RESET) {
++            qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
++        } else {
++            qemu_system_shutdown_request(SHUTDOWN_CAUSE_GUEST_SHUTDOWN);
++        }
++        return;
++    default:
++        monitor_log();
++        error_report("rootstock: unexpected monitor call %#x", call);
++        rs->ended = true;
++        must(rs_stop(&rs->vm), "stop after monitor error");
++        vm_stop(RUN_STATE_INTERNAL_ERROR);
++    }
++}
++
++static void device_access(void *opaque, uint64_t arm, uint8_t *data,
++                          unsigned size, bool write)
++{
++    address_space_rw(&address_space_memory, arm, MEMTXATTRS_UNSPECIFIED,
++                     data, size, write);
++}
++
++static void run_once(CPUState *cpu)
++{
++    RSExit out = { 0 };
++    HRESULT hr = S_FALSE;
++    unsigned id = cpu->cpu_index;
++    uint32_t call = 0;
++
++    bql_unlock();
++    cpu_exec_start(cpu);
++    accel_cpu_ioctl_begin(cpu);
++    if (!qatomic_load_acquire(&cpu->exit_request)) {
++        hr = rs_run(&rs->vm, id, &out);
++    }
++    accel_cpu_ioctl_end(cpu);
++    cpu_exec_end(cpu);
++    bql_lock();
++
++    /* Never abandon a device access merely because a kick raced the exit.
++     * Finish it once before processing queued CPU work. Reset discards it. */
++    if (rs->ended) {
++        return;
++    }
++    if (hr == S_OK) {
++        hr = rs_handle(&rs->vm, id, &out, device_access, NULL, &call);
++    }
++    if (FAILED(hr)) {
++        error_report("rootstock: vCPU %u exit %#x rip %#" PRIx64
++                     " failed (%#lx)", id, out.ctx.ExitReason,
++                     (uint64_t)out.ctx.VpContext.Rip, hr);
++        rs->ended = true;
++        must(rs_stop(&rs->vm), "stop after execution error");
++        vm_stop(RUN_STATE_INTERNAL_ERROR);
++    } else if (call) {
++        monitor_call(call);
++    }
++}
++
++static void *vcpu_thread(void *opaque)
++{
++    CPUState *cpu = opaque;
++
++    rcu_register_thread();
++    bql_lock();
++    qemu_thread_get_self(cpu->thread);
++    cpu->thread_id = qemu_get_thread_id();
++    current_cpu = cpu;
++    cpu_thread_signal_created(cpu);
++    qemu_guest_random_seed_thread_part2(cpu->random_seed);
++
++    do {
++        qemu_process_cpu_events(cpu);
++        if (cpu_can_run(cpu)) {
++            if (!rs->ended) {
++                run_once(cpu);
++            } else if (cpu_work_list_empty(cpu) && !cpu->stop) {
++                qemu_cond_wait_bql(cpu->halt_cond);
++            }
++        }
++    } while (!cpu->unplug || cpu_can_run(cpu));
++
++    cpu_thread_signal_destroyed(cpu);
++    bql_unlock();
++    rcu_unregister_thread();
++    return NULL;
++}
++
++static void create_thread(CPUState *cpu)
++{
++    char name[VCPU_THREAD_NAME_SIZE];
++
++    snprintf(name, sizeof(name), "CPU %d/RS-WHP", cpu->cpu_index);
++    qemu_thread_create(cpu->thread, name, vcpu_thread, cpu,
++                       QEMU_THREAD_JOINABLE);
++}
++
++static void kick(CPUState *cpu)
++{
++    if (!qemu_cpu_is_self(cpu)) {
++        must(rs_kick(&rs->vm, cpu->cpu_index), "kick vCPU");
++    }
++}
++
++static bool is_idle(CPUState *cpu)
++{
++    /* The monitor owns idle and the PSCI wakeup of secondary CPUs. */
++    return false;
++}
++
++static void operations_init(ObjectClass *oc, const void *data)
++{
++    AccelOpsClass *ops = ACCEL_OPS_CLASS(oc);
++    ops->create_vcpu_thread = create_thread;
++    ops->kick_vcpu_thread = kick;
++    ops->cpu_thread_is_idle = is_idle;
++    ops->handle_interrupt = generic_handle_interrupt;
++    ops->synchronize_post_reset = post_reset;
++}
++
++static void release_resources(RootstockState *s)
++{
++    must(rs_destroy(&s->vm), "destroy partition");
++    if (s->vm.low) {
++        VirtualFree(s->vm.low, 0, MEM_RELEASE);
++    }
++    if (s->module) {
++        FreeLibrary(s->module);
++    }
++    g_free(s->image);
++}
++
++static void cleanup(Notifier *n, void *data)
++{
++    /* QEMU has shut down CPU and device emulation and holds the BQL. */
++    AcquireSRWLockExclusive(&lifetime);
++    rs->ready = false;
++    must(rs_stop(&rs->vm), "drain before shutdown");
++    memory_listener_unregister(&listener);
++    migrate_del_blocker(&rs->migration);
++    g_string_free(rs->line, true);
++    release_resources(rs);
++    rs = NULL;
++    ReleaseSRWLockExclusive(&lifetime);
++}
++
++static bool prepare(RootstockState *s, MachineState *ms, Error **errp)
++{
++    WHV_X64_CPUID_RESULT power = { 0 };
++    MEMORYSTATUSEX status = { .dwLength = sizeof(status) };
++    HRESULT hr;
++
++    if (!probe(s, &power, errp)) {
++        return false;
++    }
++    if (s->check) {
++        return true;
++    }
++    if (strcmp(MACHINE_GET_CLASS(ms)->name, "vmapple") ||
++        ms->smp.cpus != ms->smp.max_cpus || ms->ram_size > 32 * GiB) {
++        error_setg(errp, "expected a fixed vmapple topology and at most 32 GiB");
++        return false;
++    }
++    if (!GlobalMemoryStatusEx(&status)) {
++        error_setg_win32(errp, GetLastError(), "GlobalMemoryStatusEx");
++        return false;
++    }
++    s->vm.low_size = QEMU_ALIGN_DOWN(MIN(status.ullAvailPageFile / 4,
++                                         UINT64_C(0xfe000000)), 2 * MiB);
++    if (s->vm.low_size < GiB) {
++        error_setg(errp, "need 1 GiB of memory for the monitor beside the guest's");
++        return false;
++    }
++    s->vm.low = VirtualAlloc(NULL, s->vm.low_size, MEM_RESERVE | MEM_COMMIT,
++                             PAGE_READWRITE);
++    if (!s->vm.low) {
++        error_setg_win32(errp, GetLastError(), "monitor memory");
++        return false;
++    }
++    hr = rs_create(&s->vm, ms->smp.cpus, s->pa_bits, &power);
++    if (SUCCEEDED(hr)) {
++        hr = s->vm.api.WHvMapGpaRange(s->vm.handle, s->vm.low, 0,
++                                      s->vm.low_size,
++                                      WHvMapGpaRangeFlagRead |
++                                      WHvMapGpaRangeFlagWrite |
++                                      WHvMapGpaRangeFlagExecute);
++    }
++    if (FAILED(hr)) {
++        error_setg(errp, "WHP partition setup failed (%#lx)", hr);
++        return false;
++    }
++    error_setg(&s->migration, "Windows Rootstock cannot save monitor state");
++    return migrate_add_blocker(&s->migration, errp) == 0;
++}
++
++static int init_machine(AccelState *as, MachineState *ms)
++{
++    static Notifier notifier = { .notify = cleanup };
++    RootstockState *s = ROOTSTOCK_ACCEL(as);
++    Error *err = NULL;
++    bool ok = prepare(s, ms, &err);
++
++    if (s->check) {
++        if (!ok) {
++            printf("Rootstock can't run here: %s\n", error_get_pretty(err));
++        } else if (!strcmp(s->check, "abi")) {
++            printf("Rootstock beta.2 monitor SHA-256 and ABI 8 match\n");
++        } else {
++            printf("Rootstock can run here\n");
++        }
++        exit(ok ? 0 : 1);
++    }
++    if (!ok) {
++        error_reportf_err(err, "rootstock: ");
++        release_resources(s);
++        return -EINVAL;
++    }
++    rs = s;
++    object_property_add_child(OBJECT(ms), "rootstock", OBJECT(rs));
++    accel_blocker_init();
++    rs->line = g_string_new(NULL);
++    qemu_add_cleanup_notifier(&notifier);
++    memory_listener_register(&listener, &address_space_memory);
++    return 0;
++}
++
++static char *get_monitor(Object *obj, Error **errp)
++{
++    return g_strdup(ROOTSTOCK_ACCEL(obj)->monitor ?: "");
++}
++
++static void set_monitor(Object *obj, const char *value, Error **errp)
++{
++    RootstockState *s = ROOTSTOCK_ACCEL(obj);
++    g_free(s->monitor);
++    s->monitor = g_strdup(value);
++}
++
++static void set_check(Object *obj, const char *value, Error **errp)
++{
++    RootstockState *s = ROOTSTOCK_ACCEL(obj);
++    g_free(s->check);
++    s->check = g_strdup(value);
++}
++
++static void class_init(ObjectClass *oc, const void *data)
++{
++    AccelClass *ac = ACCEL_CLASS(oc);
++
++    ac->name = "Rootstock";
++    ac->init_machine = init_machine;
++    ac->allowed = &rootstock_allowed;
++    object_class_property_add_str(oc, "monitor", get_monitor, set_monitor);
++    object_class_property_add_str(oc, "check", NULL, set_check);
++}
++
++static void finalize(Object *obj)
++{
++    RootstockState *s = ROOTSTOCK_ACCEL(obj);
++    g_free(s->monitor);
++    g_free(s->check);
++}
++
++static const TypeInfo types[] = {
++    {
++        .name = TYPE_ROOTSTOCK_ACCEL,
++        .parent = TYPE_ACCEL,
++        .instance_size = sizeof(RootstockState),
++        .class_init = class_init,
++        .instance_finalize = finalize,
++    }, {
++        .name = ACCEL_OPS_NAME("rootstock"),
++        .parent = TYPE_ACCEL_OPS,
++        .class_init = operations_init,
++        .abstract = true,
++    },
++};
++
++DEFINE_TYPES(types)
+diff --git a/accel/rootstock/windows-whp.c b/accel/rootstock/windows-whp.c
+new file mode 100644
+index 0000000000..81536d331a
+--- /dev/null
++++ b/accel/rootstock/windows-whp.c
+@@ -0,0 +1,739 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/*
++ * The WHP boundary. The offline suite supplies the same API table as QEMU
++ * with in-process functions. No link-time WinHvPlatform dependency.
++ */
++#include "qemu/osdep.h"
++#include "windows-whp.h"
++
++bool rs_image_valid(const void *data, size_t size)
++{
++    const MonitorImageHeader *header = data;
++    g_autofree char *sum = NULL;
++
++    /* ABI 8 alone also accepts the LOOKS extension and later revisions. */
++    if (size != 2814753 || header->magic != MONITOR_MAGIC ||
++        header->version != MONITOR_VERSION || header->memory != 5791744 ||
++        header->own_cpus != MONITOR_FINDS_KVM) {
++        return false;
++    }
++    sum = g_compute_checksum_for_data(G_CHECKSUM_SHA256, data, size);
++    return !strcmp(sum, RS_MONITOR_SHA256);
++}
++
++HRESULT rs_capabilities(RSPartition *vm)
++{
++    UINT32 written = 0;
++    BOOL present = false;
++    WHV_CAPABILITY_FEATURES features = { 0 };
++    WHV_PROCESSOR_FEATURES_BANKS banks = { 0 };
++    HRESULT hr;
++
++    hr = vm->api.WHvGetCapability(WHvCapabilityCodeHypervisorPresent,
++                                  &present, sizeof(present), &written);
++    if (FAILED(hr)) {
++        return hr;
++    }
++    if (written != sizeof(present) || !present) {
++        return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
++    }
++    hr = vm->api.WHvGetCapability(WHvCapabilityCodeFeatures,
++                                  &features, sizeof(features), &written);
++    if (FAILED(hr) || written != sizeof(features) ||
++        !features.LocalApicEmulation || !features.Xsave) {
++        return FAILED(hr) ? hr : HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
++    }
++    /* A CPU feature on the host need not be exposed to WHP VPs. beta.2
++     * has no APIC countdown fallback if the TSC deadline timer is absent. */
++    hr = vm->api.WHvGetCapability(WHvCapabilityCodeProcessorFeaturesBanks,
++                                  &banks, sizeof(banks), &written);
++    if (FAILED(hr) || written != sizeof(banks) || banks.BanksCount < 2 ||
++        !banks.Bank1.TscDeadlineTmrSupport) {
++        return FAILED(hr) ? hr : HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
++    }
++    hr = vm->api.WHvGetCapability(WHvCapabilityCodePhysicalAddressWidth,
++                                  &vm->physical_bits, sizeof(vm->physical_bits),
++                                  &written);
++    if (FAILED(hr) || written != sizeof(vm->physical_bits) ||
++        vm->physical_bits < 37 || vm->physical_bits > 52) {
++        return FAILED(hr) ? hr : HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
++    }
++    hr = vm->api.WHvGetCapability(WHvCapabilityCodeProcessorClockFrequency,
++                                  &vm->tsc_hz, sizeof(vm->tsc_hz), &written);
++    if (FAILED(hr)) {
++        return hr;
++    }
++    return written == sizeof(vm->tsc_hz) && vm->tsc_hz ? S_OK : E_FAIL;
++}
++
++/* The board supplies RAM, the ARM entry, GICv3, firmware and device data.
++ * The monitor owns the rest of the low area and all in-guest timing. */
++void rs_boot_info(const RSPartition *vm, MonitorBoot *boot, uint64_t size,
++                  uint64_t image_size)
++{
++    uint64_t cache = ROUND_UP(size / 2 + RS_HEAP, 2 * 1024 * 1024);
++
++    boot->magic = MONITOR_MAGIC;
++    boot->version = MONITOR_VERSION;
++    boot->cpus = vm->cpus;
++    boot->image = (MonitorSpan) { RS_IMAGE, image_size };
++    boot->heap = (MonitorSpan) { RS_HEAP, cache - RS_HEAP };
++    boot->cache = (MonitorSpan) { cache, size - cache };
++    boot->shared = (MonitorSpan) { RS_SHARED, sizeof(MonitorShared) };
++    boot->low_base = vm->low_base;
++    boot->counter_hz = RS_HZ;
++    boot->tsc_hz = vm->tsc_hz;
++    boot->pa_bits = __builtin_ctzll(vm->low_base);
++    boot->mwait_leaves = 1;
++}
++
++void rs_tables(void *low)
++{
++    uint64_t *p = (uint64_t *)((uint8_t *)low + RS_TABLES);
++
++    memset(p, 0, 0x6000);
++    p[0] = (RS_TABLES + 0x1000) | 3;
++    for (unsigned i = 0; i < 4; i++) {
++        p[512 + i] = (RS_TABLES + 0x2000 + i * 0x1000) | 3;
++    }
++    for (unsigned i = 0; i < 2048; i++) {
++        p[1024 + i] = ((uint64_t)i << 21) | 0x83;
++    }
++}
++
++/* The x86 long-mode entry contract of run-vm/src/whp.rs. Clear the
++ * wait-for-SIPI state on every AP: PSCI is implemented inside the monitor. */
++static HRESULT start_vp(RSPartition *vm, unsigned id)
++{
++    static const WHV_REGISTER_NAME names[] = {
++        WHvX64RegisterCs, WHvX64RegisterLdtr, WHvX64RegisterTr,
++        WHvX64RegisterCr0, WHvX64RegisterCr3, WHvX64RegisterCr4,
++        WHvX64RegisterEfer, WHvX64RegisterRip, WHvX64RegisterRdi,
++        WHvX64RegisterRsi, WHvX64RegisterRflags, WHvRegisterInternalActivityState,
++        WHvX64RegisterEs, WHvX64RegisterSs, WHvX64RegisterDs,
++        WHvX64RegisterFs, WHvX64RegisterGs,
++    };
++    WHV_REGISTER_VALUE v[G_N_ELEMENTS(names)] = { 0 };
++
++    v[0].Segment.Selector = 8;
++    v[0].Segment.Attributes = 0xa09b;
++    v[0].Segment.Limit = UINT32_MAX;
++    v[1].Segment.Attributes = 0x82;
++    v[2].Segment.Attributes = 0x8b;
++    v[2].Segment.Limit = 0x67;
++    v[3].Reg64 = 0x80000031;
++    v[4].Reg64 = RS_TABLES;
++    v[5].Reg64 = 0x620;
++    v[6].Reg64 = 0xd00;
++    v[7].Reg64 = RS_IMAGE;
++    v[8].Reg64 = RS_BOOT;
++    v[9].Reg64 = id;
++    v[10].Reg64 = 2;
++    for (unsigned i = 12; i < G_N_ELEMENTS(names); i++) {
++        v[i].Segment.Selector = 0x10;
++        v[i].Segment.Attributes = 0xc093;
++        v[i].Segment.Limit = UINT32_MAX;
++    }
++    return vm->api.WHvSetVirtualProcessorRegisters(vm->handle, id, names,
++                                                   G_N_ELEMENTS(names), v);
++}
++
++static HRESULT remove_vps(RSPartition *vm)
++{
++    while (vm->created) {
++        HRESULT hr = vm->api.WHvDeleteVirtualProcessor(vm->handle,
++                                                        vm->created - 1);
++        if (FAILED(hr)) {
++            return hr;
++        }
++        vm->created--;
++    }
++    return S_OK;
++}
++
++/* The writer holds all VPs out. Recreate, including APIC state and any
++ * outstanding cancellation. A reset must never reuse a half-completed MOV. */
++HRESULT rs_reset(RSPartition *vm)
++{
++    HRESULT hr;
++    if (!vm->held || vm->running) {
++        return E_UNEXPECTED;
++    }
++    EnterCriticalSection(&vm->gate);
++    vm->stopped = true;
++    LeaveCriticalSection(&vm->gate);
++    hr = remove_vps(vm);
++    if (FAILED(hr)) {
++        return hr;
++    }
++    for (unsigned i = 0; i < vm->cpus; i++) {
++        hr = vm->api.WHvCreateVirtualProcessor(vm->handle, i, 0);
++        if (FAILED(hr)) {
++            return hr;
++        }
++        vm->created++;
++        hr = start_vp(vm, i);
++        if (FAILED(hr)) {
++            return hr;
++        }
++    }
++    memset(vm->vp, 0, sizeof(vm->vp));
++    EnterCriticalSection(&vm->gate);
++    vm->reset_epoch = ++vm->epoch;
++    vm->stopped = false;
++    vm->kicked = 0;
++    LeaveCriticalSection(&vm->gate);
++    return S_OK;
++}
++
++HRESULT rs_create(RSPartition *vm, unsigned cpus, unsigned pa_bits,
++                  const WHV_X64_CPUID_RESULT *power)
++{
++    WHV_X64_LOCAL_APIC_EMULATION_MODE mode = WHvX64LocalApicEmulationModeX2Apic;
++    HRESULT hr;
++
++    if (!cpus || cpus > MONITOR_MAX_CPUS || pa_bits < 36 || pa_bits > 40 ||
++        pa_bits >= vm->physical_bits) {
++        return E_INVALIDARG;
++    }
++    hr = vm->api.WHvCreatePartition(&vm->handle);
++    if (FAILED(hr)) {
++        return hr;
++    }
++    InitializeCriticalSection(&vm->writer);
++    InitializeCriticalSection(&vm->gate);
++    InitializeConditionVariable(&vm->changed);
++    vm->cpus = cpus;
++    vm->low_base = UINT64_C(1) << pa_bits;
++    vm->slots = g_array_new(false, false, sizeof(RSSlot));
++    vm->stopped = true;
++    hr = vm->api.WHvSetPartitionProperty(vm->handle,
++        WHvPartitionPropertyCodeProcessorCount, &cpus, sizeof(cpus));
++    if (SUCCEEDED(hr)) {
++        hr = vm->api.WHvSetPartitionProperty(vm->handle,
++            WHvPartitionPropertyCodeLocalApicEmulationMode, &mode, sizeof(mode));
++    }
++    if (SUCCEEDED(hr)) {
++        hr = vm->api.WHvSetPartitionProperty(vm->handle,
++            WHvPartitionPropertyCodeCpuidResultList, power, sizeof(*power));
++    }
++    if (SUCCEEDED(hr)) {
++        hr = vm->api.WHvSetupPartition(vm->handle);
++    }
++    if (FAILED(hr)) {
++        rs_destroy(vm);
++    }
++    return hr;
++}
++
++/* gate protects entry and acknowledgement only. No vCPU needs the writer
++ * lock or BQL to acknowledge a cancel, including an MMIO exit racing it.
++ * A cancel in the entry window need not carry over into the next WHP call. */
++static HRESULT drain(RSPartition *vm, uint64_t mask)
++{
++    ULONGLONG end = GetTickCount64() + 5000;
++
++    while (vm->running & mask) {
++        uint64_t pending = vm->running & mask;
++        HRESULT last = S_OK;
++
++        while (pending) {
++            unsigned id = __builtin_ctzll(pending);
++            HRESULT hr = vm->api.WHvCancelRunVirtualProcessor(vm->handle, id, 0);
++            /* A VP may be just about to enter WHP, or already returning.
++             * Only the worker's acknowledgement proves it is out. */
++            if (FAILED(hr)) {
++                last = hr;
++            }
++            pending &= pending - 1;
++        }
++        if (GetTickCount64() >= end) {
++            return FAILED(last) ? last : HRESULT_FROM_WIN32(ERROR_TIMEOUT);
++        }
++        if (!SleepConditionVariableCS(&vm->changed, &vm->gate, 2) &&
++            GetLastError() != ERROR_TIMEOUT) {
++            return HRESULT_FROM_WIN32(GetLastError());
++        }
++    }
++    return S_OK;
++}
++
++HRESULT rs_kick(RSPartition *vm, unsigned id)
++{
++    HRESULT hr;
++    uint64_t bit = UINT64_C(1) << id;
++
++    EnterCriticalSection(&vm->gate);
++    vm->kicked |= bit;
++    hr = drain(vm, bit);
++    LeaveCriticalSection(&vm->gate);
++    return hr;
++}
++
++HRESULT rs_stop(RSPartition *vm)
++{
++    HRESULT hr;
++    EnterCriticalSection(&vm->gate);
++    vm->stopped = true;
++    hr = drain(vm, UINT64_MAX);
++    LeaveCriticalSection(&vm->gate);
++    return hr;
++}
++
++HRESULT rs_freeze(RSPartition *vm)
++{
++    HRESULT hr;
++    EnterCriticalSection(&vm->writer);
++    EnterCriticalSection(&vm->gate);
++    g_assert(!vm->held);
++    vm->held = true;
++    hr = drain(vm, UINT64_MAX);
++    LeaveCriticalSection(&vm->gate);
++    if (FAILED(hr)) {
++        rs_thaw(vm);
++    }
++    return hr;
++}
++
++void rs_thaw(RSPartition *vm)
++{
++    EnterCriticalSection(&vm->gate);
++    vm->held = false;
++    LeaveCriticalSection(&vm->gate);
++    LeaveCriticalSection(&vm->writer);
++}
++
++HRESULT rs_run(RSPartition *vm, unsigned id, RSExit *out)
++{
++    HRESULT hr;
++    uint64_t bit = UINT64_C(1) << id;
++
++    EnterCriticalSection(&vm->gate);
++    if (vm->held || vm->stopped || (vm->kicked & bit)) {
++        vm->kicked &= ~bit;
++        LeaveCriticalSection(&vm->gate);
++        return S_FALSE;
++    }
++    if (vm->running & bit || vm->vp[id].dispatching) {
++        LeaveCriticalSection(&vm->gate);
++        return E_UNEXPECTED;
++    }
++    out->epoch = vm->epoch;
++    vm->running |= bit;
++    LeaveCriticalSection(&vm->gate);
++    hr = vm->api.WHvRunVirtualProcessor(vm->handle, id, &out->ctx,
++                                        sizeof(out->ctx));
++    EnterCriticalSection(&vm->gate);
++    vm->running &= ~bit;
++    WakeAllConditionVariable(&vm->changed);
++    LeaveCriticalSection(&vm->gate);
++    return hr;
++}
++
++HRESULT rs_destroy(RSPartition *vm)
++{
++    HRESULT hr, deleted;
++    if (!vm->handle) {
++        return S_OK;
++    }
++    hr = rs_stop(vm);
++    if (FAILED(hr)) {
++        return hr;
++    }
++    hr = remove_vps(vm);
++    deleted = vm->api.WHvDeletePartition(vm->handle);
++    if (FAILED(deleted)) {
++        return deleted;
++    }
++    vm->handle = NULL;
++    g_array_free(vm->slots, true);
++    DeleteCriticalSection(&vm->gate);
++    DeleteCriticalSection(&vm->writer);
++    return hr;
++}
++
++HRESULT rs_interrupt(RSPartition *vm, unsigned id)
++{
++    WHV_INTERRUPT_CONTROL irq = { .Destination = id, .Vector = MONITOR_VECTOR };
++
++    if (id >= vm->cpus) {
++        return E_INVALIDARG;
++    }
++    return vm->api.WHvRequestInterrupt(vm->handle, &irq, sizeof(irq));
++}
++
++/* Bookkeep ARM ranges, never WHP aliases. A range crossing 4 GiB needs
++ * two mappings, but its owner and lifetime are the same on both sides. */
++static HRESULT change_piece(RSPartition *vm, RSSlot s, uint64_t offset,
++                            uint64_t size, bool add)
++{
++    uint64_t gpa = s.at + offset;
++    WHV_MAP_GPA_RANGE_FLAGS flags = WHvMapGpaRangeFlagRead;
++
++    if (gpa < RS_4G) {
++        gpa += vm->low_base;
++    }
++    if (!add) {
++        return vm->api.WHvUnmapGpaRange(vm->handle, gpa, size);
++    }
++    if (!s.readonly) {
++        flags |= WHvMapGpaRangeFlagWrite;
++    }
++    /* Only the monitor executes x86 instructions. */
++    return vm->api.WHvMapGpaRange(vm->handle, s.host + offset, gpa,
++                                   size, flags);
++}
++
++static HRESULT change_slot(RSPartition *vm, RSSlot s, bool add)
++{
++    uint64_t first = s.at < RS_4G ? MIN(s.length, RS_4G - s.at) : s.length;
++    HRESULT hr = change_piece(vm, s, 0, first, add);
++
++    if (SUCCEEDED(hr) && first < s.length) {
++        hr = change_piece(vm, s, first, s.length - first, add);
++        if (FAILED(hr)) {
++            HRESULT undo = change_piece(vm, s, 0, first, !add);
++            if (FAILED(undo)) {
++                /* The owner cannot be allowed to free a mapped page. */
++                g_error("Rootstock: rollback of WHP mapping failed: %08lx", undo);
++            }
++        }
++    }
++    return hr;
++}
++
++HRESULT rs_map(RSPartition *vm, RSSlot s)
++{
++    HRESULT hr;
++    g_assert(vm->held);
++    if (!s.length || !s.host || ((s.at | s.length | (uintptr_t)s.host) & 4095) ||
++        s.at >= vm->low_base || s.length > vm->low_base - s.at ||
++        (s.ahead && s.at < RS_4G)) {
++        return E_INVALIDARG;
++    }
++    for (unsigned i = 0; i < vm->slots->len; i++) {
++        RSSlot *old = &g_array_index(vm->slots, RSSlot, i);
++        if (s.at >= old->at + old->length || old->at >= s.at + s.length) {
++            continue;
++        }
++        if (old->ahead && !s.ahead && old->at == s.at &&
++            old->length == s.length && old->host == s.host &&
++            old->readonly == s.readonly) {
++            *old = s;
++            return S_OK;
++        }
++        return HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
++    }
++
++    hr = change_slot(vm, s, true);
++    if (SUCCEEDED(hr)) {
++        g_array_append_val(vm->slots, s);
++        vm->epoch++;
++    }
++    return hr;
++}
++
++HRESULT rs_unmap(RSPartition *vm, uint64_t at, uint64_t size, RSRemoval how)
++{
++    g_assert(vm->held);
++    for (unsigned i = 0; i < vm->slots->len; i++) {
++        RSSlot *s = &g_array_index(vm->slots, RSSlot, i);
++        HRESULT hr;
++
++        if (s->at != at || s->length != size ||
++            s->ahead != (how == RS_UNDO_AHEAD)) {
++            continue;
++        }
++        if (s->removed && how != RS_DELETE) {
++            return S_FALSE;
++        }
++        if (!s->removed) {
++            hr = change_slot(vm, *s, false);
++            if (FAILED(hr)) {
++                return hr;
++            }
++        }
++        if (how == RS_BEFORE_DELETE) {
++            /* Do not expose an old host pointer via a late MMIO exit.
++             * The listener consumes this reservation on the actual delete. */
++            s->removed = true;
++            s->host = NULL;
++        } else {
++            g_array_remove_index_fast(vm->slots, i);
++        }
++        vm->epoch++;
++        return S_OK;
++    }
++    return S_FALSE;
++}
++
++void rs_plain(RSPartition *vm, MonitorShared *shared, MonitorSpan firmware)
++{
++    uint64_t ranges[G_N_ELEMENTS(shared->plain)][2] = { 0 };
++    unsigned n = 0;
++
++    g_assert(vm->held);
++    for (unsigned i = 0; i < vm->slots->len && n < G_N_ELEMENTS(ranges); i++) {
++        const RSSlot *s = &g_array_index(vm->slots, RSSlot, i);
++        uint64_t begin = (s->at + 65535) & ~UINT64_C(65535);
++        uint64_t end = MIN(s->at + s->length, RS_4G) & ~UINT64_C(65535);
++        if (!s->plain || s->removed || s->ahead || s->readonly ||
++            begin >= end || (begin < firmware.at + firmware.len &&
++                             firmware.at < end)) {
++            continue;
++        }
++        ranges[n][0] = begin;
++        ranges[n++][1] = end - begin;
++    }
++    if (memcmp(shared->plain, ranges, sizeof(ranges))) {
++        memcpy(shared->plain, ranges, sizeof(ranges));
++        shared->plain_changes++;
++    }
++}
++
++typedef struct RSMov {
++    WHV_REGISTER_NAME reg;
++    unsigned bytes, len;
++    bool write;
++} RSMov;
++
++/* The monitor ABI promises only register MOV. The length reported by WHP
++ * for a memory exit need not be the instruction's length. */
++static bool decode_mov(const WHV_MEMORY_ACCESS_CONTEXT *m, RSMov *mov)
++{
++    const uint8_t *code = m->InstructionBytes;
++    unsigned n = m->InstructionByteCount;
++    unsigned i = 0, rex = 0, op, form, mode, base, reg;
++    bool small;
++
++    if (!n || n > sizeof(m->InstructionBytes)) {
++        return false;
++    }
++    small = code[i] == 0x66;
++    i += small;
++    if (i < n && (code[i] & 0xf0) == 0x40) {
++        rex = code[i++];
++    }
++    if (i + 2 > n) {
++        return false;
++    }
++    op = code[i++];
++    form = code[i++];
++    mode = form >> 6;
++    base = form & 7;
++    reg = ((form >> 3) & 7) | ((rex & 4) << 1);
++    if ((op & 0xfc) != 0x88 || mode == 3) {
++        return false;
++    }
++    mov->write = !(op & 2);
++    mov->bytes = !(op & 1) ? 1 : (rex & 8) ? 8 : small ? 2 : 4;
++    if ((!rex && mov->bytes == 1 && reg >= 4) ||
++        m->AccessInfo.AccessType != (mov->write ? WHvMemoryAccessWrite :
++                                                   WHvMemoryAccessRead)) {
++        return false;
++    }
++    if (base == 4) {
++        if (i == n) {
++            return false;
++        }
++        base = code[i++] & 7;
++    }
++    mov->len = i + (mode == 1 ? 1 : mode == 2 || base == 5 ? 4 : 0);
++    mov->reg = WHvX64RegisterRax + reg;
++    return mov->len <= n;
++}
++
++/* Before the bus is touched, a stale exit can be retried at the same RIP.
++ * Afterwards WHP register failure is fatal, never a second device access. */
++static HRESULT retry_mov(RSVp *vp, uint64_t rip)
++{
++    if (vp->retry_pc != rip) {
++        vp->retry_pc = rip;
++        vp->retries = 0;
++    }
++    return ++vp->retries <= 64 ? S_FALSE : HRESULT_FROM_WIN32(ERROR_RETRY);
++}
++
++/*
++ * A write-protection exit can omit both the data GVA and the instruction
++ * bytes on every run of the same MOV. Translate the stopped VP's RIP, not
++ * the faulting data address. Only the low x86 mapping is executable.
++ */
++static HRESULT fetch_rom_mov(RSPartition *vm, unsigned id,
++                             const WHV_VP_EXIT_CONTEXT *ctx, RSMov *mov)
++{
++    WHV_MEMORY_ACCESS_CONTEXT insn = { 0 };
++    WHV_REGISTER_NAME name = WHvX64RegisterRip;
++    WHV_REGISTER_VALUE current;
++    HRESULT hr;
++
++    if (!ctx->Cs.Long || !ctx->ExecutionState.EferLma) {
++        return E_INVALIDARG;
++    }
++    hr = vm->api.WHvGetVirtualProcessorRegisters(vm->handle, id, &name, 1,
++                                                 &current);
++    if (FAILED(hr)) {
++        return hr;
++    }
++    if (current.Reg64 != ctx->Rip) {
++        return retry_mov(&vm->vp[id], ctx->Rip);
++    }
++    insn.AccessInfo.AccessType = WHvMemoryAccessWrite;
++    while (insn.InstructionByteCount < sizeof(insn.InstructionBytes)) {
++        unsigned done = insn.InstructionByteCount;
++        uint64_t pc = ctx->Rip + done;
++        unsigned n = MIN(sizeof(insn.InstructionBytes) - done,
++                         4096 - (pc & 4095));
++        WHV_TRANSLATE_GVA_RESULT result;
++        WHV_GUEST_PHYSICAL_ADDRESS gpa;
++
++        if (pc < ctx->Rip) {
++            return E_INVALIDARG;
++        }
++        hr = vm->api.WHvTranslateGva(vm->handle, id, pc,
++                                     WHvTranslateGvaFlagValidateExecute,
++                                     &result, &gpa);
++        if (FAILED(hr)) {
++            return hr;
++        }
++        if (result.ResultCode != WHvTranslateGvaResultSuccess ||
++            ((pc ^ gpa) & 4095) || gpa >= vm->low_size ||
++            n > vm->low_size - gpa) {
++            return E_INVALIDARG;
++        }
++        memcpy(insn.InstructionBytes + done, vm->low + gpa, n);
++        insn.InstructionByteCount += n;
++        if (decode_mov(&insn, mov)) {
++            return S_OK;
++        }
++        /* A MOV straddling a page needs a separate translation. */
++    }
++    return E_INVALIDARG;
++}
++
++static HRESULT memory_exit(RSPartition *vm, unsigned id, const RSExit *out,
++                           RSBus bus, void *opaque)
++{
++    const WHV_MEMORY_ACCESS_CONTEXT *m = &out->ctx.MemoryAccess;
++    uint64_t arm = m->Gpa;
++    uint64_t pc = out->ctx.VpContext.Rip;
++    RSVp *vp = &vm->vp[id];
++    WHV_REGISTER_NAME names[2] = { WHvX64RegisterRip };
++    WHV_REGISTER_VALUE v[2] = { 0 };
++    RSMov mov;
++    HRESULT hr;
++    uint64_t mask, data;
++    bool retry, rom_write = false;
++
++    if (arm < RS_4G || arm >= vm->low_base + RS_4G) {
++        return E_INVALIDARG;
++    }
++    if (arm >= vm->low_base) {
++        arm -= vm->low_base;
++    }
++    EnterCriticalSection(&vm->writer);
++    retry = out->epoch != vm->epoch;
++    for (unsigned i = 0; !retry && i < vm->slots->len; i++) {
++        const RSSlot *s = &g_array_index(vm->slots, RSSlot, i);
++        if (arm - s->at < s->length) {
++            /* A stale unmapped fault after an add, or a removal whose
++             * backing is no longer live. A write to ROM goes to the bus. */
++            retry = s->removed || !s->readonly ||
++                    m->AccessInfo.AccessType != WHvMemoryAccessWrite;
++            rom_write = !retry && !m->AccessInfo.GpaUnmapped;
++            break;
++        }
++    }
++    LeaveCriticalSection(&vm->writer);
++    if (retry || (!m->InstructionByteCount && !rom_write)) {
++        return retry_mov(vp, pc);
++    }
++    if (!m->InstructionByteCount) {
++        hr = fetch_rom_mov(vm, id, &out->ctx.VpContext, &mov);
++        if (hr != S_OK) {
++            return hr;
++        }
++    } else if (!decode_mov(m, &mov)) {
++        return E_INVALIDARG;
++    }
++    if (mov.bytes > vm->low_base - arm) {
++        return E_INVALIDARG;
++    }
++    names[1] = mov.reg;
++    hr = vm->api.WHvGetVirtualProcessorRegisters(vm->handle, id, names, 2, v);
++    if (FAILED(hr)) {
++        return hr;
++    }
++    if (v[0].Reg64 != pc) {
++        return retry_mov(vp, pc);
++    }
++    if (!m->InstructionByteCount) {
++        /* A mapping may have been withdrawn during page translation. */
++        EnterCriticalSection(&vm->writer);
++        retry = out->epoch != vm->epoch;
++        LeaveCriticalSection(&vm->writer);
++        if (retry) {
++            return retry_mov(vp, pc);
++        }
++    }
++    mask = UINT64_MAX >> (64 - 8 * mov.bytes);
++    data = mov.write ? v[1].Reg64 & mask : 0;
++    /* The bus takes ARM addresses. It can split a single request at 4 GiB.
++     * Neither lock may be held: the device can change its own memory map. */
++    bus(opaque, arm, (uint8_t *)&data, mov.bytes, mov.write);
++    if (!mov.write) {
++        uint64_t keep = mov.bytes < 4 ? v[1].Reg64 & ~mask : 0;
++        v[1].Reg64 = keep | (data & mask);
++    }
++    v[0].Reg64 = pc + mov.len;
++    vp->retries = 0;
++    return vm->api.WHvSetVirtualProcessorRegisters(vm->handle, id, names,
++                                                   mov.write ? 1 : 2, v);
++}
++
++HRESULT rs_handle(RSPartition *vm, unsigned id, const RSExit *out,
++                  RSBus bus, void *opaque, uint32_t *call)
++{
++    const WHV_RUN_VP_EXIT_CONTEXT *ctx = &out->ctx;
++    const WHV_X64_IO_PORT_ACCESS_CONTEXT *io = &ctx->IoPortAccess;
++    RSVp *vp = &vm->vp[id];
++    WHV_REGISTER_NAME name = WHvX64RegisterRip;
++    WHV_REGISTER_VALUE next = { 0 };
++    HRESULT hr;
++
++    *call = 0;
++    if (vp->dispatching) {
++        return E_UNEXPECTED;
++    }
++    /* The BQL serializes resets and exit dispatch. Never acknowledge a
++     * pre-reset OUT or MOV against the replacement virtual processor. */
++    if (out->epoch < vm->reset_epoch) {
++        return S_FALSE;
++    }
++    switch (ctx->ExitReason) {
++    case WHvRunVpExitReasonNone:
++    case WHvRunVpExitReasonCanceled:
++        return S_FALSE;
++    case WHvRunVpExitReasonMemoryAccess:
++        vp->dispatching = true;
++        hr = memory_exit(vm, id, out, bus, opaque);
++        vp->dispatching = false;
++        return hr;
++    case WHvRunVpExitReasonX64IoPortAccess:
++        if (io->PortNumber != MONITOR_PORT || !io->AccessInfo.IsWrite ||
++            io->AccessInfo.AccessSize != 4 || io->AccessInfo.StringOp ||
++            io->AccessInfo.RepPrefix || !ctx->VpContext.InstructionLength ||
++            !(uint32_t)io->Rax) {
++            return E_INVALIDARG;
++        }
++        next.Reg64 = ctx->VpContext.Rip + ctx->VpContext.InstructionLength;
++        hr = vm->api.WHvSetVirtualProcessorRegisters(vm->handle, id,
++                                                      &name, 1, &next);
++        if (SUCCEEDED(hr)) {
++            *call = (uint32_t)io->Rax;
++        }
++        return hr;
++    default:
++        return E_NOTIMPL;
++    }
++}
+diff --git a/accel/rootstock/windows-whp.h b/accel/rootstock/windows-whp.h
+new file mode 100644
+index 0000000000..015bcdb963
+--- /dev/null
++++ b/accel/rootstock/windows-whp.h
+@@ -0,0 +1,101 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef ACCEL_ROOTSTOCK_WINDOWS_WHP_H
++#define ACCEL_ROOTSTOCK_WINDOWS_WHP_H
++
++#include <winhvplatform.h>
++#undef far
++#include "monitor_abi.h"
++
++#define RS_API(X)                         \
++    X(WHvGetCapability)                   \
++    X(WHvCreatePartition)                 \
++    X(WHvSetPartitionProperty)            \
++    X(WHvSetupPartition)                  \
++    X(WHvDeletePartition)                 \
++    X(WHvMapGpaRange)                     \
++    X(WHvUnmapGpaRange)                   \
++    X(WHvTranslateGva)                    \
++    X(WHvCreateVirtualProcessor)          \
++    X(WHvDeleteVirtualProcessor)          \
++    X(WHvRunVirtualProcessor)             \
++    X(WHvCancelRunVirtualProcessor)       \
++    X(WHvGetVirtualProcessorRegisters)    \
++    X(WHvSetVirtualProcessorRegisters)    \
++    X(WHvRequestInterrupt)
++
++typedef struct RSApi {
++#define RS_DECLARE(name) __typeof__(&name) name;
++    RS_API(RS_DECLARE)
++#undef RS_DECLARE
++} RSApi;
++
++#define RS_TABLES 0x1000
++#define RS_BOOT   0x8000
++#define RS_SHARED 0xc000
++#define RS_IMAGE  0x100000
++#define RS_HEAP   0x1000000
++#define RS_4G     (UINT64_C(1) << 32)
++#define RS_HZ     24000000
++#define RS_MONITOR_SHA256 \
++    "4d8eba897058c2549848413f458d883dfd409c4036273438acdd49e8cdb23598"
++
++typedef struct RSSlot {
++    uint64_t at, length;
++    uint8_t *host;
++    bool readonly, plain, ahead, removed;
++} RSSlot;
++
++typedef struct RSVp {
++    bool dispatching;
++    unsigned retries;
++    uint64_t retry_pc;
++} RSVp;
++
++typedef struct RSPartition {
++    RSApi api;
++    WHV_PARTITION_HANDLE handle;
++    unsigned cpus, created, physical_bits;
++    uint64_t low_base, tsc_hz;
++    uint8_t *low; /* Executable x86 mapping starting at GPA zero. */
++    uint64_t low_size;
++    CRITICAL_SECTION writer, gate;
++    CONDITION_VARIABLE changed;
++    uint64_t running, kicked, epoch, reset_epoch;
++    bool held, stopped;
++    GArray *slots;
++    RSVp vp[MONITOR_MAX_CPUS];
++} RSPartition;
++
++typedef struct RSExit {
++    WHV_RUN_VP_EXIT_CONTEXT ctx;
++    uint64_t epoch;
++} RSExit;
++
++typedef void (*RSBus)(void *opaque, uint64_t arm, uint8_t *data,
++                      unsigned size, bool write);
++
++typedef enum RSRemoval {
++    RS_DELETE, RS_UNDO_AHEAD, RS_BEFORE_DELETE
++} RSRemoval;
++
++bool rs_image_valid(const void *data, size_t size);
++HRESULT rs_capabilities(RSPartition *vm);
++HRESULT rs_create(RSPartition *vm, unsigned cpus, unsigned pa_bits,
++                  const WHV_X64_CPUID_RESULT *power);
++HRESULT rs_reset(RSPartition *vm);
++HRESULT rs_destroy(RSPartition *vm);
++HRESULT rs_kick(RSPartition *vm, unsigned id);
++HRESULT rs_stop(RSPartition *vm);
++HRESULT rs_run(RSPartition *vm, unsigned id, RSExit *out);
++HRESULT rs_freeze(RSPartition *vm);
++void rs_thaw(RSPartition *vm);
++HRESULT rs_map(RSPartition *vm, RSSlot slot);
++HRESULT rs_unmap(RSPartition *vm, uint64_t at, uint64_t size, RSRemoval how);
++HRESULT rs_handle(RSPartition *vm, unsigned id, const RSExit *out,
++                  RSBus bus, void *opaque, uint32_t *call);
++HRESULT rs_interrupt(RSPartition *vm, unsigned id);
++void rs_tables(void *low);
++void rs_boot_info(const RSPartition *vm, MonitorBoot *boot, uint64_t size,
++                  uint64_t image_size);
++void rs_plain(RSPartition *vm, MonitorShared *shared, MonitorSpan firmware);
++#endif
 diff --git a/hw/display/reims-graphics-pci.c b/hw/display/reims-graphics-pci.c
-index 3556319e..1a865196 100644
+index a52dc3cb..d0bd5225 100644
 --- a/hw/display/reims-graphics-pci.c
 +++ b/hw/display/reims-graphics-pci.c
-@@ -2065,6 +2065,21 @@ static void reims_graphics_stop_request_set(Object *obj, Visitor *v,
+@@ -2445,6 +2445,21 @@ static void reims_graphics_stop_request_set(Object *obj, Visitor *v,
      }
  }
  
@@ -24,7 +1667,7 @@ index 3556319e..1a865196 100644
  /* ------ Initialisation and startup ------ */
  
  /* ------ The consoles: what each display shows, read back ------ */
-@@ -3294,6 +3309,9 @@ static void reims_graphics_pci_class_init(ObjectClass *klass, const void *data)
+@@ -4036,6 +4051,9 @@ static void reims_graphics_pci_class_init(ObjectClass *klass, const void *data)
      object_class_property_add(klass, "x-stop-request", "bool",
                                &bool_type_info, NULL,
                                reims_graphics_stop_request_set, NULL, NULL);
@@ -35,10 +1678,10 @@ index 3556319e..1a865196 100644
      pci->vendor_id = RVG_GRAPHICS_PCI_VENDOR_ID;
      pci->device_id = RVG_GRAPHICS_PCI_DEVICE_ID;
 diff --git a/hw/input/hid.c b/hw/input/hid.c
-index 0f288275..29057fd8 100644
+index ea4f6141..0774d5d0 100644
 --- a/hw/input/hid.c
 +++ b/hw/input/hid.c
-@@ -221,6 +221,20 @@ static void hid_pointer_sync(DeviceState *dev)
+@@ -268,6 +268,20 @@ static void hid_pointer_sync(DeviceState *dev)
      }
  }
  
@@ -56,12 +1699,12 @@ index 0f288275..29057fd8 100644
 +    return true;
 +}
 +
- static void hid_keyboard_event(DeviceState *dev, QemuConsole *src,
-                                QemuInputEvent *evt)
- {
-@@ -228,6 +242,10 @@ static void hid_keyboard_event(DeviceState *dev, QemuConsole *src,
-     int scancodes[3], i, count;
+ /*
+  * A full queue drops a key, and every key after it until the guest has read
+  * the queue empty, which then gets the keys as they are, from
+@@ -282,6 +296,10 @@ static void hid_keyboard_event(DeviceState *dev, QemuConsole *src,
      int slot;
+     uint8_t usage;
  
 +    if (media_keys &&
 +        media_keys(media_keys_opaque, evt->key.key, evt->key.down)) {
@@ -69,9 +1712,9 @@ index 0f288275..29057fd8 100644
 +    }
      count = qemu_input_linux_to_scancode(evt->key.key, evt->key.down,
                                           scancodes);
-     if (hs->n + count > QUEUE_LENGTH) {
+     /* As hid_keyboard_process_keycode() reads them, 0xe0 or 0xe1 first. */
 diff --git a/hw/usb/Kconfig b/hw/usb/Kconfig
-index afe8352f..f0db3d7a 100644
+index 7719900d..4aa7ad57 100644
 --- a/hw/usb/Kconfig
 +++ b/hw/usb/Kconfig
 @@ -77,6 +77,11 @@ config USB_TABLET_VMAPPLE
@@ -816,7 +2459,7 @@ index 00000000..73f944eb
 +
 +type_init(trackpad_register_types)
 diff --git a/hw/usb/meson.build b/hw/usb/meson.build
-index 35c38370..01f3e136 100644
+index 0630a22f..bfe893f7 100644
 --- a/hw/usb/meson.build
 +++ b/hw/usb/meson.build
 @@ -39,6 +39,13 @@ system_ss.add(when: 'CONFIG_USB_HUB', if_true: files('dev-hub.c'))
@@ -2016,10 +3659,10 @@ index 00000000..b41aed49
 +
 +#endif
 diff --git a/include/hw/input/hid.h b/include/hw/input/hid.h
-index 6a9d7bf4..b5ae01a4 100644
+index 5427829f..61fffc36 100644
 --- a/include/hw/input/hid.h
 +++ b/include/hw/input/hid.h
-@@ -59,6 +59,19 @@ int hid_pointer_poll(HIDState *hs, uint8_t *buf, int len);
+@@ -69,6 +69,19 @@ int hid_pointer_poll(HIDState *hs, uint8_t *buf, int len);
  int hid_keyboard_poll(HIDState *hs, uint8_t *buf, int len);
  int hid_keyboard_write(HIDState *hs, uint8_t *buf, int len);
  
@@ -2039,3 +3682,15 @@ index 6a9d7bf4..b5ae01a4 100644
  extern const VMStateDescription vmstate_hid_keyboard_device;
  
  #define VMSTATE_HID_KEYBOARD_DEVICE(_field, _state) {                \
+diff --git a/meson.build b/meson.build
+index 2be6b9a170..18e1b65921 100644
+--- a/meson.build
++++ b/meson.build
+@@ -936,5 +936,6 @@ if get_option('nitro').allowed() and host_os == 'linux'
+ endif
+
+-if get_option('rootstock').allowed() and host_os == 'linux' and cpu == 'x86_64'
++if get_option('rootstock').allowed() and cpu == 'x86_64' and (host_os == 'linux' or
++    (host_os == 'windows' and cc.has_header('winhvplatform.h', required: get_option('rootstock'))))
+   accelerators += 'CONFIG_ROOTSTOCK'
+ endif

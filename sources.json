@@ -2,22 +2,29 @@
   {
     "name": "reims-vgpu",
     "url": "https://github.com/steelbrain/reims-vgpu",
-    "base": "abc5591f05303feed659d4236edfdef15c03aec7",
+    "base": "f7e2984370f1f2595ec814dd5bd2d20c66fdafa0",
     "patch": "manager/patches/window.patch",
-    "sha256": "48e9b43603f57fa5b36a27657b84da160e705f4c0b128c75f756eefb099dff13"
+    "sha256": "1039649cb4c9c13708469d34d6a9fb91aed1c306a73624a2d7da57b7123faa79"
   },
   {
     "name": "reims-vgpu/vendor/qemu",
     "url": "https://github.com/steelbrain/qemu-reims-vgpu",
-    "base": "cb715e98d789477d58aaf8c825466f86ceaa88ab",
+    "base": "b06103f9f8ed1250d5eaa433aafc8105b41b889a",
     "patch": "manager/patches/qemu.patch",
-    "sha256": "36bee5b65f147e68dd0c0e147fab5747a4b390beccd652247f9f073b4540be43"
+    "sha256": "80603d4fc54a48b17982794ce3e4538e887ef8fe42792eb37c75cf54d8a0067b"
   },
   {
     "name": "reims-util",
     "url": "https://github.com/steelbrain/reims-util",
-    "base": "92ec95fa5cb351613c4505627c5076e0163a9884",
+    "base": "09b5153b8d358d58bf289a4e460ce1a48685c07d",
     "patch": "manager/patches/util.patch",
     "sha256": "bf866209cefec4fe53354fe157a1a29a92c491ab70f3240ffd8138022796ea40"
+  },
+  {
+    "name": "rootstock",
+    "url": "https://github.com/steelbrain/rootstock",
+    "base": "46b201a8973647664bc59e982bb87296061c90e7",
+    "patch": "manager/patches/rootstock.patch",
+    "sha256": "52b547d09fe611514181a01225ed3c3a5cc6c0748a0d09f8e97a8f3050718c5a"
   }
 ]

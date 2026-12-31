@@ -24,7 +24,9 @@ public static class ShortcutIcons
     public static IEnumerable<string> Known()
     {
         yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Weims Manager", "Weims Manager.lnk");
+        yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Weims Manager Preview", "Weims Manager Preview.lnk");
         yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Weims Manager.lnk");
+        yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Weims Manager Preview.lnk");
         var pins = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar");
         string[] pinned = [];
         try { if (Directory.Exists(pins)) pinned = Directory.GetFiles(pins, "*.lnk"); }

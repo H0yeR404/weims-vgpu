@@ -1,5 +1,372 @@
 # Validation scope
 
+## Weims Manager 2.0.0-preview.1 on Windows x64, 2026-12-31
+
+The Preview booted installed copies of macOS 27.2.1 (26B131) and
+macOS 26.7.2 (25G332) with separate profiles and fresh qcow2 overlays.
+Builds, tests and guests used a 16-thread CPU affinity mask. Each start
+was confirmed separately and the user controlled Manager and the guest
+permission prompts. All three runs ended with a guest shutdown, QEMU and
+Broker exit code 0, and no qcow2 errors, leaks or corruption.
+
+| Guest | Configuration | Result |
+| --- | --- | --- |
+| ARM01 | vmapple, 4 vCPUs, 8 GiB, Rootstock 0.1.0-beta.2 | Full desktop test using the corrected ARM64 installation disc inserted during the same boot |
+| ARM02 | Same runtime, separate fresh overlay | Corrected Manager opened entirely on screen. The bundled 0.5.0 installer paired on the first attempt, mounted both shares and detached its installation media |
+| Intel01 | q35, OpenCore, WHPX, 12 vCPUs, 32 GiB | Full desktop test with the existing signed Intel 0.4.1 media. Updating the boot files on the test copy preserved the Mac model identity |
+
+Both full runs verified SLIRP, the pinned Broker pairing, read-only and
+writable SMB shares, a 4 MiB round trip, Unicode text and 512 KiB files
+in each clipboard direction, and a 1 MiB write to a simulated USB device
+over usb-redir. File checks used SHA-256. The guest ejected the USB device
+before detach. The user checked pointer release, system and media keys,
+and trackpad gestures. The guest detected sound devices. CPU, memory, GPU
+and presentation counters were readable through the packaged monitor.
+
+Metal 3 clear, render and compute each produced the expected 64 × 64
+pixel buffer. Metal translation reported precision differences for some
+operations. Concurrent Windows memory import tests on the RTX 4090 Laptop
+GPU also reproduced lost writes at page starts. Keeping the import alive
+avoided the failure in the controls. The existing safeguards remain in
+place. First imports and waiting for other writers remain risk areas.
+
+On ARM01 at 2384 × 1306, two plain left-button Finder title-bar drags to
+both edges averaged 52.67 and 54.58 visible movements per second over 12
+and 24 seconds. Rolling one-second minima were 49 and 51. Some individual
+gaps exceeded 33.3 ms. We counted a movement only when the title-bar
+buttons moved by at least two pixels. The presentation counter includes
+cursor updates. Resizing and moving a file within a test share also worked.
+
+The final portable archive matched both the ARM02 and Intel01 copies,
+including all 453 portable entries and 1050 runtime entries. Offline tests
+covered version selection, monitor mismatch and TCG fallback. This run
+did not perform a fresh OS restore, boot the older Intel versions, install
+drivers, attach real media, force a stop, change time zones, measure audio
+quality, run the installer or apply a real update.
+
+## Integrated Guest Tools on ARM64, 2026-12-31
+
+On a fresh overlay of an installed macOS 27.2.1 guest, the Windows CLI
+sent the [ARM64 package](arm64.md#guest-tools-on-macos-27) on a read-only
+Files disc. Finder copied the ZIP and the disc was ejected and detached.
+The user granted Accessibility to Weims Guest Tools. The menu reported an
+active tap after enabling it and again after quitting and reopening the app.
+An in-volume ZIP move and return, and a resize from 1436 to 1376 pixels
+and back, worked with the feature enabled.
+
+The same Rootstock guest ran with Reims graphics, 4 vCPUs and 8 GiB on
+a 16-thread host affinity mask. At 1920 × 1080, a visible movement required
+a change of at least two pixels between captured frames of the Finder title
+bar. Timed drags used the left button alone. The minimum uses a rolling second.
+
+| State | Seconds | Visible moves/s | Minimum | Longest gap |
+| --- | ---: | ---: | ---: | ---: |
+| Off, two control paths | 20 | 49.4 | 40 | 53.1 ms |
+| On, same paths | 20 | 48.3 | 25 | 134.6 ms |
+| On after reopening, four runs | 71 | 52.3 | 42 | 53.1 ms |
+
+The slowest second occurred away from both alignment lines and overlapped
+a 123.9 ms gap between captures. The control did not reproduce the long
+stall seen on December 30. This run verifies integration. It cannot establish
+a speedup or a guaranteed 30 FPS minimum.
+
+Offline checks covered the localized Manager button, CLI guards, the installer
+and rollback, 15 geometry cases and 124 simulated mouse events. Both Intel
+payloads matched their original SHA-256 values. The Intel code compiled for
+x86_64. No Intel VM, live Manager click, new login, physical mouse or
+third-party title bar was tested in this run.
+
+## Optional window drag helper, macOS 27, 2026-12-30
+
+[Weims Window Drag](../guest-tools/WindowDrag/usage.md) ran in one
+account on the same ARM64 guest with Rootstock and Metal. The Windows
+lab cross-compiled the helper, verified the unsigned payload and used
+local signing in the guest. All 15 geometry checks passed. A harness
+sent 94 simulated events through the second revision of the callback.
+The macOS SDK build script was syntax-checked only.
+
+At 1920 × 1080 the same 12-second Finder drag improved from 26 to 50
+visible movements in the worst rolling second. The longest interval
+fell from 475.0 to 37.5 ms. Across 6 unmodified left-button runs
+(76 seconds), the average was 53.8 movements per second and the
+rolling minimum was 42. Each recorded movement required a change of
+at least two pixels in the captured title strip. Tests included starts
+at the alignment point, both screen edges, and a faster pass.
+
+A same-volume file move, an Option copy and an edge resize passed
+without a helper position change. The user LaunchAgent started a fresh
+process without tracing. The final 36 seconds used that process.
+Both temporary media were detached. No restart, new login, physical
+mouse test or third-party title bar test was performed.
+
+## Finder drag near the desktop edge, Windows x64, 2026-12-30
+
+The same Manager guest stayed on Rootstock and Metal. A window capture
+sampled the guest cursor and Finder's title bar in the same frames. During
+the longest pause, the left edge held at x = 60 for 931 ms while the cursor
+changed position 48 times. The right edge also paused 60 pixels from the
+opposite side. Disabling the four tiling and margin options did not clear
+this behavior. The controlled runs point to guest window alignment.
+
+Holding Option while dragging, then releasing it 210 ms before the mouse
+button, let the window cross both positions. Four runs totaling 164 seconds
+had a minimum of 47 visible position changes in any full second and a
+maximum interval of 56.3 ms. The closest pass reached two pixels from the
+left and eight from the right. These are guest input tests with an explicit
+modifier. Plain drags still stick.
+
+With the original settings, releasing the mouse first caused a half-screen
+tile in one attempt. The test restored the four settings and original window
+geometry. It left the guest running. No product input mapping changed.
+The run did not cover physical input, other applications or other resolutions.
+
+## Route B Manager boot on Windows x64, 2026-12-30
+
+The [opt-in Manager runtime](reproduce.md#rootstock-manager-lab-on-windows-x64)
+booted macOS 27.2.1 (26B131) once from a fresh qcow2 overlay on a verified
+private raw copy. The Manager started the controller, which selected
+Rootstock 0.1.0-beta.2 automatically. The QEMU arguments, QMP accelerator
+object and running VM list agreed. The first login image was captured
+23.9 seconds after QEMU process creation. The user logged in.
+
+The guest ran with four vCPUs and 8 GiB of RAM. The process tree used
+affinity mask `0xff00ff00`. Reims translated Metal work to Vulkan on an
+RTX 4090 Laptop GPU. Completed pipelines increased from 60 at the boot
+check to 566 at handoff. The run recorded no device loss or failed disk I/O.
+
+At 1920 × 1080, seven centered Finder drags had a median guest present rate
+of 54.3 FPS. Tracking title bar displacement independently gave 52.8 and
+53.3 visible changes per second over 44 and 36 seconds. The lowest one-second
+counts were 47 and 51. A separate drag near the screen edge fell to eight
+changes in one second. The title bar stayed in place for 869 ms. Changing
+only window position reproduced a displacement shortfall. The follow-up
+above measured both positions. This run left the guest running. It did not test
+Intel guests, arbitrary Metal applications or concurrent writes to imported
+GPU pages.
+
+## Route B Manager lab on Windows x64, 2026-12-30
+
+The [opt-in Manager runtime](reproduce.md#rootstock-manager-lab-on-windows-x64)
+selected Rootstock for a macOS 27.2.1 test volume under a qcow2 overlay.
+The previous controller selected TCG on the same chain. The tests used
+synthetic GPT and APFS images. They ran the built Manager core's start guard
+and changed the controller verb to `command` before executing it. This prints
+the QEMU arguments without starting a guest.
+
+All 20 disk cases matched the expected selection. A macOS 27 update over 26
+selected Rootstock. The reverse selected TCG. All seven runtime checks
+passed, including refusal of a monitor with the right ABI and wrong digest.
+Every plan retained the Reims graphics device. The three ARM64e driver
+executables matched the earlier direct QEMU boot. Intel QEMU, its capability
+list and its WHPX and TCG accelerator list stayed unchanged.
+
+The run passed 415 selected controller tests, 259 core, 344 broker, 151 USB,
+167 WPF and 35 ARM64 WPF checks. These counts overlap the older runs below.
+Simulated process arguments tested the running accelerator label. That
+offline run did not boot through Manager, exercise live Metal rendering
+or start an Intel guest.
+
+## Route B phase 2 on Windows x64, 2026-12-30
+
+The experimental ARM64 build lists Rootstock and TCG. It defaults to TCG and
+ships no monitor. Intel lists WHPX and TCG. The two builds expose the same
+devices, machine types and graphics properties as the phase 1 runtime. All
+five Intel WHPX objects have identical code, read-only data and relocations
+after normalizing the source paths embedded by the compiler.
+
+| Offline coverage | Passed |
+| --- | ---: |
+| Weims core, broker, USB, updates, UI, trackpad, handoff and runtime ZIP | 1,538 |
+| Reims graphics, windows, video, protocol and C interfaces | 4,347 |
+| Selected controller, restore and utility checks | 409 + 209 + 88 |
+| Rootstock host tests and monitor models | 844 + 324 |
+| QEMU helpers, mixed C/Rust tests, Windows backend and Python guards | 14 + 10 + 19 + 6 |
+
+The 7,808 checks count each passing case once. The four controller fixtures
+in the [offline lab](reproduce.md#rootstock-offline-lab-on-windows-x64) and
+three longer runs of the page models are included in their parent suites.
+The Windows tests inject WHP calls. They cover cancellation without an
+acknowledgement, a MOV racing a kick, stale exits after reset, rollback of
+split mappings and device reentry. A controller fixture removes the monitor
+after a successful probe and verifies TCG selection on the next check.
+No WHP partition, VM or installer ran. Driver imports under
+concurrent writes, actual exit latency, guest graphics and performance
+remain unverified.
+
+## Route B phase 1 on Windows x64, 2026-12-30
+
+The experimental worktree follows Reims `f7e2984`, its QEMU submodule
+`b06103f`, reims-util `09b5153` and standalone Rootstock `46b201a`.
+The controller probes Windows x64. QEMU's build still requires Linux for
+Rootstock. The staged ARM64 executable lists only TCG. Intel lists WHPX and
+TCG. The local b4 bundle contains neither the monitor nor its WHP host.
+No VM or hypervisor partition was started.
+
+| Offline coverage | Passed |
+| --- | ---: |
+| Weims core, broker, USB, updates | 256 + 344 + 151 + 43 |
+| WPF, ARM64 WPF, update handoff, trackpad, setup | 167 + 26 + 9 + 532 + 10 |
+| Reims window, graphics protocol and C interfaces | 837 |
+| Reims core, Vulkan and video | 1,955 + 889 + 666 |
+| Selected controller tests, restore and util | 408 + 209 + 88 |
+| Rootstock host tests and monitor models | 844 + 324 |
+| QEMU host helpers, cross-language fixtures and Python guards | 14 + 9 + 6 |
+
+These 7,787 checks exclude skipped tests and repeated runs. The host count
+includes four assertions run in the debug profile. The controller count
+includes the three fixtures called by the [offline lab](reproduce.md).
+The long monitor suite ran separately against the same source and image.
+The tests used temporary profiles, simulated processes, local sockets and
+offscreen or isolated desktop fixtures. The VM integration project compiled
+only. The Inno Setup installer was built and left unexecuted.
+
+A Windows AF_UNIX peer sent a delayed QMP `SHUTDOWN` with reason `guest-reset`
+then closed. The unmodified first-boot wait saw 0 of 80 events at 50 ms
+polls and 0 of 5 at 2 s. Reading events between polls saw all 85.
+Neither implementation inferred a reset from a silent close. A separate test
+covers normal shutdown. Two engine regressions first reproduced an invalid
+selection after a missing macOS probe or a failed listing with partial output.
+Both now select TCG. Explicit support and explicit rejection were also checked.
+
+All 141 runtime paths, 11 declared capabilities, 41 Intel and 114 ARM machine
+names, and 414 Intel and 374 ARM device names from the previous 2.0 test build
+were present. Both graphics devices gained `snapshot-channels`. All 15 Intel
+and 7 ARM64e driver executables matched their manifests and the controller's
+embedded bytes. Reassembly matched every staged file. The local runtime ZIP,
+portable ZIP and setup checks were independent of the public runtime catalog.
+
+The standalone WHP consumer linked 13 platform imports. Only its PE import
+table was inspected. The lab compared 32 CPU affinities, 31 secondary startup
+records, interrupt delivery and 120 MMIO transfers with an in-memory bus.
+It used the optional Stela BAR client without the Stela CPU engine.
+The controller-pinned beta.2 header matches QEMU exactly. The newer standalone
+monitor adds capabilities at ABI 8 and was kept separate.
+
+This build has no guest measurements. A fresh restore, a real reboot, guest
+Metal, input, USB, audio, suspend and sustained frame rates still need VM
+validation. Earlier desktop measurements below belong to earlier builds.
+
+## ARM64 desktop on Windows x64, 2026-12-29
+
+After the user completed Setup Assistant, the existing macOS 27.2.1 guest
+remained on the same boot. All desktop checks used the secondary display.
+The guest reported arm64 and Metal 3. Metal buffer fills at 4 KiB and 1 MiB,
+an explicit render-pass clear, Core Image inversion, MPS blur and two custom
+compute grids passed readback checks. A JavaScript for Automation call that
+passed threadgroup sizes as objects left the texture unchanged despite a
+completed command buffer. Passing native MTLSize values via NSInvocation
+produced the expected 4096 pixels. The 4 MiB file comparison, RTF round trip
+and JPEG conversion with resize passed.
+
+Three scripted Finder drags delivered 9.0, 9.7 and 8.9 guest presents/s.
+Median intervals were 109.7, 101.2 and 104.4 ms. The Reims pacing samples
+reported 1.0 ms of median GPU work per frame, 1% GPU busy and 380–384% CPU
+across four TCG threads. Host window presents include cursor redraws and
+exceeded 62/s. Four Finder View menu clicks took 2.57–3.52 seconds until
+the first observed menu pixels, including command and capture overhead.
+There was no matching Intel benchmark or long-duration application test.
+
+Reims file transfer exposed a port issue. Files worked on virtual port 3.
+OUTBOX behind the automatically created hub at 4.1 had address zero and
+no I/O. After ejecting Files, attaching the same OUTBOX image directly on
+port 3 allowed a report transfer with matching SHA-256 on both sides.
+The temporary devices were removed. Physical USB, external networking,
+audio playback and shutdown were outside this test.
+
+## ARM64 restore and first boot on Windows x64, 2026-12-29
+
+With the same 2.0 preview as the Intel follow-up, the CLI restored the local
+macOS 27.2.1 (26B131) IPSW in 158 seconds. The test used a new profile, a
+standalone 128 GiB sparse raw disk, 4 emulated vCPUs, 8 GiB, Ambrosia 0.1.6
+and Reims graphics. The host obtained tickets from Apple. Guest networking
+was disabled. The main display showed the VM on both starts.
+
+The automatic transition between boots failed. QEMU logged one `guest-reset`
+request about 203 seconds into the first boot. The controller reported an
+EOF without a shutdown reason and exited with code 1. Offline APFS inspection
+found Data in the System volume group and no outstanding EACS request in
+Preboot. The auxiliary storage passed the first-boot readiness check and did
+not request recovery. Starting the **same** VM again let the controller finish
+first boot, remove both pending markers and return 0. No second restore was
+needed.
+
+The second QEMU process started at 15:41:37. At 15:49:34 the guest display
+showed Setup Assistant's language selection page. The 7 min 57 s interval
+ends at the first positive sample. Several earlier frames were black while
+disk I/O continued. QMP reported no failed disk reads, writes or flushes
+in the last sample. The VM was left running for the user. Account setup,
+desktop login, Metal workloads, shutdown and later cold starts were not tested.
+
+A Windows AF_UNIX test paired the controller's polling loop with a mock
+server that sent `SHUTDOWN` between console polls and closed the socket.
+At a 50 ms interval the original loop read 0 of 20 events. Waiting for events
+until the next poll read 20 of 20. A single pair at the normal 2 s interval
+gave the same result. Closing without an event never counted as a reset.
+This change was tested in the harness only. Automatic restart remains open.
+
+## Intel compatibility follow-up, 2026-12-29
+
+One macOS 26.7.2 (25G332) test boot on WHPX used a fresh overlay, 12 vCPUs,
+32 GiB, Guest Tools 0.4.1 and the rebuilt 2.0 preview. The disposable launcher's
+`-action reboot=shutdown,shutdown=poweroff` was limited to this test. The shipped
+launcher still allows a guest to restart normally.
+
+- The preceding run's firmware and crash report recorded a type 14 kernel fault
+  during shutdown, with `heap` as the current process. QEMU logged a guest reset.
+  The running process name alone does not establish the cause of the fault.
+- Manager and CLI now use the upstream timed QMP key sequence on QEMU 11.2 and
+  later. After login and the same graphics, file and USB checks, one CLI shutdown
+  produced QMP `SHUTDOWN` with reason `guest-shutdown` in 10.16 seconds. There was
+  one firmware boot, no reset and no new firmware panic. This single run cannot
+  establish whether the key timing affected the earlier crash.
+- With nested virtualization disabled, the old stock profile with an extra VMX
+  request generated 12 CPU warnings instead of 192. All 12 concern ARAT.
+  The stored CPU string was unchanged. Time from the CLI launch to window open
+  changed from 22.69 s to 3.05 s. The different monitors and two individual
+  runs limit the comparison.
+- Windows and macOS both reported a 1920 × 1080 client area on the main screen.
+  A Metal fill and readback of 4096 bytes, a 4 MiB shared-folder round trip with
+  matching hashes, write denial on a read-only share and attachment, reading and
+  removal of a read-only virtual USB disk passed. Audio playback and physical USB
+  were outside this test. The two-file disk chain and qcow2 check passed after exit.
+- A separate SDL window test on a non-interactive Windows desktop used the
+  same window constructor without booting a VM. On the 150% screen the old
+  policy produced a 2560 × 1440 client for 1920 × 1080. The new policy produced
+  1920 × 1080 at both 100% and 150%. A 3840 × 2160 request shrank to 2528 × 1426
+  with the full frame inside the 150% screen's work area.
+- Offline checks passed for Core (256), Broker (344), USB (151), updates (43)
+  and the window library (357, including 12 sizing checks). One external touchpad
+  check was ignored. The runtime's 141 files matched the build. All 451
+  entries of the local portable ZIP passed CRC verification.
+
+## Manager 2.0.0-preview.1 migration build, 2026-12-29
+
+Built from the 1.5.0 release in an independent worktree. The Windows runtime uses
+Reims `ac013a219`, its QEMU `683ece2c4` and reims-util `03cc8f5d2`.
+Each patch was replayed against its own base in a temporary Git index. The files matched
+the inputs to the build. The two QEMU 11.2.0 targets listed the Reims graphics device.
+The Intel build reported q35 and WHPX. The ARM64 build reported vmapple and TCG.
+The OpenCore guest driver manifest matched the hashes of all 15 packaged bundles.
+Only the original three graphics bundles are selected for Intel VMs.
+
+Offline checks passed with the project SDK and isolated profiles:
+
+- 247 Core, 344 Broker, 151 USB, 43 update and 9 mocked handoff checks.
+- 167 WPF checks on a separate desktop and 26 ARM64 control checks.
+- 532 Windows trackpad checks, 8 C harness tests and 3 ABI export tests.
+- 355 window tests using one process per test. The external touchpad test remained ignored.
+  A shared process left video and window state behind and failed even with one test thread.
+- The prior 1.5.0-local.1 archive passed eight setup checks. The bundled 2.0 preview
+  passed nine, including an empty, isolated ARM64 registry and accelerator discovery.
+  All 141 runtime files matched the final build by SHA-256. The portable ZIP passed
+  CRC verification for all 451 entries. The 86 bundled DLLs matched 66 CLANG64 packages.
+  Only the local output contains the preview catalog. The tracked download catalog
+  still names the published 1.5.0 runtime.
+
+This earlier migration pass was offline. See the Intel and ARM64 follow-ups above for guest results.
+Windows ARM64 uses a separate controller and registry. It does not provide the Intel guest's
+audio, Weims USB workflow or Guest Tools integration. See [ARM64](arm64.md).
+
 ## Manager 1.5.0 release build, 2026-12-21
 
 The release build uses the GitHub catalog for runtime 1.5.0. The runtime ZIP matched the local build's executables, firmware and libraries. The source archive passed its ZIP integrity check and contained the 58 dependency archives named in the manifest with matching SHA-256 hashes.

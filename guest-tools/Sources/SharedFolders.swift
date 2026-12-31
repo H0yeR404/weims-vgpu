@@ -355,7 +355,7 @@ final class SharedFolders {
 
     /// Added to the reason a folder could not be mounted, shown in Manager and in the menu, while this Mac's own
     /// File Sharing is off.
-    static let fileSharingHint = L("“System Settings → General → Sharing → File Sharing” is off.", "“系统设置 → 通用 → 共享 → 文件共享”没开。")
+    static let fileSharingHint = L("“System Settings → General → Sharing → File Sharing” is off.", "“系统设置 → 通用 → 共享 → 文件共享”没开。", "「システム設定」→「一般」→「共有」→「ファイル共有」がオフです。")
 
     /// Whether this Mac serves files over SMB itself (System Settings → General → Sharing → File Sharing): launchd
     /// then listens on port 445 of the loopback. The connection is closed at once, before anything is sent.

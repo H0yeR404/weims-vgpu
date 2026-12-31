@@ -13,7 +13,15 @@ $now = [DateTime]::Now
 Set-Content ($jobFile+'.commit') 'install'
 $global:weimsTestManager=[pscustomobject]@{StartTime=$now;HasExited=$false}
 $global:weimsTestManager | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value {param($timeout) return $true}
-function Get-Process { param($Id,$Name,$ErrorAction) if ($Id) {return $global:weimsTestManager} }
+function Get-Process {
+    param($Id,$Name,$ErrorAction)
+    if ($Id) { return $global:weimsTestManager }
+    if ($Name -contains 'qemu-system-x86_64' -and $Name -contains 'qemu-system-aarch64') { $global:weimsTestBoth = $true }
+    if ($Name -contains 'Weims.Broker') {
+        $global:weimsTestOtherBroker = $true
+        return [pscustomobject]@{Path=(Join-Path $OutputDirectory 'stable/Weims.Broker.exe')}
+    }
+}
 function Start-Process {
  param($FilePath,$ArgumentList,[switch]$PassThru,[switch]$Wait)
  $global:weimsTestLaunches.Add(@{file=$FilePath;arguments=$ArgumentList})
@@ -60,4 +68,5 @@ Set-Content ($backJob+'.commit') 'install'
 if ($global:weimsTestLaunches.Count -ne 3 -or $global:weimsTestLaunches[1].file -ne $global:weimsTestUninstaller -or $global:weimsTestLaunches[1].arguments -notlike '*/VERYSILENT*') {throw 'Installer, then the preview uninstaller, then relaunch expected'}
 if ([IO.File]::ReadAllText((Join-Path $OutputDirectory 'update-channel.txt')) -ne 'stable') {throw 'Stable channel not kept after going back from a preview'}
 if ((Get-Content -LiteralPath ($backJob + '.log') -Raw) -notlike '*preview app was uninstalled*') {throw 'Uninstallation of the preview not reported'}
-Write-Output '9 handoff checks passed. Installer and process-launch boundaries were mocked; no software installed.'
+if (!$global:weimsTestBoth -or !$global:weimsTestOtherBroker) {throw 'Missing dual QEMU or foreign broker check'}
+Write-Output '11 handoff checks passed. Installer and process-launch boundaries were mocked; no software installed.'

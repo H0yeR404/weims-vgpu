@@ -6,10 +6,13 @@
    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Form" Margin="4,0,16,0" Width="554" HorizontalAlignment="Left">
     <w:GlassPanel Style="{StaticResource CardBorder}"><StackPanel><TextBlock Text="{DynamicResource S97}" Style="{StaticResource PanelTitle}"/>
      <Label Content="{DynamicResource S98}" Target="{Binding ElementName=VmName}" Margin="0,12,0,0"/><TextBox x:Name="VmName" Text="macOS-Tahoe"/>
+     <Label Content="{DynamicResource IntelVersion}" Target="{Binding ElementName=VersionPicker}"/>
+     <ComboBox x:Name="VersionPicker" DisplayMemberPath="Label" IsEnabled="{Binding IsChecked, ElementName=DownloadRecovery}"/>
      <CheckBox x:Name="DownloadRecovery" IsChecked="True" Content="{DynamicResource S198}" Margin="0,12,0,0"/>
      <Label Content="{DynamicResource S99}" Target="{Binding ElementName=ImagePath}"/><DockPanel><Button DockPanel.Dock="Right" Content="{DynamicResource S80}" Tag="image" Click="Browse" Margin="8,0,0,0"/><TextBox x:Name="ImagePath"/></DockPanel>
      <Label Content="{DynamicResource S100}" Target="{Binding ElementName=ParentPath}"/><DockPanel><Button DockPanel.Dock="Right" Content="{DynamicResource S80}" Tag="folder" Click="Browse" Margin="8,0,0,0"/><TextBox x:Name="ParentPath"/></DockPanel>
      <Label Content="{DynamicResource S101}" Target="{Binding ElementName=DiskSize}"/><TextBox x:Name="DiskSize" Text="200"/>
+     <CheckBox x:Name="Network" IsChecked="True" Content="{DynamicResource ArmNetwork}" Margin="0,12,0,0"/>
      <Label Content="{DynamicResource Mac2}" Target="{Binding ElementName=ModelPicker}"/><ComboBox x:Name="ModelPicker" HorizontalAlignment="Left" MinWidth="280"/><TextBlock Text="{DynamicResource Mac5}" Style="{StaticResource Hint}"/>
     </StackPanel></w:GlassPanel>
     <TextBlock Text="{DynamicResource S199}" Style="{StaticResource Small}" Margin="8,0,0,12"/>

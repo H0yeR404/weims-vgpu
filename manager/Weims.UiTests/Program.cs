@@ -16,7 +16,12 @@ internal static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        if (args is ["--display-contract", var screen]) return DisplayCheck(screen);
         if (args.Contains("--startup")) return StartupCheck(args);
+        if (args.SequenceEqual(["--arm64-contract"])) return Arm64Check();
+        // This harness pumps the Dispatcher instead of calling Application.Run.
+        // Restore WPF's synchronization context for asynchronous selection events.
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
         Text.Chinese = true;
         var output = Path.GetFullPath(args.FirstOrDefault() ?? "ui-evidence"); Directory.CreateDirectory(output);
         var fixture = Path.Combine(output, "fixture"); Directory.CreateDirectory(fixture);
@@ -34,6 +39,17 @@ internal static class Program
             int checks=0;
             void Check(bool ok,string name) { if(!ok)throw new Exception(name); checks++; Console.WriteLine("PASS "+name); }
             Check(w.ActualWidth >= 960, "window loaded at supported size");
+            var repo = Path.Combine(fixture, "checkout");
+            var prefs = Path.Combine(fixture, "repo-prefs");
+            var oldBin = Path.Combine(repo, "build", "weims-runtime");
+            var previewBin = Path.Combine(repo, "build", "preview", "runtime");
+            Check(new MainViewModel(prefs, repo).Engine.RuntimeBin == oldBin, "source setup accepts the earlier Intel layout");
+            Directory.CreateDirectory(previewBin);
+            File.WriteAllText(Path.Combine(previewBin, "weims-runtime.json"), "{}");
+            Check(new MainViewModel(prefs, repo).Engine.RuntimeBin == previewBin, "source checkout selects the dual-architecture build");
+            Directory.CreateDirectory(prefs);
+            JsonFiles.Write(Path.Combine(prefs, "engine.json"), model.Engine);
+            Check(new MainViewModel(prefs, repo).Engine.RuntimeBin == fixture, "existing runtime selection wins over a new build");
             // With no VM imported the overview card says so in its title, shows no state, and keeps the line below.
             var emptyModel = new MainViewModel(Path.Combine(fixture,"empty-preferences"), null);
             emptyModel.Engine.Qemu=model.Engine.Qemu; emptyModel.Engine.RuntimeBin=fixture; emptyModel.Engine.Bios=fixture; emptyModel.Page=0;
@@ -70,11 +86,11 @@ internal static class Program
             var camera=Usb(@"USB\VID_1234&PID_0005\CAM", 5, "Test camera", "usbvideo", "Camera", 0x0e);
             w.ShowUsb([stick, uasDisk, camera], [], false); Pump();
             var rowsU1=w.UsbRows.ToList();
-            var pickers=Descendants(w).OfType<ComboBox>().Where(c=>c.ItemsSource is string[]).ToList();
+            var pickers=Descendants(w).OfType<ComboBox>().Where(c=>c.DataContext is UsbRow).ToList();
             Check(rowsU1.Count==3 && rowsU1[1].State=="" && rowsU1[1].Mode==UsbSessionState.ModeDisk && rowsU1[1].ModeVisibility==Visibility.Collapsed,
                 "U1 a USB 3 UAS disk is offered, with nothing against it, as a disk and with no choice");
             Check(rowsU1[0].ModeVisibility==Visibility.Visible && rowsU1[0].Mode==UsbSessionState.ModeDisk && rowsU1[2].ModeVisibility==Visibility.Collapsed && rowsU1[2].Mode==UsbSessionState.ModeUsb
-                && pickers.Count(c=>c.IsVisible)==1 && pickers.Single(c=>c.IsVisible).Items.Count==2 && (string)pickers.Single(c=>c.IsVisible).Items[0]=="作为磁盘",
+                && pickers.Count(c=>c.IsVisible)==1 && pickers.Single(c=>c.IsVisible).Items.Count==2 && Equals(((ComboBoxItem)pickers.Single(c=>c.IsVisible).Items[0]).Content,"作为磁盘"),
                 "U1 a stick shows the one choice of how it is given, a disk first; a camera is given as itself with no choice");
             pickers.Single(c=>c.IsVisible).SelectedIndex=1; Pump();
             Check(rowsU1[0].Mode==UsbSessionState.ModeUsb, "U1 choosing 'as a USB device' gives the stick as itself");
@@ -475,13 +491,206 @@ internal static class Program
             Check(((CheckBox)englishWizard.FindName("DownloadRecovery")).IsChecked == true, "Apple recovery download enabled by default");
             Check(((CheckBox)englishWizard.FindName("ManualBoot")).IsChecked != true, "manual boot preparation disabled by default");
             Check(Descendants(englishWizard).OfType<Expander>().All(e => !e.IsExpanded), "advanced boot fields collapsed");
-            Check(englishWizard.Title == "Weims · Recovery Setup", "English recovery wizard title");
-            Shot(englishWizard, Path.Combine(output,"en-recovery-wizard.png")); englishWizard.Close(); english.Close();
+            Check(englishWizard.Title == "Weims · Intel recovery", "English recovery wizard title");
+            Shot(englishWizard, Path.Combine(output,"en-recovery-wizard.png")); englishWizard.Close();
+
+            // Capture the same eight pages and both creation paths under every
+            // localization and theme without enumerating host hardware.
+            english.Close();
+            english = new MainWindow(enModel, detectOnLoad: false);
+            if (Environment.GetEnvironmentVariable("WEIMS_TEST_DISPLAY") is { } monitorNumber)
+                Check(WindowPlacement.Place(english, monitorNumber) && !english.ShowActivated, "place Manager before showing it");
+            english.Show(); Pump();
+            language = (ComboBox)english.FindName("LanguagePicker");
+            theme = (System.Windows.Controls.Primitives.Selector)english.FindName("ThemePicker");
+            Check(!WindowPlacement.Place(english, "missing"), "unavailable displays never fall back to the main screen");
+            var intel = enModel.Selected!;
+            intel.SshPortInput = "2222";
+            var armFolder = Directory.CreateDirectory(Path.Combine(fixture, "ARM27")).FullName;
+            var armConfig = Arm64Machines.Project(new Arm64Control.Guest("macOS-27", armFolder, "stopped")
+            {
+                Arm64 = new(4, 8192, Touch("arm27.qcow2"), Path.Combine(armFolder, "qmp.sock"),
+                    true, false, null, true, false, "1920x1080", false)
+            });
+            enModel.Machines.Add(armConfig);
+            enModel.SaveLibrary();
+            Check(!File.ReadAllText(Path.Combine(enModel.DataDirectory, "library.json")).Contains(".weims-arm64")
+                && !File.Exists(armConfig.ConfigPath), "ARM64 and Intel registries stay independent");
+            Touch("qemu-system-aarch64.exe"); Touch("reims-ctl.exe");
+            foreach (var (locale, index) in new[] { ("zh", 0), ("en", 1), ("ja", 2) })
+            foreach (var paint in new[] { "light", "dark" })
+            {
+                language.SelectedIndex = index; theme.SelectedValue = paint; Pump();
+                var stem = $"{locale}-{paint}";
+                foreach (var machine in new[] { intel, armConfig })
+                {
+                    enModel.Selected = machine; Pump();
+                    enModel.CanEdit = true;
+                    Check(((TextBlock)english.FindName("PlatformText")).Text == (machine.IsArm64 ? "Windows · ARM64" : "Windows · WHPX"),
+                        stem + " selected VM determines the platform");
+                    english.ShowUsb([stick, uasDisk, camera], [], false);
+                    Pump();
+                    Check(english.UsbRows.First(x => x.Device.InstanceId == stick.InstanceId).UsbOnly == machine.IsArm64,
+                        stem + " USB modes depend on architecture");
+                    foreach (var id in new[] { "ModelSettings", "RecoverySettings", "IntelBootNote", "IntelRecoveryHelp", "ArmSound" })
+                        Check((((FrameworkElement)english.FindName(id)).Visibility == Visibility.Visible)
+                            == (id == "ArmSound" ? machine.IsArm64 : machine.IsIntel), stem + " " + machine.Architecture + " " + id);
+                    for (int page = 0; page < 8; page++)
+                    {
+                        enModel.Page = page; Pump();
+                        if (page == 3 && machine.IsIntel)
+                        {
+                            var picker = Descendants(english).OfType<ComboBox>().First(box => box.DataContext is UsbRow && box.IsVisible);
+                            var first = (ComboBoxItem)picker.Items[0];
+                            Check(Equals(first.Content, Text.Get("作为磁盘", "As a disk", "ディスクとして")) && picker.SelectedIndex == 0,
+                                stem + " USB mode follows the active language and keeps the selection");
+                        }
+                        var body = Descendants(english).OfType<ScrollViewer>().Where(v => v.IsVisible && v.ActualWidth > 520)
+                            .OrderByDescending(v => v.ActualHeight).FirstOrDefault();
+                        body?.ScrollToTop(); Pump();
+                        Shot(english, Path.Combine(output, $"{stem}-{machine.Architecture}-{page}.png"));
+                        if (body is { ScrollableHeight: > 0 } && page is 0 or 1 or 2 or 3 or 4 or 7)
+                        {
+                            int section = 0;
+                            for (double y = 0; y < body.ScrollableHeight; )
+                            {
+                                y = Math.Min(body.ScrollableHeight, y + body.ViewportHeight * 0.91);
+                                body.ScrollToVerticalOffset(y); Pump();
+                                Shot(english, Path.Combine(output, $"{stem}-{machine.Architecture}-{page}-scroll{++section}.png"));
+                            }
+                            body.ScrollToTop(); Pump();
+                        }
+                    }
+                }
+                var recover = new RecoveryWindow(enModel.Engine, null) { Owner = english };
+                recover.Show(); Pump();
+                var versions = (ComboBox)recover.FindName("VersionPicker");
+                Check(versions.Items.Count == 6 && versions.SelectedIndex == 0, stem + " Intel versions default to Tahoe");
+                Shot(recover, Path.Combine(output, $"{stem}-Intel-wizard.png"));
+                Descendants(recover).OfType<ScrollViewer>().First(v => v.ActualWidth > 520).ScrollToBottom(); Pump();
+                Shot(recover, Path.Combine(output, $"{stem}-Intel-wizard-scroll1.png"));
+                versions.SelectedIndex = 5; Pump();
+                Check(((TextBox)recover.FindName("VmName")).Text == "macOS-BigSur", stem + " version updates default name");
+                ((TextBox)recover.FindName("VmName")).Text = "my-own-name";
+                versions.SelectedIndex = 1; Pump();
+                Check(((TextBox)recover.FindName("VmName")).Text == "my-own-name", stem + " custom name retained");
+                recover.Close();
+                var armWizard = new Arm64Window(fixture, fixture) { Owner = english };
+                armWizard.Show(); Pump();
+                Shot(armWizard, Path.Combine(output, $"{stem}-ARM64-wizard.png"));
+                Descendants(armWizard).OfType<ScrollViewer>().First(v => v.ActualWidth > 520).ScrollToBottom(); Pump();
+                Shot(armWizard, Path.Combine(output, $"{stem}-ARM64-wizard-scroll1.png"));
+                armWizard.Close();
+            }
+            english.Close();
             File.WriteAllText(Path.Combine(output,"result.txt"),$"{checks} WPF UI contract checks passed. Three languages, five appearances, seven pages, minimum window and recovery wizard rendered.");
             Console.WriteLine($"{checks} WPF UI checks passed."); app.Shutdown(); return 0;
         }
         catch(Exception e) { File.WriteAllText(Path.Combine(output,"error.txt"),e.ToString()); Console.Error.WriteLine(e); app.Shutdown(); return 1; }
     }
+    // Construct the real localized dialogs without opening windows or running a controller.
+    static int Arm64Check()
+    {
+        var app = new App { CreateStartupWindow = false, ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.InitializeComponent();
+        string fixture = Path.Combine(Path.GetTempPath(), "weims-arm64-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(fixture);
+        int checks = 0;
+        void Check(bool ok, string name) { if (!ok) throw new Exception(name); checks++; }
+        try
+        {
+            var legacy = new Arm64Window(fixture, fixture);
+            Check(!((Button)legacy.FindName("CreateButton")).IsEnabled, "an Intel-only runtime offers no ARM64 operations");
+            legacy.Close();
+            foreach (string component in new[] { "reims-ctl.exe", "qemu-system-aarch64.exe", "qemu-img.exe", "reims-vgpu-compile.exe" })
+                File.WriteAllText(Path.Combine(fixture, component), "fixture");
+            foreach (var (language, title) in new[] { ("zh-CN", "macOS 27"), ("en", "macOS 27"), ("ja", "macOS 27") })
+            {
+                app.ApplyLanguage(language);
+                var window = new Arm64Window(fixture, fixture);
+                var start = (Button)window.FindName("StartButton");
+                var shutdown = (Button)window.FindName("ShutdownButton");
+                var tools = (Button)window.FindName("ToolsButton");
+                Check(!tools.IsEnabled && !string.IsNullOrWhiteSpace(tools.Content as string), language + " localized ARM64 tools default off");
+                foreach (var suffix in new[] { "Hint", "Confirm", "Send", "Sending", "Sent", "Failed" })
+                    Check(!string.IsNullOrWhiteSpace(window.FindResource("ArmTools" + suffix) as string), language + " ARM64 tools " + suffix);
+                Check(window.Title.Contains(title), language + " ARM64 title");
+                Check(!start.IsEnabled && !shutdown.IsEnabled && ((CheckBox)window.FindName("Network")).IsChecked == true, "no default boot and networking on");
+                var ipsw = (ComboBox)window.FindName("Ipsw");
+                Check(ipsw.IsEditable && ipsw.Text == "latest" && ipsw.Items.Contains("27.2.1"), "IPSW accepts a local path, latest and versions");
+                var idle = new Arm64Control.Guest("alpha", fixture, "stopped");
+                var live = new Arm64Control.Guest("beta", fixture, "running");
+                window.ShowGuests([idle]);
+                Check(start.IsEnabled && !shutdown.IsEnabled, "a stopped VM can be started");
+                window.ShowGuests([idle, live]);
+                Check(!tools.IsEnabled, "a different running VM never enables the selected VM's Guest Tools");
+                Check(!start.IsEnabled && !shutdown.IsEnabled, "another running VM blocks start");
+                window.ShowGuests([idle, live], live.Name);
+                Check(tools.IsEnabled, "Guest Tools are offered for the selected running ARM64 VM");
+                Check(!start.IsEnabled && shutdown.IsEnabled, "only the running selection can shut down");
+                var selection = (TextBlock)window.FindName("Selection");
+                foreach (var (id, label) in new[] { ("rootstock", "Rootstock"), ("tcg", "TCG") })
+                {
+                    window.ShowGuests([live with { Accelerator = id }]);
+                    Check(selection.Text.Contains(label) && shutdown.IsEnabled && !start.IsEnabled,
+                        language + " shows the live ARM64 " + label + " accelerator");
+                }
+                window.ShowGuests([live]);
+                Check(!selection.Text.Contains("Rootstock") && !selection.Text.Contains("TCG"),
+                    "a controller without telemetry does not imply an accelerator");
+                window.ShowGuests([idle with { State = "unreadable" }]);
+                Check(!tools.IsEnabled, "an unreadable ARM64 VM cannot receive the disc");
+                Check(!start.IsEnabled && !shutdown.IsEnabled, "unknown state disables both actions");
+                window.ShowGuests([]);
+                Check(!tools.IsEnabled, "no selection means no Guest Tools transfer");
+                Check(!start.IsEnabled && !shutdown.IsEnabled, "empty list clears all actions");
+                // Hold a fake controller operation open without creating a process or a visible window.
+                var pending = new TaskCompletionSource();
+                var work = typeof(Arm64Window).GetMethod("Work", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+                var operation = (Task)work.Invoke(window, [new Func<Task>(() => pending.Task), "ArmStarting", true])!;
+                bool closed = false;
+                window.Closed += (_, _) => closed = true;
+                window.Close();
+                Check(closed && !operation.IsCompleted, "closing the dialog leaves an active first boot waiting in the background");
+                pending.SetResult();
+                Pump();
+                operation.GetAwaiter().GetResult();
+            }
+            Check(!Directory.Exists(Path.Combine(fixture, "arm64")), "opening the window never creates a profile");
+            Console.WriteLine($"{checks} ARM64 WPF checks passed.");
+            return 0;
+        }
+        catch (Exception e) { Console.Error.WriteLine(e); return 1; }
+        finally { app.Shutdown(); Directory.Delete(fixture, true); }
+    }
+    static int DisplayCheck(string screen)
+    {
+        // Use the apphost with Manager's PerMonitorV2 manifest. A dotnet-hosted
+        // test alone misses the second size change when the destination has a different DPI.
+        var dir = Directory.CreateTempSubdirectory("weims-display-").FullName;
+        var app = new App { CreateStartupWindow = false, ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.InitializeComponent();
+        try
+        {
+            var window = new MainWindow(new MainViewModel(dir, null), detectOnLoad: false);
+            if (!WindowPlacement.Place(window, screen) || window.ShowActivated)
+                throw new Exception("Could not target requested display");
+            window.Show(); Pump();
+            var size = new Size(window.ActualWidth, window.ActualHeight);
+            var top = window.PointToScreen(new Point(0, 0));
+            var end = window.PointToScreen(new Point(size.Width, size.Height));
+            var dpi = VisualTreeHelper.GetDpi(window);
+            Console.WriteLine($"Display {screen}, DPI {dpi.PixelsPerInchX}, logical {size}, physical {top} to {end}");
+            // The fixture desktop has at least 1280 x 840 logical pixels of usable space.
+            if (Math.Abs(size.Width - 1280) > 1 || Math.Abs(size.Height - 840) > 1 ||
+                Math.Abs(end.X - top.X - 1280 * dpi.DpiScaleX) > 2 || Math.Abs(end.Y - top.Y - 840 * dpi.DpiScaleY) > 2)
+                throw new Exception("DPI was applied more than once");
+            window.Close();
+            return 0;
+        }
+        finally { app.Shutdown(); Directory.Delete(dir, true); }
+    }
+
     static int StartupCheck(string[] args)
     {
         var app = new App(); app.InitializeComponent();

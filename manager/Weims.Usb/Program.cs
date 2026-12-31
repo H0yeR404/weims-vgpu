@@ -23,7 +23,9 @@ static class Program
                 case "forward" when Option("--config") is { } config && Option("--device") is { } device && int.TryParse(Option("--port"), out int port) && port >= 0 && port < Weims.Core.UsbPorts.Count:
                     return await new Forwarder(Weims.Core.VmConfig.Load(config), device, port).Run();
                 case "disk" when Option("--config") is { } config && Option("--device") is { } device && int.TryParse(Option("--port"), out int port) && port >= 0 && port < Weims.Core.UsbPorts.Count:
-                    return await new DiskAttach(Weims.Core.VmConfig.Load(config), device, port, args.Contains("--read-only")).Run();
+                    var vm = Weims.Core.VmConfig.Load(config);
+                    if (vm.IsArm64) throw new InvalidOperationException("Physical disk attachment is Intel-only.");
+                    return await new DiskAttach(vm, device, port, args.Contains("--read-only")).Run();
                 case "disk-serve" when Option("--device") is { } device && int.TryParse(Option("--parent"), out int parent):
                     if (!DriverSession.Elevated()) return DriverSession.NotAdministrator;
                     HelperStore.Ensure();

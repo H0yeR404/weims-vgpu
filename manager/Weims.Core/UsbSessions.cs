@@ -156,7 +156,9 @@ public static class UsbSessions
     /// </summary>
     public static int Attach(VmConfig c, HostUsbDevice device, string? mode = null, bool readOnly = false)
     {
-        mode ??= device.DefaultMode;
+        mode ??= c.IsArm64 ? UsbSessionState.ModeUsb : device.DefaultMode;
+        if (c.IsArm64 && mode == UsbSessionState.ModeDisk)
+            throw new InvalidOperationException(Text.Get("物理盘挂载仅支持 Intel 虚拟机。", "Physical disk attachment is Intel-only.", "物理ディスク接続は Intel VM 専用です。"));
         if (mode is not (UsbSessionState.ModeUsb or UsbSessionState.ModeDisk)) throw new ArgumentException("mode");
         if (device.RefusalFor(mode) is { } why) throw new InvalidOperationException(why);
         var active = Active(c);

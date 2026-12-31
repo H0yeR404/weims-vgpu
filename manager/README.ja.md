@@ -1,4 +1,22 @@
-# Weims Manager 1.5.0
+# Weims Manager 2.0.0-preview.1
+
+<a id="preview-start"></a>
+
+## Weims Manager 2.0.0-preview.1 · 復元方法を選ぶ
+
+[Weims Manager 2.0.0-preview.1 · リリースノート](release-2.0.0-preview.1.ja.md) · [ARM64](arm64.md)
+
+ポータブル版をすべて展開し、Weims.Manager.exe の「ランタイム」で同梱コンポーネントを準備します。設定を分ける場合は Manager と CLI に同じ新しい `--data-dir` を指定します。Intel の `state/config.json` を読み込むと元のディスクを使います。事前にバックアップし、同じディスクチェーンを同時に使用しないでください。
+
+**Intel**　「復元 → Intel の復元」で Big Sur 11、Monterey 12、Ventura 13、Sonoma 14、Sequoia 15、Tahoe 26（既定）を選ぶか、手元の `BaseSystem.dmg` または `.img` を指定します。Mac のモデル、OpenCore、復元ディスク、物理ディスクの直接接続は Intel 専用です。選択肢は取得ツールが要求できる版を示します。Apple からの提供状況とインストール結果は版により異なります。
+
+**macOS 27 ARM64**　「IPSW 復元」でバージョン、`latest`、ローカルの `.ipsw` から選び、容量、CPU、メモリ、ネットワークを設定します。オンラインでは数十 GB を取得することがあります。ローカルでも Apple の署名が必要です。復元後にウィザードを閉じ、一覧から起動します。初回は Data ボリューム作成後に自動再起動します。
+
+Intel は q35、WHPX、OpenCore を使用します。ARM64 は vmapple、Ambrosia、Reims のグラフィックスを使用します。対応する macOS 27 ではベースイメージ付き qcow2 を含め Rootstock 0.1.0-beta.2 を自動選択します。WHP が使用不可、モニターの検証失敗、版の不一致の場合は TCG と表示され、低速になり音声も無効です。
+
+**Guest Tools**　ネットワークと連携をオンにし、ログインしてインストールディスクを挿入します。ARM64 0.5.0 と Intel 0.4.1 は別パッケージで、`10.0.2.2` 経由で Broker の TLS 指紋を確認します。共有フォルダー、双方向のテキストとファイルのコピー、送信制限、タイムゾーン設定は共通です。ARM64 ではアクセシビリティの許可後、W メニューからタイトルバーのスナップ回避を有効にできます。
+
+**制限**　ARM64 は Rosetta 2、ハードウェアブレークポイント、ネストした仮想化に対応していません。Windows では GPU に取り込むページを CPU が同時に更新すると書き込みが失われる場合があります。テスト用コピーを使用してください。
 
 > **1.5.0 正式版** · [ダウンロード](https://github.com/H0yeR404/weims-vgpu/releases/tag/v1.5.0) · [リリースノート](release-1.5.0.ja.md)
 
@@ -8,27 +26,27 @@ Windows のタッチパッドで macOS を操作し、メニューバーから�
 
 **時間帯の設定**　**Weims Guest Tools → 時間帯…** で Windows の時間帯を一度だけ取得するか、都市名や UTC オフセットで検索します。**適用**をクリックして認証すると設定が変わります。再ログイン時に再同期されることはありません。
 
-## クイックスタート — Windows · 1.5.0
+## クイックスタート — Windows · 2.0.0-preview.1
 
-> 管理アプリは開発中です。自動準備から Tahoe 復旧画面までを本機で確認しましたが、新規インストールからデスクトップまでの全工程は未検証です。
+> `Weims-Manager-2.0.0-preview.1-win-x64.zip` を展開して Manager を起動します。インストーラー版のインストール先は専用の Weims Manager Preview フォルダーです。
 
 必要環境：Windows 10 2004+/11 x64、BIOS/UEFI の仮想化、**Windows ハイパーバイザー プラットフォーム（WHPX）**、Vulkan 1.3 対応の GPU とドライバー。「Windows の機能の有効化または無効化」で WHPX を有効にして再起動してください。アプリは BIOS や Windows 機能を自動変更しません。配布版には **WSL2、MSYS2、Rust、.NET SDK は不要**です。GitHub、Apple、上流のダウンロードサーバーへの接続が必要です。
 
 > **Windows 10**：1.2.2 までは、Windows 10 で VM が起動せず、ログに `WHPX: Failed to create a virtual processor, hr=80070057` と出ることがありました。ランタイム 1.2.3 以降には上流によるその修正が入っています。Windows 10 のホストが手元になく、こちらでは確認できていません。まだ起動しない場合は、VM のログを添えて issue でお知らせください。
 
-### インストールと VM 作成
+### Intel のインストール
 
 > 既存の VM はディスクと設定を残してランタイムを更新します。以降の作成手順は新規 VM 用です。
 
-1. すべての VM を終了して Manager を閉じ、`Weims-Manager-1.5.0-Setup-x64.exe` を実行するか、`Weims-Manager-1.5.0-win-x64.zip` を展開します。
-2. **Weims Manager → Create VM** で新しい保存先、名前、容量（既定 **200 GiB**）を選びます。Apple からの Tahoe 復旧イメージ自動取得を有効のままにするか、互換性のある `BaseSystem.dmg` / `.img` を選択します。完全な ISO と ARM macOS には対応しません。
+1. `Weims-Manager-2.0.0-preview.1-win-x64.zip` を展開して Manager を起動します。インストーラー版のインストール先は専用の Weims Manager Preview フォルダーです。
+2. 「Intel の復元」で新規フォルダー、名前、バージョンとディスク容量（既定 200 GiB）を選択します。
 3. **Create** を押すと PowerShell、QEMU/Reims、検証付き Apple 復旧イメージの取得、固有のマシン識別情報を持つ OpenCore、OVMF、対応グラフィックスドライバーと ROM の準備、イメージ変換、空ディスク作成を行います。WSL 操作、EFI 編集、ファームウェアのコピー、SMC キー入力は不要です。既存の保存先は上書きしません。スパースディスクの容量は実空き容量の予約ではありません。
 4. 起動し、OpenCore で復旧項目を選びます（非表示の場合は **Space**）。**ディスクユーティリティ → すべてのデバイスを表示**で容量を確認し、**新規の空システムディスクだけ**を **GUID パーティションマップ / APFS** で消去します。復旧ディスクや OpenCore ディスクを消去しないでください。
-5. ディスクユーティリティを閉じ、**macOS Tahoe を再インストール**で新しいボリュームを選びます。ダウンロードと再起動を待ち、進行に応じてインストーラー／システムを選択します。デスクトップに到達したら正常終了し（VM ウィンドウは自動的に閉じます）、復旧イメージの接続を解除し、保存後に再起動します。
+5. ディスクユーティリティを閉じ、**macOS を再インストール**で新しいボリュームを選びます。ダウンロードと再起動を待ち、進行に応じてインストーラー／システムを選択します。デスクトップに到達したら正常終了し（VM ウィンドウは自動的に閉じます）、復旧イメージの接続を解除し、保存後に再起動します。
 
 macOS の解像度は VM のウィンドウに追従します。ウィンドウの端をドラッグすると、画面が新しい大きさを埋めます。ウィンドウは **Display & Input** で設定した起動解像度（**800–4096 × 600–2160**）で開きます。新規 VM は自由なポインター移動が既定で、ポインターはウィンドウを自由に出入りし、Windows のショートカットもそのまま使えます。ただし、ポインターが VM の画面内にある間、Windows キーは Command キーとして macOS に渡されます。オフにすると、ウィンドウ内のクリックでキーボードとポインターがキャプチャされ、**Ctrl+Alt+Win** で解放します。相対的なマウス移動が必要なゲームはこのモードを使います。VM の実行中は、VM のウィンドウで **Ctrl+Alt+Enter** を押すか、Manager の **Full screen / window** を押すと、ウィンドウ表示と全画面を切り替えられます。全画面では、ポインターを画面上端の中央に置くと小さなバーが現れ、最小化とウィンドウ表示への復帰ができます。macOS から音が出ます。クリップボード、ファイルのコピー＆ペースト、共有フォルダーには Guest Tools（後述）が必要です。
 
-macOS は VM を iMac（27 インチ、2020）として、またこのバージョンのランタイムでは MacBook Pro（16 インチ、2019）として扱います。**Create VM** で選び、後から VM を停止した状態で **Hardware & Network → Mac model** で変更できます。機種を変えるとシリアル番号も変わるため、iCloud、iMessage、App Store には新しいデバイスとして見えます。変更の前に macOS で Apple Account からサインアウトし、変更後にサインインし直してください。ディスク、システム UUID、ネットワークアドレスは変わらず、元の機種に戻すと以前のシリアル番号に戻ります。グラフィックスとハードウェアビデオデコードはどちらの機種でも同じように動作します。
+**Intel のみ**　macOS は VM を iMac（27 インチ、2020）として、またこのバージョンのランタイムでは MacBook Pro（16 インチ、2019）として扱います。**Create VM** で選び、後から VM を停止した状態で **Hardware & Network → Mac model** で変更できます。機種を変えるとシリアル番号も変わるため、iCloud、iMessage、App Store には新しいデバイスとして見えます。変更の前に macOS で Apple Account からサインアウトし、変更後にサインインし直してください。ディスク、システム UUID、ネットワークアドレスは変わらず、元の機種に戻すと以前のシリアル番号に戻ります。グラフィックスとハードウェアビデオデコードはどちらの機種でも同じように動作します。
 
 VM の実行中は、**Overview → Live performance** に、この PC のリソースの使用状況が毎秒表示されます。CPU は VM のプロセッサ数に対する割合、GPU はタスク マネージャーで QEMU に表示される値、メモリは QEMU が使用している量、フレームレートは VM のウィンドウが 1 秒間に表示するフレーム数です。フレームレートにはこのバージョンのランタイムが必要で、画面が変わらない間は低くなります。
 
@@ -47,19 +65,21 @@ VM を起動して画面をクリックし、macOS の **システム設定 → 
 アプリのディレクトリで Windows PowerShell を開きます。`create` は同じ構成を自動準備します。`--recovery` を省略すると Apple から取得します。
 
 ```powershell
-.\Weims.Cli.exe create --destination D:\VMs\macOS-Tahoe --disk-gib 200
+.\Weims.Cli.exe create --destination D:\VMs\macOS-Tahoe --macos 26 --disk-gib 200
 .\Weims.Cli.exe start --config D:\VMs\macOS-Tahoe\state\config.json
 .\Weims.Cli.exe status --config D:\VMs\macOS-Tahoe\state\config.json
 .\Weims.Cli.exe shutdown --config D:\VMs\macOS-Tahoe\state\config.json
 .\Weims.Cli.exe shutdown-now --config D:\VMs\macOS-Tahoe\state\config.json
 .\Weims.Cli.exe model --config D:\VMs\macOS-Tahoe\state\config.json --model MacBookPro16,1
+.\Weims.Cli.exe arm64 list
+.\Weims.Cli.exe arm64 status --name Mac27
 ```
 
 `shutdown` は macOS の Apple メニューと同じようにシステム終了を求めるため、未保存の書類があれば先に確認されます。`shutdown-now`、または Manager の **Shut down now** は確認なしですぐに終了し、未保存の内容は失われます。macOS が `shutdown` に応答しないとき（設定アシスタントの途中など）に使ってください。ランタイムを更新した後は、VM の 2 回目の起動から使えます。
 
 既存の VM は実際の `state/config.json` を `start` に渡します。ディスクを作り直さないでください。以前のバージョンで作成した VM は、最初の起動時にブートイメージを作り直し、現在のランタイムのグラフィックスドライバーを入れます。Mac の識別情報は変わらず、元のイメージは `OpenCore.img.previous` として残ります。実行環境がない場合は先に `setup` を実行します。GUI と CLI は同じ設定を使用します。更新時に保持したカスタムフォルダーを優先し、それがなければ既存の `%LOCALAPPDATA%\Weims\Manager-Preview` を再利用します。新規インストールは `%LOCALAPPDATA%\Weims\Manager` を使用します。`--data-dir` で別の設定フォルダーを指定できます。同じディスクを二重起動しないでください。`shutdown` は macOS にすべてのアプリを終了してシステムを終了するよう要求します。未保存の書類がある場合は macOS が先に確認し、ゲストの電源が切れると QEMU は終了します。`stop` は 1.1.0 以前で起動し、終了後も QEMU が残った VM にのみ必要です。
 
-[Weims Manager 1.5.0 · リリースノート](release-1.5.0.ja.md) · Guest Tools 0.4.1
+[Weims Manager 2.0.0-preview.1 · リリースノート](release-2.0.0-preview.1.ja.md) · [ARM64](arm64.md) · Guest Tools 0.4.1 (Intel) / 0.5.0 (ARM64)
 
 ## 外観、言語、ソフトウェア更新
 
@@ -75,7 +95,7 @@ Manager は選択したチャンネルで自動的にも確認します。起動
 
 ## ワンクリック実行環境セットアップ
 
-Manager はジェスチャ対応のランタイム 1.5.0 を GitHub からダウンロードして検証します。初回は**ワンクリックセットアップ**を、以前 Manager でインストールした場合は**今すぐランタイムをアップデート**を選びます。手動で指定したパスは維持され、詳細設定で変更できます。macOS 復元イメージや不足する依存関係の取得にはインターネット接続が必要です。
+ポータブル版とインストーラー版には検証用ハッシュ付きの 2.0.0-preview.1 ランタイムが同梱されます。ワンクリック設定では新しいフォルダーに展開し、手動指定のパスを保持します。ARM64 にはコントローラーと両方の QEMU を含む新しいランタイムが必要です。
 
 ## Guest Tools：クリップボード、ファイル、共有フォルダ
 
@@ -85,7 +105,7 @@ VM のウィンドウが前面にある間、Guest Tools が Windows と macOS �
 2. Manager で **Enable Guest Tools integration for this VM** をオンにし、**Install Guest Tools…** をクリックします。macOS にインストールディスクが現れます。
 3. macOS でディスクを開き、**Install Weims Guest Tools** をダブルクリックします。現在のユーザーにインストールされ、この VM とペアリングし、ディスクを取り出します。入力は不要です。
 
-片方でコピーし、もう片方で貼り付けます。テキストは 4 MiB までで、パスワードマネージャーが機密と示した内容は相手側のクリップボード履歴に残りません。新しい Manager を入れると macOS 側の Guest Tools は自動で更新されます。削除するには、インストールディスクの **Uninstall Weims Guest Tools.command** を実行します。CLI にも同じ機能があります：`tools-enable`、`tools-install`、`tools-status`。
+テキストは 4 MiB までです。Intel は署名付き自動更新と削除コマンドを維持します。個別署名の ARM64 アプリはディスクを再挿入して更新し、削除には ARM64 ZIP 内のコマンドを使います。 `tools-enable` · `tools-install` · `tools-status`
 
 ### macOS の時間帯を設定する
 

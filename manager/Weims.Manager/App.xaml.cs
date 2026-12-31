@@ -30,7 +30,7 @@ public partial class App : Application
     {
         if (!CreateStartupWindow) return;
         base.OnStartup(e);
-        SetCurrentProcessExplicitAppUserModelID("Weims.Manager");
+        SetCurrentProcessExplicitAppUserModelID("Weims.Manager.Preview");
         DispatcherUnhandledException += (_, args) =>
         {
             args.Handled = true;
@@ -46,7 +46,14 @@ public partial class App : Application
         var languageFile = Path.Combine(data, "language.txt");
         string language = File.Exists(languageFile) ? File.ReadAllText(languageFile).Trim() : "en";
         ApplyLanguage(language);
-        var window = new MainWindow(new MainViewModel(data, repo)); MainWindow = window; window.Show();
+        var window = new MainWindow(new MainViewModel(data, repo)); MainWindow = window;
+        if (Arg("--display") is { } screen && !WindowPlacement.Place(window, screen))
+        {
+            // An explicitly requested monitor must not silently fall back to the primary screen.
+            Shutdown(2);
+            return;
+        }
+        window.Show();
         // A reinstall puts the light icon back on the shortcuts; once the window is up, match them to the appearance.
         Dispatcher.BeginInvoke(SyncShortcutIcons, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }

@@ -5,7 +5,8 @@
 # applied to it; the build finds it there and fetches nothing. metal2vulkan is a Cargo dependency of
 # reims-vgpu, which the build fetches at the commit reims-vgpu names. reims-util is fetched at the commit
 # reims-vgpu names, which sources.json must repeat, and is built from here with this project's patch
-# (scripts/build.ps1).
+# (scripts/build.ps1). Rootstock is an independent source checkout for the
+# offline lab. Preview ships the pinned release monitor instead of a source build.
 param([string]$Destination = (Join-Path $PSScriptRoot '../sources'))
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
@@ -29,4 +30,23 @@ foreach ($s in (Get-Content "$root/sources.json" -Raw | ConvertFrom-Json)) {
     if ($LASTEXITCODE) { throw 'Patch check failed' }
     git -C $path apply $patch
     if ($LASTEXITCODE) { throw 'Patch failed' }
+}
+& "$PSScriptRoot/check-sources.ps1" -Destination $Destination
+
+# Use the same immutable archive as reims-ctl. Never substitute the development monitor.
+$pin = Get-Content -Raw -LiteralPath "$Destination/reims-vgpu/crates/reims-ctl/src/rootstock.rs"
+$name = 'rootstock-0.1.0-beta.2-x86_64.tar.gz'
+$url = "https://github.com/steelbrain/rootstock/releases/download/v0.1.0-beta.2/$name"
+if (!$pin.Contains($url) -or $pin -cnotmatch 'pub const SHA256: &str = "([0-9a-f]{64})"') { throw 'Unexpected controller monitor pin.' }
+$expected = $Matches[1]
+$folder = Join-Path $root 'build/preview'
+New-Item -ItemType Directory -Force $folder | Out-Null
+$archive = Join-Path $folder $name
+if (!(Test-Path -LiteralPath $archive)) {
+    $partial = Join-Path $folder "$name.partial"
+    Invoke-WebRequest -Uri $url -OutFile $partial
+    if ((Get-FileHash -LiteralPath $partial -Algorithm SHA256).Hash -ne $expected) { throw 'Monitor download failed verification.' }
+    Move-Item -LiteralPath $partial -Destination $archive
+} elseif ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expected) {
+    throw 'Local monitor archive failed verification.'
 }
