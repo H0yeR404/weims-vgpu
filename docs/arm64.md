@@ -27,6 +27,8 @@ each VM's directory. Do not register the same disk with two controllers.
 ## Commands
 
 Set the IPSW, disk size, CPU count, RAM and network in the ARM64 wizard.
+The controller accepts 1 to 16 configured ARM64 vCPUs. The running accelerator
+can use fewer. Imported values remain visible until you change them.
 Complete the restore, close the wizard and select the VM in the main list.
 Before starting, review Hardware, Guest Tools and USB. For an isolated test
 use the same new `--data-dir` with both programs. `--display 1` on Manager
@@ -57,18 +59,66 @@ directory, name and profile. Start one ARM64 guest at a time.
   Respond to any guest prompts for unsaved work. A guest that cannot shut down can
   leave the command waiting.
 
-- `arm64 status --name Test27` reports the VM's state.
+- `arm64 status --name Test27` reports the VM's state, live accelerator when available,
+  component checks and the logical size of its local translation cache.
 - `arm64 tools-install --name Test27` inserts installation media for a running guest.
 
 ## Windows x64 accelerator selection
 
-Preview includes the Windows backend and the controller's release monitor.
-Manager verifies the ARM64 QEMU and controller hashes and the pinned
-`rootstock.bin` (0.1.0-beta.2, ABI 8). Leave these together. A newer source
-build with LOOKS is incompatible even when the ABI number matches. ARM64
-starts on TCG if the monitor fails validation, WHP is unavailable, RAM
-exceeds 32 GiB or preflight cannot confirm a supported macOS 27 installation.
-Intel keeps q35, WHPX and OpenCore.
+Weims Manager 2.0.0 pairs upstream Windows Rootstock with the controller's
+official `0.1.0-beta.7` monitor. Manager verifies the ARM64 QEMU, controller and
+monitor files. QEMU also checks the monitor bytes it loads. Several releases use
+ABI 8 with different boot fields. Keep the matching files together.
+
+Rootstock asks WHP for the TSC deadline timer or the frequency of the APIC
+timer. CPU and macOS probes must give a complete positive answer. The controller
+limits Rootstock to 188 GiB of guest RAM. An oversized configuration can
+prevent startup. Adjust it explicitly. Manager keeps existing custom values.
+Host memory and the Windows commit limit can impose a lower limit. Intel
+guests use q35, WHPX and OpenCore.
+
+## Rootstock vCPU limit on Windows
+
+Set **CPU cores** and **Rootstock vCPU limit (advanced)** in the ARM64
+wizard or in **Hardware & Network** while the VM is stopped. The controller
+stores the request and limit separately in each VM's `vm.toml`. Use the
+runtime that comes with this build for the advanced settings.
+
+| Limit | vCPUs that Windows Rootstock can use |
+| --- | --- |
+| 8 (default) | Two thirds of the logical processors available to the process, rounded down and bounded to 1–8. Existing VMs keep this policy. |
+| 12 or 16 (experimental) | Up to that many available logical processors, without the two-thirds rule. |
+
+The VM never receives more vCPUs than requested. Raising the limit alone
+keeps a four-core VM at four. The setting leaves process affinity, TCG and
+Intel WHPX unchanged. A busy host may stall or take longer to boot with a
+higher limit. Both limits reached the macOS 27.2.1 desktop on one Windows 11 host.
+See the [test scope](https://github.com/H0yeR404/weims-vgpu/blob/v2.0.0/docs/validation.md).
+
+With the CLI, pass `--rootstock-cpu-limit` to `arm64 create` or `arm64 set`.
+For example, request 12 vCPUs and check the saved settings.
+
+```powershell
+Weims.Cli arm64 set --name Test27 --cpus 12 --rootstock-cpu-limit 12
+Weims.Cli arm64 status --name Test27
+```
+
+Use `--cpus 16 --rootstock-cpu-limit 16` for the higher tier. Restore the
+default policy with `Weims.Cli arm64 set --name Test27 --rootstock-cpu-limit 8`.
+This leaves the saved CPU request intact.
+
+For ARM64 the live monitor asks QMP for the active processor count on the
+frame connection. When available, this count is the denominator for CPU
+usage. Hover over CPU for the count or FPS for recent runtime diagnostics.
+The latter reads up to 64 KiB of log output every five seconds and shows
+only samples that the runtime emitted. Choosing **Read logs** also checks
+Windows display reset events. A nearby event alone cannot establish the
+cause of a stall.
+
+The VM's `translated-code` file can be sparse. Its logical length can exceed
+the disk space it occupies. It is a local cache. A new cache can be populated
+if the file is absent. Manager reads its length without loading the monitor.
+A successful file check alone says nothing about the live accelerator.
 
 The controller opens the ARM64 system disk read-only to inspect its GPT,
 APFS volumes and SystemVersion.plist. It follows up to 16 local layers of
@@ -94,11 +144,12 @@ activity or frame rate.
 
 Use the accelerator shown for the running process. TCG is slower and omits
 virtio-sound. Rootstock supports playback when enabled. ARM64 lacks Rosetta 2,
-hardware breakpoints and nested virtualization. Reims uses Windows GPU import
-protections. Concurrent writes during a first import can still lose an update.
-Use a test copy and retain backups.
+hardware breakpoints and nested virtualization. QEMU pauses cooperating CPU writers during GPU
+memory imports. A host-only test covers the Windows gate on one GPU. It does
+not establish behavior under all guest workloads or after a timeout. Use a
+test copy and retain backups.
 
-In an [earlier Windows x64 test](validation.md#arm64-restore-and-first-boot-on-windows-x64-2026-12-29),
+In an [earlier Windows x64 test](https://github.com/H0yeR404/weims-vgpu/blob/v2.0.0/docs/validation.md#arm64-restore-and-first-boot-on-windows-x64-2026-12-29),
 macOS 27.2.1 reached Setup Assistant after a manual continuation. The controller
 missed the first guest reset and reported that QEMU ended without shutting down.
 If that happens, check the VM's log for `VM reset asked for: guest-reset` and

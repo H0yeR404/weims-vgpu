@@ -42,6 +42,13 @@
        <StackPanel Grid.Column="1" Margin="0,0,10,0"><Label Content="{DynamicResource ArmCpus}" Target="{Binding ElementName=Cpus}"/><TextBox x:Name="Cpus" Text="4"/></StackPanel>
        <StackPanel Grid.Column="2"><Label Content="{DynamicResource ArmMemory}" Target="{Binding ElementName=Memory}"/><TextBox x:Name="Memory" Text="8"/></StackPanel>
       </Grid>
+      <Grid Margin="0,0,0,8">
+       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="240"/></Grid.ColumnDefinitions>
+       <Label Content="{DynamicResource ArmCpuLimit}" Target="{Binding ElementName=RootstockLimit}" VerticalAlignment="Center"/>
+       <ComboBox Grid.Column="1" x:Name="RootstockLimit" SelectedIndex="0" IsSynchronizedWithCurrentItem="False"
+                 ItemsSource="{StaticResource RootstockLimits}" ItemTemplate="{StaticResource RootstockChoice}" AutomationProperties.HelpText="{DynamicResource ArmLimits}"/>
+      </Grid>
+      <TextBlock Text="{DynamicResource ArmLimits}" Style="{StaticResource Hint}" Margin="0,0,0,12"/>
       <CheckBox x:Name="Network" IsChecked="True" Content="{DynamicResource ArmNetwork}"/>
       <TextBlock Text="{DynamicResource ArmCreateInfo}" Style="{StaticResource Hint}" Margin="0,10,0,12"/>
       <Button x:Name="CreateButton" Content="{DynamicResource S27}" HorizontalAlignment="Left" Click="CreateGuest"/>

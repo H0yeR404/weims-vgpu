@@ -1,11 +1,11 @@
 diff --git a/README.md b/README.md
-index 4b7e19e..60ff5a9 100644
+index 83b208de30..9520a6f6f3 100644
 --- a/README.md
 +++ b/README.md
-@@ -72,10 +72,11 @@ and ROM, which it prints when it's done. Keep them if you'll want the same ident
+@@ -84,10 +84,11 @@ and ROM, which it prints when it's done. Keep them if you'll want the same ident
  image (`--serial`, `--mlb`, `--uuid`, `--rom`). The model is an iMac20,1 unless you ask for
  another with `--model`:
- 
+
 -| Model      | Runs                 |
 -| ---------- | -------------------- |
 -| iMac20,1   | macOS 10.15.6 to 26  |
@@ -15,14 +15,14 @@ index 4b7e19e..60ff5a9 100644
 +| iMac20,1       | macOS 10.15.6 to 26  |
 +| MacBookPro16,1 | macOS 10.15.1 to 26  |
 +| iMacPro1,1     | macOS 10.13 to 15    |
- 
+
  What's in the image, and why:
- 
+
 diff --git a/src/cli.rs b/src/cli.rs
-index 0b57829..a37173b 100644
+index 51b39b53f7..f866dc3431 100644
 --- a/src/cli.rs
 +++ b/src/cli.rs
-@@ -68,7 +68,8 @@ pub struct OpencoreArgs {
+@@ -69,7 +69,8 @@ pub struct OpencoreArgs {
      /// The image to write: qcow2 for a .qcow2 name, else a raw disk image
      #[arg(short, long, default_value = "OpenCore.qcow2")]
      pub output: PathBuf,
@@ -33,12 +33,12 @@ index 0b57829..a37173b 100644
      pub model: String,
      /// The serial number (default: a new one for the model)
 diff --git a/src/opencore/smbios.rs b/src/opencore/smbios.rs
-index 5857d7d..a7d4f50 100644
+index 5857d7d409..a7d4f50406 100644
 --- a/src/opencore/smbios.rs
 +++ b/src/opencore/smbios.rs
 @@ -24,7 +24,8 @@ pub struct Model {
  }
- 
+
  /// iMac20,1 runs macOS 10.15.6 to 26: every x86-64 macOS a reims-vgpu guest runs. iMacPro1,1 runs
 -/// 10.13 to 15, for older guests.
 +/// 10.13 to 15, for older guests. MacBookPro16,1, the 16-inch MacBook Pro of 2019, is the other
@@ -69,13 +69,13 @@ index 5857d7d..a7d4f50 100644
 +        let b = model("MacBookPro16,1").unwrap();
 +        assert_eq!(serial(b, 2019, 30, 1000).unwrap(), "C02Z40VEMD6N");
      }
- 
+
      #[test]
 diff --git a/src/tui.rs b/src/tui.rs
-index b6e898b..a841598 100644
+index 442c4bbb55..74cb0b980a 100644
 --- a/src/tui.rs
 +++ b/src/tui.rs
-@@ -774,10 +774,10 @@ fn opencore_lines(out: &opencore::Outputs) -> Vec<Line<'static>> {
+@@ -775,10 +775,10 @@ fn opencore_lines(out: &opencore::Outputs) -> Vec<Line<'static>> {
          ),
      ));
      // The newest macOS the model runs.

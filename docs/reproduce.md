@@ -5,10 +5,10 @@ Three patches apply to runtime sources. A fourth covers the separate Rootstock m
 
 | Patch under `manager/patches/` | Purpose |
 | --- | --- |
-| `window.patch` | Keep Weims pointer capture, system keys, full screen, trackpad callbacks and frame counting. Use local staging, lock the three Metal packages, read QMP events between first-boot polls and require explicit accelerator support for each macOS version. |
-| `qemu.patch` | Add the USB media keys and trackpad, report presented frames and implement the Windows WHP backend for ARM64. |
+| `window.patch` | Keep Weims pointer capture, system keys, full screen, trackpad callbacks and frame counting. Use local staging, lock the three Metal packages, read QMP events between first-boot polls and require explicit accelerator support for each macOS version. Store the optional Windows Rootstock vCPU limit in each ARM64 configuration. |
+| `qemu.patch` | Add the USB media keys and trackpad, report presented frames and extend upstream Windows Rootstock with the verified monitor and interrupted MMIO handling. |
 | `util.patch` | Retain MacBookPro16,1 alongside iMac20,1 in reims-util. |
-| `rootstock.patch` | Seed the Windows host library through the system random provider. Leave the Unix path intact. |
+| `rootstock.patch` | Use the Windows system random provider in the host library. Add a two-vCPU page history to the monitor tests. |
 
 The desktop still uses Weims' capture controls. With free pointer off, clicking in the image
 captures input until Ctrl+Alt+Win or focus loss. The environment variable
@@ -16,7 +16,7 @@ captures input until Ctrl+Alt+Win or focus loss. The environment variable
 upstream default. The upstream fixes for low-address texture uploads, Windows 10 WHPX,
 DirectSound and resize remain in the pinned sources.
 
-The QEMU patch is this project's own and is not offered to the QEMU project, whose policy declines contributions made with AI tools (`docs/devel/code-provenance.rst` in QEMU's tree).
+The QEMU patch stays downstream. See the contribution rules in `docs/devel/code-provenance.rst` in QEMU's tree.
 
 Releases up to 1.2.0-pre.1 used a Windows port of an earlier Reims that this project carried as three large patches. Upstream has supported Windows hosts itself since 2026-11-15, so the port is gone from the tree. Its sources are in the tags of those releases.
 
@@ -47,7 +47,9 @@ pwsh -File scripts/build.ps1
 `sources/`. It refuses a nonempty source directory. To recheck an existing checkout run
 `pwsh -File scripts/check-sources.ps1`. Both fetch and build check all four revisions and
 patch hashes, the patches in the working trees, QEMU's gitlink, the controller's util
-revision, the Metal lock entries and the shared monitor ABI. Use a fresh checkout when
+revision, the Metal lock entries and the complete monitor header.
+Run `python -B scripts/test-patches.py` to apply each patch to a private index,
+compare the result with the build tree, and reverse it to the original Git tree. Use a fresh checkout when
 changing pins. Preserve any local source edits separately before refetching.
 
 `build.ps1` sets `WEIMS_BUILD_ONLY=1` for the patched upstream installer. It builds the library and both QEMU targets, then records the staged directory for assembly. It skips the upstream desktop installer. The script builds `reims-ctl` with its embedded restore library and builds the patched `reims-util` separately. See the logs in `build/preview/logs`. The ARM64 controller fetches and verifies Ambrosia on first use when absent. The build needs no macOS image or VM.
@@ -63,7 +65,7 @@ Manager can run the resulting `build/preview/runtime` directly.
 | `reims-util.exe` | makes OpenCore images, for an iMac20,1 or a MacBookPro16,1, and downloads Apple's recovery image |
 | `boot/` | the guest drivers (Graft, ReimsGraphics, RgfxGate), their `set.toml`, and the option ROM |
 | `pc-bios/` | the firmware files QEMU reads |
-| `rootstock.bin` and `licenses/rootstock/` | Verified beta.2 monitor, version and notices |
+| `rootstock.bin` and `licenses/rootstock/` | Verified beta.7 monitor, version and notices |
 | `weims-runtime.json` | Reims revision, source manifest digest, binary hashes, capabilities and ARM64 accelerator |
 
 The folder runs with Windows alone. `pwsh -File scripts/build.ps1 -AssembleOnly`
@@ -74,10 +76,10 @@ checks that digest again so a patch change at the same commit invalidates an old
 
 ## Windows x64 release monitor
 
-`fetch.ps1` obtains the controller's [0.1.0-beta.2 x86-64 archive](https://github.com/steelbrain/rootstock/releases/download/v0.1.0-beta.2/rootstock-0.1.0-beta.2-x86_64.tar.gz)
+`fetch.ps1` obtains the controller's [0.1.0-beta.7 x86-64 archive](https://github.com/steelbrain/rootstock/releases/download/v0.1.0-beta.7/rootstock-0.1.0-beta.7-x86_64.tar.gz)
 in `build/preview`. For an existing verified checkout, pass a local copy with
 `pwsh -File scripts/build.ps1 -RootstockArchive PATH`. Archive SHA-256 is
-`27b827b53f6524915f413d38ed30d14d8c618886f6e844b7c794bec3b8631c54`.
+`9369a987f7b4985a7fe230709f3ace4109da30d3cb661b32ba4cd7336417782e`.
 `package-monitor.py` compares the release ABI header with QEMU and checks
 the monitor digest. QEMU repeats the SHA-256 and ABI 8 check before use.
 Manager and the CLI select a compatible accelerator automatically.
@@ -86,8 +88,8 @@ See [ARM64](arm64.md#Windows-x64-accelerator-selection) for fallback behavior.
 ## Rootstock offline lab on Windows x64
 
 Use `-TcgOnly` for a development runtime without Rootstock. The lab builds
-the newer source monitor and standalone Rust Windows library separately.
-Keep them out of the Preview folder.
+the pinned source monitor and standalone Rust Windows library separately.
+Keep them separate from the packaged runtime.
 
 Run the following after a normal Windows build. Use Python 3.11 or newer, the
 `WEIMS_MSYS2` setting above, the nightly GNULLVM toolchain from
@@ -99,34 +101,41 @@ its child processes.
 
 ```powershell
 python -B scripts/test-rootstock-lab.py
-python -B scripts/rootstock-lab.py --test --qemu-tests
+python -B scripts/rootstock-lab.py --test
 ```
 
 For the Windows backend, start with the normal build's QEMU configuration and
 Python environment. Run the following from a CPU-limited PowerShell session.
-Set `$archive` to the controller's local x86-64 beta.2 tarball and `$sysroot` to
+Set `$archive` to the controller's local x86-64 beta.7 tarball and `$sysroot` to
 the bare-metal sysroot. The lab runs offline, so populate the Cargo cache first.
 
 ```powershell
 $env:CARGO_BUILD_JOBS = '5'
 $env:WEIMS_NINJA_JOBS = '6'
 $env:RUST_TEST_THREADS = '3'
-pwsh -NoProfile -File scripts/build.ps1 -RootstockLab
+pwsh -NoProfile -File scripts/build.ps1 -RootstockArchive $archive
+python -B scripts/test-reims-abi.py
 python -B scripts/test-rootstock-lab.py
 python -B scripts/rootstock-lab.py --test --qemu-tests --windows-backend --release-archive $archive --sysroot $sysroot
 ```
 
+- `test-reims-abi.py` links the upstream windowless C harness against the staged static
+  library. It checks all 60 exports, including the Weims frame count and trackpad
+  callback, then exercises shutdown and the host GPU check. A working GPU is required.
 - `-RootstockLab` builds QEMU into `build/p2/qemu` and stages `build/p2/runtime`.
   The lab ARM64 binary lists both Rootstock and TCG. Intel keeps WHPX and
   TCG. The lab ZIP requires both `--runtime-only` and `--rootstock-lab`.
-- `--windows-backend` links the WHP object from this build into a host test
-  with a fake API table. It also compiles the preflight functions with a fake
-  DLL loader and CPUID. The test reads two images without executing either.
-  The Windows backend accepts the exact beta.2 image digest. The separate
-  LOOKS image uses the same ABI number with a different contract.
-- The controller selects TCG on a missing monitor, unavailable WHP or failed
-  probe. No experimental opt-in is needed. This port does not save monitor
-  state or persist translations.
+- `--windows-backend` uses the default build in `build/preview/runtime`. It
+  compiles the Windows backend's slot, register, MMIO, reset and monitor loader
+  functions with a local WHP function table. It checks the executable imports,
+  the pinned monitor and a corrupted copy. No partition or VM is created.
+- `--import-check` adds a host-only concurrent write test on an RTX 4090.
+  Run `cargo fetch --locked` in `scripts/import-check` first. The writer
+  modifies a pagefile section while Vulkan and D3D12 import it. The gated
+  test links the same `vcpu-gate` object as QEMU and checks every offset.
+- The controller uses TCG when WHP or the monitor is unavailable or the probe
+  fails. The Windows backend can reuse translated code across starts. Saving
+  the running VM state remains unsupported.
 - `--sysroot PATH` selects a private sysroot containing `lib/rustlib/x86_64-unknown-none/lib`.
   Omit it if the target is already installed. Use a path without spaces.
 - `--test` also links the standalone `run-vm` machinery tests with `--no-run`
@@ -134,13 +143,22 @@ python -B scripts/rootstock-lab.py --test --qemu-tests --windows-backend --relea
   Windows host library's WHP dependencies. It does not start a partition or
   prove that QEMU can use the library. Host tests cover the A64 encoding
   table, suspend records and the runtime's debug-only slot assertions.
+- `--test` also builds the pinned page-ordering model in a temporary directory.
+  The fixed schedule in `scripts/rootstock/test-ring.rs` pauses a writer
+  after reusing the oldest slot, before publishing the head. It checks that
+  the reader finds the missing page with the production bound and misses it
+  when the model removes that bound. This supplements the optional upstream
+  randomized mutation tests. The additional two-vCPU history in
+  `rootstock.patch` exercises the same race through the full host model.
+  At order 1405 the reader executes stale code only if the strict ring
+  bound is removed.
 - `--release-archive PATH` reads a local x86_64 tarball. Use the
-  [URL and SHA-256 pinned in the controller](https://github.com/steelbrain/reims-vgpu/blob/f7e2984370f1f2595ec814dd5bd2d20c66fdafa0/crates/reims-ctl/src/rootstock.rs#L12-L17).
+  [URL and SHA-256 pinned in the controller](https://github.com/steelbrain/reims-vgpu/blob/11e90c2c120b6a3ff67822f4a6b861ef03e5a244/crates/reims-ctl/src/rootstock.rs#L12-L17).
   The check compares the release header byte for byte with QEMU's and reads the
-  release image header. The newer experimental build can add capability bits
-  even with the same ABI number. Keep the release and experiment separate.
+  release image header. Beta.2, beta.6 and beta.7 all identify as ABI 8.
+  Use the official beta.7 image in the runtime.
 - `--qemu-tests` uses the completed Windows build, its compilation database and
-  generated headers. It also runs four named controller tests with stand-ins
+  generated headers. It also runs five named controller tests with stand-ins
   for the accelerator probes and the QMP server. It checks the configure decision, staged binaries, IRQ
   words, PSCI, PPI and MMIO. The MMIO test compiles the device-exit case from
   QEMU with an in-memory bus. It compares the ARM software path with the
@@ -152,6 +170,20 @@ python -B scripts/rootstock-lab.py --test --qemu-tests --windows-backend --relea
   checkout alone. No Stela engine or Apple machine model is included.
 - `--exhaustive` runs the monitor's longer host-side model checks, including
   concurrent translation invalidation. It is independent of `--test`.
+  To check the additional page history and all four optional mutation tests
+  from the repository root with a populated lab cache, use the same pinned
+  Windows Rust toolchain and a limited CPU affinity mask.
+
+```powershell
+$env:RUSTC_WRAPPER = ''
+$env:CARGO_TARGET_DIR = "$PWD/build/rootstock-target"
+Push-Location sources/rootstock
+try {
+    cargo --frozen test --release -p monitor --bin monitor -- orders::pages:: --include-ignored --test-threads=4
+} finally {
+    Pop-Location
+}
+```
 
 The ELF, host library and dependency artifacts stay in `build/rootstock-target`.
 The flat image, test programs and `result.json` go in `build/rootstock-lab`. The
@@ -181,6 +213,7 @@ The guest drivers in a VM's OpenCore image and the option ROM belong to one buil
 
 ```powershell
 dotnet run --project manager/Weims.Core.Tests -c Release
+dotnet run --project manager/Weims.Core.Tests -c Release -- --runtime "$PWD/build/preview/runtime"
 dotnet run --project manager/Weims.UiTests -c Release -- --arm64-contract
 dotnet run --project manager/Weims.UiTests -c Release -- <new output directory>
 dotnet run --project manager/Weims.Usb.Tests -c Release
@@ -204,25 +237,34 @@ In the build's MSYS2 CLANG64 environment, from `sources/reims-vgpu`, use `cargo 
 
 ## Release packaging
 
-Use Python 3 and Inno Setup with the Simplified Chinese and Japanese language files.
-From the checkout, build a self-contained package with the runtime embedded.
+Manager and the runtime both use `2.0.0`. The repository catalog pins the
+standalone download. Pass the same ZIP to the publish script to generate
+a local catalog with the same digest and a `bundled:runtime` URL. Both
+the portable ZIP and the installer then work without a runtime download.
+The internal build path `build/preview/runtime` is shared with development builds.
+
+Use a clean output directory, Python 3.11 or newer and Inno Setup with
+Simplified Chinese and Japanese language files. From the repository root, run
 
 ```powershell
-$v = '2.0.0-preview.1'
-$out = "$PWD/build/preview/candidate"
-$stage = "$PWD/build/preview/stage"
+$v = '2.0.0'
+$out = "$PWD/build/rc200/release"
+$stage = "$PWD/build/rc200/Weims-Manager-$v"
+dotnet run -c Release --project manager/Weims.Core.Tests -- --runtime build/preview/runtime
 python manager/package-runtime.py --msys C:/msys64 --version $v --runtime-only --with-notices --output $out
+python manager/package-runtime.py --msys C:/msys64 --version $v --sources-only --output $out
 pwsh -File manager/build.ps1 -SelfContained -OutputDirectory $stage -RuntimeArchive "$out/weims-runtime-$v-win-x64.zip"
 ISCC.exe "/O$out" "/DPublishDir=$stage" manager/installer.iss
 Compress-Archive -Path "$stage/*" -DestinationPath "$out/Weims-Manager-$v-win-x64.zip"
 ```
 
-The bundled catalog resolves the runtime locally. `--with-notices` obtains
-the locked dependency sources for notices and the source inventory. `--runtime-only` does not
-change the source catalog. Use a clean staging directory. Verify the CRCs,
-drivers and SHA-256 of the three artifacts before distribution. A public
-release also needs the matching source archives and license texts. Run the
-full packaging workflow separately when preparing those sources.
+These commands leave the source catalog untouched. The release maintainer
+must match its version, URL, byte count and SHA-256 to the archive selected
+for distribution. A rebuild can have a different ZIP hash due to timestamps.
+Check both architectures' drivers, the monitor, licenses, archive contents and
+CRCs. Include the matching runtime source ZIP and the Manager sources. Write
+`SHA256SUMS-2.0.0.txt` with lowercase SHA-256 values and two spaces before each
+filename. Verify every entry again after staging.
 
 ## What was run
 

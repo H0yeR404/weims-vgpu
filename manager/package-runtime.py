@@ -11,12 +11,14 @@ import argparse
 import concurrent.futures
 import hashlib
 import json
+import mmap
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import urllib.request
 import zipfile
 
@@ -74,12 +76,13 @@ if args.rootstock_lab:
     if arm.get('accelerator') != 'tcg' or arm.get('rootstock_available') is not False:
         raise RuntimeError('Expected the monitor-free lab runtime.')
 elif (arm.get('accelerator') != 'auto' or arm.get('rootstock_available') is not True or
-      arm.get('monitor_version') != '0.1.0-beta.2' or arm.get('monitor_abi') != 8 or
-      arm.get('usb_bus') != 'weims.0' or
-      arm.get('monitor_sha256') != '4d8eba897058c2549848413f458d883dfd409c4036273438acdd49e8cdb23598' or
+      arm.get('monitor_version') != '0.1.0-beta.7' or arm.get('monitor_abi') != 8 or
+      arm.get('usb_bus') != 'weims.0' or arm.get('translation_cache') is not True or
+      arm.get('gpu_import_gate') is not True or 'gpu-import-gate' not in record['capabilities'] or
+      arm.get('monitor_sha256') != 'b54be38c78cbb39fa1a8d73e1cd4bdd38b563e104941006823f2fdc44d0bcea0' or
       sha256(runtime / 'rootstock.bin') != arm['monitor_sha256'] or
       not (runtime / 'licenses/rootstock/THIRD-PARTY.txt').is_file()):
-    raise RuntimeError('Missing or mismatched ARM64 devices, Rootstock beta.2 or notices.')
+    raise RuntimeError('Missing or mismatched ARM64 devices, Rootstock beta.7 or notices.')
 for path in runtime.rglob('*'):
     if path.is_file() and (path.name.lower() == 'monitor.bin' or 'rootstock' in path.name.lower()):
         if args.rootstock_lab or path != runtime / 'rootstock.bin':
@@ -93,6 +96,32 @@ if not re.fullmatch(r'reims-ctl \d{4}-\d{2}-\d{2}\.' + head[:7] + r' \(' + head 
 for required in ['qemu-img.exe', 'reims-vgpu-compile.exe', 'reims-util.exe', 'boot/ReimsGraphics.rom', 'boot/set.toml', 'pc-bios/bios-256k.bin']:
     if not (runtime / required).is_file():
         raise RuntimeError('Missing runtime input: ' + required)
+# A matching executable alone cannot detect stale injected drivers or their Info.plists.
+boot = runtime / 'boot'
+prebuilt = reims / 'guest/prebuilt'
+if (sha256(boot / 'set.toml') != sha256(prebuilt / 'set.toml') or
+        sha256(boot / 'ReimsGraphics.rom') != sha256(reims / 'firmware/prebuilt/ReimsGraphics.rom')):
+    raise RuntimeError('Driver manifest or graphics ROM differs from the pinned checkout.')
+# The controller embeds both sets as bytes. A matching revision string cannot
+# distinguish stale embedded kexts in two builds of the same checkout.
+with (runtime / 'reims-ctl.exe').open('rb') as binary, mmap.mmap(binary.fileno(), 0, access=mmap.ACCESS_READ) as ctl:
+    for source in (prebuilt, reims / 'guest/prebuilt-arm64e'):
+        with (source / 'set.toml').open('rb') as manifest:
+            drivers = tomllib.load(manifest)['kext']
+        names = {driver['BundlePath'] for driver in drivers}
+        folder = boot if source == prebuilt else source
+        if not names or names != {d.name for d in folder.glob('*.kext')}:
+            raise RuntimeError('Driver bundles disagree with set.toml in ' + source.name)
+        for driver in drivers:
+            name = driver['BundlePath']
+            exe = (source / name / driver['ExecutablePath']).read_bytes()
+            plist = (source / name / driver['PlistPath']).read_bytes()
+            if hashlib.sha256(exe).hexdigest() != driver['sha256'] or ctl.find(exe) < 0 or ctl.find(plist) < 0:
+                raise RuntimeError('Controller does not contain the pinned driver: ' + source.name + '/' + name)
+            if source == prebuilt and ((boot / name / driver['ExecutablePath']).read_bytes() != exe or
+                                       (boot / name / driver['PlistPath']).read_bytes() != plist):
+                raise RuntimeError('Staged Intel driver differs from the pinned checkout: ' + name)
+        print(f"Verified {len(drivers)} driver bundles from {source.name}.", flush=True)
 for source in json.loads((root / 'sources.json').read_text(encoding='utf-8')):
     if run('git', '-C', root / 'sources' / source['name'], 'rev-parse', 'HEAD') != source['base']:
         raise RuntimeError('Source revision mismatch: ' + source['name'])
@@ -193,14 +222,14 @@ if not args.runtime_only:
                     archive.write(path, str(path.relative_to(root)))
         for relative in ['sources.json', 'NOTICE.md', 'LICENSE', 'docs/reproduce.md', 'manager/package-runtime.py']:
             archive.write(root / relative, relative)
-        archive.writestr('dependency-sources.json', json.dumps(manifest, indent=2))
+        archive.write(stage / 'dependency-sources.json', 'dependency-sources.json')
         archive.writestr('BUILD-SOURCES.txt', (
             f'This snapshot contains reims-vgpu at {head}, its vendor/qemu, reims-util at {util_rev} '
             'and standalone Rootstock. All patches in sources.json are already applied.\n'
             'For a verified build, use a fresh Weims checkout matching this archive. Run '
             'scripts/fetch.ps1 and scripts/build.ps1 there as described in docs/reproduce.md. '
             'The source checks require Git metadata, which this snapshot omits.\n'
-            'The build runs scripts/install-ctl.sh in MSYS2 CLANG64 and builds reims-util. '
+            'Use scripts/build.ps1 for the MSYS2 CLANG64 build, including reims-util. '
             'The Windows runtime ships the release monitor. The source lab is separate.\n'
             'dependencies/vendor contains Cargo sources. Configure source replacement for offline builds. '
             'dependencies/*.src.tar.zst are MSYS2 sources for the bundled DLLs. '
@@ -235,5 +264,5 @@ if args.runtime_only:
 else:
     catalog = json.loads((root / 'manager/runtime-catalog.json').read_text(encoding='utf-8'))
     catalog['Runtime'] = dict(Version=f'weims-runtime-{version}', Url=f'https://github.com/H0yeR404/weims-vgpu/releases/download/v{version}/' + runtime_zip.name, Sha256=sha256(runtime_zip), MaxBytes=runtime_zip.stat().st_size, Required=args.required)
-    (root / 'manager/runtime-catalog.json').write_text(json.dumps(catalog, indent=2), encoding='utf-8')
+    (root / 'manager/runtime-catalog.json').write_text(json.dumps(catalog, indent=2) + '\n', encoding='utf-8', newline='')
     print('Runtime, sources and pinned catalog prepared:', out, flush=True)

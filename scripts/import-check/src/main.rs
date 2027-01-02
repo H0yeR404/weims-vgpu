@@ -11,6 +11,20 @@ use windows::Win32::{
     System::Memory::*,
 };
 
+// The optional test library links QEMU's vcpu-gate.c with a bounded
+// writer loop instead of a hypervisor. The calls run on their owner thread.
+#[cfg(feature = "qemu-gate")]
+#[link(name = "weims-test-gate")]
+unsafe extern "C" {
+    fn gate_init();
+    fn writer_add();
+    fn writer_enter();
+    fn writer_leave();
+    fn writer_remove();
+    fn gate_hold() -> bool;
+    fn gate_release() -> bool;
+}
+
 const PAGES: usize = 256;
 const SIZE: usize = PAGES * 4096;
 const OFFSETS: [usize; 4] = [0, 1, 64, 4095];
@@ -19,6 +33,16 @@ const OFFSETS: [usize; 4] = [0, 1, 64, 4095];
 // propagate to the next store. The comparisons include a final pass after
 // the last import. Counts are observations, not rates per driver access.
 fn exercise<T>(label: &str, mut import: impl FnMut() -> T, ptr: usize, repeat: bool) -> [u64; 4] {
+    compare(label, &mut import, ptr, repeat, false)
+}
+
+fn compare<T>(
+    label: &str,
+    mut import: impl FnMut() -> T,
+    ptr: usize,
+    repeat: bool,
+    gated: bool,
+) -> [u64; 4] {
     let held = (!repeat).then(&mut import);
     let stop = AtomicBool::new(false);
     let passes = AtomicUsize::new(0);
@@ -26,7 +50,15 @@ fn exercise<T>(label: &str, mut import: impl FnMut() -> T, ptr: usize, repeat: b
         let writer = s.spawn(|| {
             let mut lost = [0u64; 4];
             let mut expected = 0u8;
+            #[cfg(feature = "qemu-gate")]
+            if gated {
+                unsafe { writer_add() };
+            }
             loop {
+                #[cfg(feature = "qemu-gate")]
+                if gated {
+                    unsafe { writer_enter() };
+                }
                 let done = stop.load(Acquire);
                 for i in 0..PAGES {
                     for (j, offset) in OFFSETS.into_iter().enumerate() {
@@ -41,9 +73,17 @@ fn exercise<T>(label: &str, mut import: impl FnMut() -> T, ptr: usize, repeat: b
                 }
                 expected = expected.wrapping_add(1);
                 passes.fetch_add(1, Release);
+                #[cfg(feature = "qemu-gate")]
+                if gated {
+                    unsafe { writer_leave() };
+                }
                 if done {
                     break;
                 }
+            }
+            #[cfg(feature = "qemu-gate")]
+            if gated {
+                unsafe { writer_remove() };
             }
             lost
         });
@@ -52,18 +92,42 @@ fn exercise<T>(label: &str, mut import: impl FnMut() -> T, ptr: usize, repeat: b
         }
         let start = Instant::now();
         let (mut n, mut overlap) = (0usize, 0usize);
+        #[cfg(feature = "qemu-gate")]
+        let mut retries = 0usize;
         while start.elapsed() < Duration::from_secs(3) {
             if repeat {
+                #[cfg(feature = "qemu-gate")]
+                if gated && !unsafe { gate_hold() } {
+                    retries += 1;
+                    std::thread::sleep(Duration::from_millis(1));
+                    continue;
+                }
                 let before = passes.load(Acquire);
                 let handle = import();
                 overlap += usize::from(passes.load(Acquire) != before);
+                #[cfg(feature = "qemu-gate")]
+                if gated {
+                    let lasted = unsafe { gate_release() };
+                    if !lasted {
+                        stop.store(true, Release);
+                        panic!("import exceeded the gate hold");
+                    }
+                }
                 drop(handle);
+                if gated {
+                    // Leave the writer room between imports.
+                    std::thread::yield_now();
+                }
                 n += 1;
             } else {
                 std::thread::sleep(Duration::from_millis(2));
             }
         }
         stop.store(true, Release);
+        #[cfg(feature = "qemu-gate")]
+        if gated {
+            println!("{label} deferred={retries}");
+        }
         (writer.join().unwrap(), n, start.elapsed(), overlap)
     });
     drop(held);
@@ -76,7 +140,11 @@ fn exercise<T>(label: &str, mut import: impl FnMut() -> T, ptr: usize, repeat: b
     unsafe {
         std::ptr::write_bytes(ptr as *mut u8, 0, SIZE);
     }
-    if repeat {
+    if gated {
+        assert!(rounds > 0 && passes.load(Acquire) > 3, "no gated work");
+        assert_eq!(overlap, 0, "writer ran during an import");
+        assert_eq!(lost, [0; 4], "a gated import changed the section");
+    } else if repeat {
         assert!(overlap > 0, "no overlap");
     }
     assert_eq!(lost[1..], [0; 3], "control offset changed");
@@ -102,6 +170,8 @@ fn main() {
         let ptr = view.Value as usize;
         assert_ne!(ptr, 0);
         println!("pages={PAGES} offsets={OFFSETS:?} host writer, no GPU commands");
+        #[cfg(feature = "qemu-gate")]
+        gate_init();
         exercise("baseline", || (), ptr, false);
 
         let loader = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap())
@@ -198,6 +268,8 @@ fn main() {
         };
         exercise("vulkan-held", allocate, ptr, false);
         exercise("vulkan-import", allocate, ptr, true);
+        #[cfg(feature = "qemu-gate")]
+        compare("vulkan-gated", allocate, ptr, true, true);
         device.destroy_device(None);
         instance.destroy_instance(None);
 
@@ -225,6 +297,8 @@ fn main() {
         };
         exercise("d3d12-held", heap, ptr, false);
         exercise("d3d12-import", heap, ptr, true);
+        #[cfg(feature = "qemu-gate")]
+        compare("d3d12-gated", heap, ptr, true, true);
         drop(d3d);
         UnmapViewOfFile(view).unwrap();
         CloseHandle(mapping).unwrap();

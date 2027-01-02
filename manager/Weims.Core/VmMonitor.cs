@@ -16,7 +16,11 @@ namespace Weims.Core;
 /// <param name="MemoryBytes">QEMU's working set: the guest's memory it has touched, and QEMU's own.</param>
 /// <param name="MemoryLimitBytes">The memory the VM is configured with.</param>
 /// <param name="FramesPerSecond">The frames the VM's display windows presented, a second.</param>
-public sealed record VmReading(double? Cpu, double? Gpu, long? MemoryBytes, long MemoryLimitBytes, double? FramesPerSecond);
+public sealed record VmReading(double? Cpu, double? Gpu, long? MemoryBytes, long MemoryLimitBytes, double? FramesPerSecond)
+{
+    public string? Diagnostics { get; init; }
+    public int? ActiveProcessors { get; init; }
+}
 
 /// <summary>
 /// Reads how much of the host a running VM uses: its QEMU process's processor time and memory from Windows,
@@ -32,7 +36,10 @@ public sealed class VmMonitor : IDisposable
     (DateTime At, TimeSpan Cpu)? lastCpu;
     (DateTime At, ulong Frames)? lastFrames;
     GpuCounters? gpu;
-    bool gpuFailed;
+    bool gpuFailed, requestedProcessors;
+    DateTime nextDiagnostics;
+    int? activeProcessors;
+    string? diagnostics;
 
     public VmMonitor(VmConfig config, EngineSettings engine) { this.config = config; this.engine = engine; }
     public VmConfig Config => config;
@@ -52,7 +59,7 @@ public sealed class VmMonitor : IDisposable
         if (process.HasExited) { Forget(); return null; }
         var now = DateTime.UtcNow;
         var cpuTime = process.TotalProcessorTime;
-        double? cpu = lastCpu is { } before ? CpuPercent(cpuTime - before.Cpu, now - before.At, config.Cpus) : null;
+        double? cpu = lastCpu is { } before ? CpuPercent(cpuTime - before.Cpu, now - before.At, activeProcessors ?? config.Cpus) : null;
         lastCpu = (now, cpuTime);
         long memory = process.WorkingSet64;
         double? gpuPercent = null;
@@ -76,14 +83,30 @@ public sealed class VmMonitor : IDisposable
                     if (lastFrames is { } seen) fps = Rate(seen.Frames, count, at - seen.At);
                     lastFrames = (at, count);
                 }
+                // Rootstock may run fewer processors than the saved configuration.
+                // Reuse the frame connection and query once per QEMU process.
+                if (config.IsArm64 && !requestedProcessors)
+                {
+                    requestedProcessors = true;
+                    activeProcessors = await ProcessorCount(qmp, timeout.Token);
+                }
             }
             catch (Exception e) when (e is IOException or OperationCanceledException or TimeoutException or InvalidOperationException or FormatException) { lastFrames = null; }
         }
-        return new(cpu, gpuPercent, memory, (long)config.MemoryMiB * 1024 * 1024, fps);
+        if (now >= nextDiagnostics)
+        {
+            var directory = rt["run_directory"]?.GetValue<string>() ?? Path.Combine(config.DirectoryPath, "logs");
+            diagnostics = VmDiagnostics.Recent(directory, config.IsArm64);
+            nextDiagnostics = now.AddSeconds(5);
+        }
+        return new(cpu, gpuPercent, memory, (long)config.MemoryMiB * 1024 * 1024, fps) { Diagnostics = diagnostics, ActiveProcessors = activeProcessors };
     }
 
     /// <summary>The QMP arguments that read the frames QEMU's display device (LaunchPlan's gfx) has presented.</summary>
     public static JsonObject FrameCount() => new() { ["path"] = "/machine/peripheral/gfx", ["property"] = "x-frames" };
+
+    public static async Task<int?> ProcessorCount(QmpClient qmp, CancellationToken token) =>
+        await qmp.Execute("query-cpus-fast", token) is JsonArray { Count: > 0 } processors ? processors.Count : null;
 
     /// <summary>Processor time <paramref name="used"/> over <paramref name="elapsed"/>, in percent of <paramref name="processors"/> processors; null for no time.</summary>
     public static double? CpuPercent(TimeSpan used, TimeSpan elapsed, int processors)
@@ -123,6 +146,7 @@ public sealed class VmMonitor : IDisposable
     void Forget()
     {
         process?.Dispose(); process = null; lastCpu = null; lastFrames = null;
+        nextDiagnostics = default; diagnostics = null; activeProcessors = null; requestedProcessors = false;
     }
 
     public void Dispose() { Forget(); gpu?.Dispose(); gpu = null; }

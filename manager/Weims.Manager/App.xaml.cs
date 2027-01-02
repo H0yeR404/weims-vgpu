@@ -30,7 +30,7 @@ public partial class App : Application
     {
         if (!CreateStartupWindow) return;
         base.OnStartup(e);
-        SetCurrentProcessExplicitAppUserModelID("Weims.Manager.Preview");
+        SetCurrentProcessExplicitAppUserModelID("Weims.Manager");
         DispatcherUnhandledException += (_, args) =>
         {
             args.Handled = true;

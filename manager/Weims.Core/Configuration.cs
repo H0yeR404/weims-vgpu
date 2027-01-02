@@ -38,6 +38,7 @@ public sealed class VmConfig : Observable, IDataErrorInfo
     int Number(string key, int fallback) => Data[key]?.GetValue<int>() ?? fallback;
     void Write<T>(string key, T value, [CallerMemberName] string? property = null) { Data[key] = JsonSerializer.SerializeToNode(value); Changed(property); Changed(nameof(Summary)); }
     public int Cpus { get => Number("cpus", 8); set => Write("cpus", value); }
+    public int RootstockCpuLimit { get => Number("rootstock_cpu_limit", 8); set => Write("rootstock_cpu_limit", value); }
     public int MemoryMiB { get => Number("memory_mib", 8192); set => Write("memory_mib", value); }
     public string Resolution { get => ReadText("resolution", "1920x1080"); set => Write("resolution", value); }
     // No longer acted on: the window's size is the guest's mode, which upstream's window does by itself.
@@ -117,7 +118,12 @@ public sealed class VmConfig : Observable, IDataErrorInfo
         if (Data["network_enabled"] is { } net && (net is not JsonValue flagNet || !flagNet.TryGetValue<bool>(out _)))
             throw new InvalidDataException(Text.Get("network_enabled 应为 true 或 false。", "network_enabled must be true or false.", "network_enabled は true か false にしてください。"));
         if (this[nameof(SshPortInput)] != "") throw new InvalidDataException(Text.Get("端口输入无效，请返回硬件与网络页面修正。", "Invalid port input. Correct it on the Hardware & Network page.", "ポートの入力が無効です。「ハードウェアとネットワーク」ページで修正してください。"));
-        if (Cpus < 2 || Cpus > 64) throw new InvalidDataException(Text.Get("CPU 核心数应在 2–64 之间。", "CPU cores must be between 2 and 64.", "CPU コア数は 2〜64 にしてください。"));
+        // Older ARM64 guests can keep their original vCPU request when other settings change.
+        if (IsArm64 && (Cpus < 1 || Cpus > Arm64Control.MaxCpus && Cpus != ArmSource?.Arm64?.Cpus))
+            throw new InvalidDataException(Text.Get("ARM64 核心数应在 1–16 之间。", "ARM64 vCPUs must be between 1 and 16.", "ARM64 の vCPU は 1～16 にしてください。"));
+        if (IsArm64 && RootstockCpuLimit is not (8 or 12 or 16))
+            throw new InvalidDataException(Text.Get("Rootstock 核心上限只能选 8、12 或 16。", "Choose a Rootstock vCPU limit of 8, 12 or 16.", "Rootstock の vCPU 上限は 8、12、16 から選んでください。"));
+        if (IsIntel && (Cpus < 2 || Cpus > 64)) throw new InvalidDataException(Text.Get("CPU 核心数应在 2–64 之间。", "CPU cores must be between 2 and 64.", "CPU コア数は 2〜64 にしてください。"));
         if (MemoryMiB < 4096 || MemoryMiB > 262144 || MemoryMiB % 1024 != 0) throw new InvalidDataException(Text.Get("内存应为 4096–262144 MiB，且为 1024 的整数倍。", "Memory must be 4096–262144 MiB in multiples of 1024.", "メモリは 4096〜262144 MiB で、1024 の倍数にしてください。"));
         var m = Regex.Match(Resolution, @"^(\d{3,4})x(\d{3,4})$");
         if (!m.Success || !int.TryParse(m.Groups[1].Value, out int w) || !int.TryParse(m.Groups[2].Value, out int h) || w < 800 || w > 4096 || h < 600 || h > 2160)
@@ -167,6 +173,8 @@ public sealed class VmConfig : Observable, IDataErrorInfo
     {
         if (IsArm64 && !File.Exists(ConfigPath)) { Save(); return; }
         var stored = Load(ConfigPath);
+        // Validate against the same controller snapshot without copying pending hardware edits.
+        stored.ArmSource = ArmSource;
         foreach (var key in keys) { if (Data[key] is { } value) stored.Data[key] = value.DeepClone(); else stored.Data.Remove(key); }
         stored.Validate(false);
         JsonFiles.Write(ConfigPath, stored.Data);

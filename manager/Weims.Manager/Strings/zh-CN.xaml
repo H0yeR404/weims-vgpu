@@ -204,7 +204,7 @@
 <sys:String x:Key="S200">高级选项 · 自备引导文件</sys:String>
 <sys:String x:Key="S201">使用自备引导文件与端口，替代自动准备</sys:String>
 <sys:String x:Key="S202">准备完成后，在独立恢复窗口中安装 macOS。</sys:String>
-<sys:String x:Key="S203">2.0.0-preview.1 · 请为重要数据保留备份。</sys:String>
+<sys:String x:Key="S203">2.0.0 · 请为重要数据保留备份。</sys:String>
  <sys:String x:Key="UpdateTitle">软件更新</sys:String>
  <sys:String x:Key="UpdateCheck">检查更新</sys:String>
  <sys:String x:Key="UpdateAuto">自动检查更新</sys:String>
@@ -217,11 +217,12 @@
  <sys:String x:Key="UpdateInstall">一键更新</sys:String>
  <sys:String x:Key="UpdateNotes">更新说明</sys:String>
  <sys:String x:Key="UpdateHelp">从官方 GitHub 仓库下载并校验 SHA256 后安装。安装前请关闭所有虚拟机；管理器将重新启动。免安装版会安装到当前用户的 Weims Manager 文件夹；虚拟机磁盘和运行环境路径保留。</sys:String>
- <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 2.0.0-preview.1
+ <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 2.0.0
 
 • 同一列表管理 Intel 和 ARM64。Intel 保留 OpenCore 与 WHPX，支持六个恢复版本。
 • macOS 27 通过 IPSW 恢复。优先使用 Rootstock 和 Metal，回退到 TCG 时声音关闭。
-• ARM64 Guest Tools 支持配对、共享文件夹、剪贴板和标题栏防吸附。请在副本上试用。</sys:String>
+• ARM64 Guest Tools 支持配对、共享文件夹、剪贴板和标题栏防吸附。在 W 菜单中启用防吸附，并授予辅助功能权限。
+• Windows 图形内存导入增加并发写入保护。Rootstock beta.7 可在虚拟机目录中缓存已翻译的代码。</sys:String>
  <sys:String x:Key="RuntimeWelcome">把环境准备交给 Weims</sys:String>
  <sys:String x:Key="RuntimeAutomatic">自动准备并校验所需组件，保存全部路径。优先使用随附的运行组件，缺少的依赖项会按需下载。</sys:String>
  <sys:String x:Key="RuntimeComponents">虚拟机运行组件</sys:String>
@@ -303,11 +304,15 @@
 <sys:String x:Key="UpdateOlderInstall">安装此版本</sys:String>
 <sys:String x:Key="ArmTitle">macOS 27 · Apple Silicon（ARM64）</sys:String>
 <sys:String x:Key="ArmManage">IPSW 恢复</sys:String>
-<sys:String x:Key="ArmHint">选择在线版本或本地 IPSW。优先使用 Rootstock，条件不满足时使用较慢的 TCG。</sys:String>
+<sys:String x:Key="ArmHint">选择在线版本或本地 IPSW。Rootstock 不可用时会回退到 TCG。</sys:String>
+<sys:String x:Key="ArmCpuLimit">Rootstock 核心上限（高级）</sys:String>
+<sys:String x:Key="ArmDefault">默认</sys:String>
+<sys:String x:Key="ArmExperimental">实验性</sys:String>
+<sys:String x:Key="ArmLimits">默认上限按可用逻辑线程的 2/3 计算，范围为 1–8 核。使用 12 或 16 核时，还需调高 CPU 核心数并确保可用线程足够。解锁可能导致启动变慢或卡顿。此上限不影响 TCG。Rootstock 最多支持 188 GiB（192512 MiB）内存。</sys:String>
 <sys:String x:Key="ArmIpsw">IPSW 文件、版本号或 latest</sys:String>
 <sys:String x:Key="ArmDisk">磁盘 (GiB)</sys:String>
 <sys:String x:Key="ArmMemory">内存 (GiB)</sys:String>
-<sys:String x:Key="ArmCpus">CPU 核心</sys:String>
+<sys:String x:Key="ArmCpus">CPU 核心（1–16）</sys:String>
 <sys:String x:Key="ArmNetwork">允许虚拟机联网</sys:String>
 <sys:String x:Key="ArmCreateInfo">版本号和 latest 可能下载数十 GB。恢复会连接 Apple 验证签名，完成后不会启动虚拟机。</sys:String>
 <sys:String x:Key="ArmToolsHint">连接 Guest Tools 需开启网络和集成。登录后可在 W 菜单中开启标题栏防吸附。</sys:String>

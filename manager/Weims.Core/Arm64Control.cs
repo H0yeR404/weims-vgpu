@@ -15,6 +15,8 @@ namespace Weims.Core;
 /// </summary>
 public static class Arm64Control
 {
+    public const int MaxCpus = 16;
+    public const int RootstockMaxGiB = 188;
     public const string ToolsArchive = "Weims-Guest-Tools-ARM64.zip";
     public static string ToolsPath(string applicationDirectory) => Path.Combine(applicationDirectory, "guest-tools", ToolsArchive);
 
@@ -27,10 +29,15 @@ public static class Arm64Control
         Weims.Cli arm64 tools-install --name NAME
         After login on macOS 27, tools-install sends a read-only Files disc. Copy its ZIP
         to Downloads, extract it and open Install Weims Guest Tools. Eject Files when done.
+        Set 1 to 16 ARM64 vCPUs. Windows Rootstock supports up to 188 GiB. TCG can use more RAM.
+        Advanced: --rootstock-cpu-limit 8|12|16 on create or set. 8 restores the default (two thirds of
+        available threads, at least 1 and at most 8). Experimental 12 and 16 may slow or stall startup.
+        The limit never raises --cpus or exceeds the available threads. TCG ignores it.
+        Example: Weims.Cli arm64 set --name Test27 --cpus 12 --rootstock-cpu-limit 12
         Settings: --cpus N, --memory-gib N, --network true|false, --ssh-port 0|PORT,
         --resolution WxH, --borderless true|false, --audio true|false. Set also takes --microphone true|false.
         With networking and integration on, tools-install inserts the ARM64 pairing disk instead.
-        Use arm64 status --name NAME for the shared config path and live accelerator.
+        Use arm64 status --name NAME for the shared config path, live accelerator, runtime verification and translation cache.
         Shared tools and USB commands accept --config PATH just like Intel guests.
         All ARM64 commands accept --runtime PATH and --data-dir PATH.
         Windows x64 uses Rootstock when compatible, otherwise TCG. Create restores a new disk without starting it. The first
@@ -52,7 +59,7 @@ public static class Arm64Control
                 "--runtime" or "--data-dir" => true,
                 "--name" => action != "list",
                 "--destination" or "--ipsw" or "--disk-gib" => action == "create",
-                "--cpus" or "--memory-gib" or "--network" or "--ssh-port" or "--audio" or "--resolution"
+                "--cpus" or "--rootstock-cpu-limit" or "--memory-gib" or "--network" or "--ssh-port" or "--audio" or "--resolution"
                     or "--borderless" => action is "create" or "set",
                 "--microphone" => action == "set",
                 _ => false
@@ -135,7 +142,18 @@ public static class Arm64Control
         if (action == "shutdown") Option("--timeout", "0"); // The upstream default can power off a slow guest.
         if (action == "tools-install") cmd.Add(ToolsPath(applicationDirectory));
         int before = cmd.Count;
-        if (options.ContainsKey("--cpus")) Option("--cpus", Number("--cpus").ToString(CultureInfo.InvariantCulture));
+        if (options.ContainsKey("--cpus"))
+        {
+            int cpus = Number("--cpus");
+            if (cpus > MaxCpus) throw new ArgumentException($"An ARM64 VM supports up to {MaxCpus} vCPUs.");
+            Option("--cpus", cpus.ToString(CultureInfo.InvariantCulture));
+        }
+        if (options.TryGetValue("--rootstock-cpu-limit", out var limit))
+        {
+            if (limit is not ("8" or "12" or "16"))
+                throw new ArgumentException("Use --rootstock-cpu-limit 8, 12 or 16.");
+            Option("--rootstock-cpu-limit", limit);
+        }
         if (options.ContainsKey("--memory-gib")) Option("--memory", Number("--memory-gib") + "G");
         foreach (var key in new[] { "--network", "--audio", "--borderless", "--microphone" })
         {
@@ -167,17 +185,30 @@ public static class Arm64Control
     }
 
     public sealed record Settings(int Cpus, int MemoryMiB, string Disk, string Socket, bool Network,
-        bool Bridged, int? SshPort, bool Audio, bool Microphone, string Resolution, bool Borderless);
+        bool Bridged, int? SshPort, bool Audio, bool Microphone, string Resolution, bool Borderless,
+        int RootstockCpuLimit = 8);
 
     // The package binds the controller and ARM64 QEMU. A bad or missing monitor still
     // permits the matching USB/input devices on the slower emulation path.
     sealed record RuntimeManifest(int Format, ArmBuild? Arm64);
     sealed record ArmBuild(string Accelerator, bool RootstockCompiled, bool RootstockAvailable, string CtlSha256,
-        string QemuSha256, string MonitorVersion, int? MonitorAbi, string MonitorSha256, string UsbBus);
+        string QemuSha256, string MonitorVersion, int? MonitorAbi, string MonitorSha256, string UsbBus,
+        bool TranslationCache = false, bool GpuImportGate = false);
     static readonly JsonSerializerOptions ManifestOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
-    public const string MonitorHash = "4d8eba897058c2549848413f458d883dfd409c4036273438acdd49e8cdb23598";
+    public const string MonitorVersion = "0.1.0-beta.7";
+    public const string MonitorHash = "b54be38c78cbb39fa1a8d73e1cd4bdd38b563e104941006823f2fdc44d0bcea0";
 
     public static async Task<(bool Devices, bool Rootstock)> RuntimeSupport(ProcessStartInfo command)
+    {
+        var result = await InspectRuntime(command);
+        return (result.Devices, result.Rootstock);
+    }
+
+    // The running accelerator comes only from the controller. Static file checks
+    // never open a WHP partition or imply that the host passed QEMU's CPU probe.
+    readonly record struct Support(bool Devices, bool Rootstock, bool Cache, bool Gate);
+
+    static async Task<Support> InspectRuntime(ProcessStartInfo command)
     {
         var path = Path.Combine(command.WorkingDirectory, "weims-runtime.json");
         if (!File.Exists(path)) return default;
@@ -194,12 +225,34 @@ public static class Arm64Control
                 || !await Matches(command.FileName, arm.CtlSha256)
                 || !await Matches(command.Environment["REIMS_CTL_QEMU"]!, arm.QemuSha256)) return default;
             var devices = arm.UsbBus == "weims.0";
+            var fallback = new Support(devices, false, false, arm.GpuImportGate);
             if (arm is not { Accelerator: "auto", RootstockCompiled: true, RootstockAvailable: true,
-                MonitorVersion: "0.1.0-beta.2", MonitorAbi: 8, MonitorSha256: MonitorHash }) return (devices, false);
-            try { return (devices, await Matches(Path.Combine(command.WorkingDirectory, "rootstock.bin"), MonitorHash)); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return (devices, false); }
+                MonitorVersion: MonitorVersion, MonitorAbi: 8, MonitorSha256: MonitorHash }) return fallback;
+            try
+            {
+                if (!await Matches(Path.Combine(command.WorkingDirectory, "rootstock.bin"), MonitorHash)) return fallback;
+                return new(devices, true, arm.TranslationCache, arm.GpuImportGate);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return fallback; }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return default; }
+    }
+
+    public static async Task<string> RuntimeSummary(ProcessStartInfo command, string vmDirectory)
+    {
+        var support = await InspectRuntime(command);
+        var check = support.Rootstock
+            ? Text.Get("组件校验通过", "Runtime files verified", "ランタイム検証済み")
+            : Text.Get("组件缺失或校验失败，回退 TCG", "Missing or mismatched files, fallback to TCG", "コンポーネント不足または不一致、TCG に切り替え");
+        var gate = support.Gate
+            ? Text.Get("支持 GPU 导入保护", "GPU import protection supported", "GPU 取り込み保護に対応")
+            : Text.Get("未确认 GPU 导入保护", "GPU import protection unverified", "GPU 取り込み保護は未確認");
+        var summary = $"Rootstock {MonitorVersion} · ABI 8 · {check} · {gate}";
+        if (!support.Cache) return summary;
+        // This is a logical length. A sparse translation file need not occupy that much disk.
+        var file = new FileInfo(Path.Combine(vmDirectory, "translated-code"));
+        var cache = file.Exists ? $"{file.Length / 1048576.0:N1} MiB" : Text.Get("尚未创建", "Not created", "未作成");
+        return summary + "\n" + Text.Get("翻译缓存逻辑大小", "Translation cache logical size", "変換キャッシュの論理サイズ") + " · " + cache;
     }
 
     public static async Task<FileStream> VerifiedMedia(string media, string expectedName)

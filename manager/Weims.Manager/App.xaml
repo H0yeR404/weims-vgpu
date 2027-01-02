@@ -3,6 +3,20 @@
   <!-- The look of Weims's Snow and Shadow appearances: frosted glass panels over the theme's picture; buttons, inputs and switches are boxes with rounded corners. -->
   <FontFamily x:Key="UiFont">Segoe UI, Microsoft YaHei UI</FontFamily>
   <w:GiBText x:Key="GiB"/>
+  <x:Array x:Key="RootstockLimits" Type="{x:Type sys:Int32}" xmlns:sys="clr-namespace:System;assembly=mscorlib">
+   <sys:Int32>8</sys:Int32><sys:Int32>12</sys:Int32><sys:Int32>16</sys:Int32>
+  </x:Array>
+  <DataTemplate x:Key="RootstockChoice">
+   <StackPanel Orientation="Horizontal">
+    <TextBlock Text="{Binding StringFormat={}{0} vCPU}"/>
+    <TextBlock Foreground="{DynamicResource Muted}" Margin="8,0,0,0">
+     <TextBlock.Style><Style TargetType="TextBlock">
+      <Setter Property="Text" Value="{DynamicResource ArmExperimental}"/>
+      <Style.Triggers><DataTrigger Binding="{Binding}" Value="8"><Setter Property="Text" Value="{DynamicResource ArmDefault}"/></DataTrigger></Style.Triggers>
+     </Style></TextBlock.Style>
+    </TextBlock>
+   </StackPanel>
+  </DataTemplate>
   <Style TargetType="Window"><Setter Property="FontFamily" Value="{DynamicResource UiFont}"/><Setter Property="FontSize" Value="14"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="Background" Value="{DynamicResource Base}"/></Style>
   <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/></Style>
   <Style TargetType="AccessText"><Setter Property="TextWrapping" Value="Wrap"/></Style>

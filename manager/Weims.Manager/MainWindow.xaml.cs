@@ -14,8 +14,6 @@ public partial class MainWindow : Window
     readonly MainViewModel vm;
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(5) };
     bool refreshing;
-    public int[] CpuChoices { get; } = [2, 4, 6, 8, 12, 16, 24, 32, 48, 64];
-    public int[] MemoryChoices { get; } = [4096, 8192, 12288, 16384, 24576, 32768, 49152, 65536, 98304, 131072, 262144];
     public string[] ResolutionChoices { get; } = ["1280x800", "1440x900", "1600x900", "1920x1080", "1920x1200", "2048x1152", "2560x1440", "2560x1600", "3440x1440", "3840x2160"];
     public IReadOnlyList<MacModel.Choice> MacModelChoices => MacModel.Choices;
     public MainWindow(MainViewModel model, bool detectOnLoad = true)
@@ -230,10 +228,15 @@ public partial class MainWindow : Window
     }
     async void ReadLogs(object sender, RoutedEventArgs e) => await Work(async () =>
     {
+        var current = Current();
         var dir = LogDirectory();
-        if (!Directory.Exists(dir)) throw new DirectoryNotFoundException(Text.Get("尚无运行日志。", "No runtime logs yet.", "実行ログはまだありません。"));
-        var files = Current().IsArm64 ? new[] { "qemu.log" } : new[] { "stderr.log", "stdout.log", "serial.log" };
-        vm.Details = await Task.Run(() => string.Join("\n", files.Where(n => File.Exists(Path.Combine(dir,n))).Select(n => n + "\n" + ReadTail(Path.Combine(dir,n)))));
+        var summary = current.IsArm64 ? await vm.Arm.RuntimeSummary(current) : "";
+        if (!Directory.Exists(dir) && !current.IsArm64) throw new DirectoryNotFoundException(Text.Get("尚无运行日志。", "No runtime logs yet.", "実行ログはまだありません。"));
+        var files = current.IsArm64 ? new[] { "qemu.log" } : new[] { "stderr.log", "stdout.log", "serial.log" };
+        var tail = await Task.Run(() => string.Join("\n", files.Where(n => File.Exists(Path.Combine(dir,n))).Select(n => n + "\n" + ReadTail(Path.Combine(dir,n)))));
+        var recent = await Task.Run(() => VmDiagnostics.Recent(dir, current.IsArm64));
+        var resets = await Task.Run(() => DisplayResets.Recent(VmDiagnostics.LogPath(dir, current.IsArm64)));
+        vm.Details = string.Join("\n\n", new[] { summary, recent, resets, tail }.Where(s => s.Length != 0));
         vm.Message = Text.Get("已读取最近日志尾部；启动密钥不出现在参数预览中。", "Recent log tails loaded. Startup keys are hidden in argument previews.", "最近のログの末尾を読み込みました。引数のプレビューでは起動キーを表示しません。");
     });
     static string ReadTail(string path)

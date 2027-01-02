@@ -1,5 +1,56 @@
+diff --git a/crates/monitor/src/orders/pages/histories.rs b/crates/monitor/src/orders/pages/histories.rs
+index f0c62410ac..996a9cfda3 100644
+--- a/crates/monitor/src/orders/pages/histories.rs
++++ b/crates/monitor/src/orders/pages/histories.rs
+@@ -723,6 +723,46 @@ fn with_runs() -> Vec<(&'static str, History)> {
+             ),
+         ],
+     );
++    // A has walked all three pages. Change the middle one, then fill the
++    // rest of the log with invalidations of a different page. A can resume
++    // while the next entry replaces the first but the head has yet to move.
++    // Order 1405 exposes the lost change if the whole ring can be read.
++    let other_page = at(2, Some(2), true);
++    add(
++        "a change is overwritten before the head of the full log moves",
++        &[],
++        vec![
++            (
++                A,
++                vec![
++                    Run(2, 0),
++                    Run(1, 0),
++                    Run(0, 0),
++                    Tell,
++                    Await(2),
++                    Run(0, 0),
++                    Run(1, 0),
++                ],
++            ),
++            (
++                B,
++                vec![
++                    Await(1),
++                    other(last(0) + 8, 9, false),
++                    Dsb,
++                    at(1, Some(1), true),
++                    Dsb,
++                    other_page,
++                    other_page,
++                    other_page,
++                    Dsb,
++                    Tell,
++                    other_page,
++                    Dsb,
++                ],
++            ),
++        ],
++    );
+     all
+ }
+
 diff --git a/crates/run-vm/src/linux.rs b/crates/run-vm/src/linux.rs
-index 276d28fb18..5994594809 100644
+index f071ff6ecd..9b57f98ba0 100644
 --- a/crates/run-vm/src/linux.rs
 +++ b/crates/run-vm/src/linux.rs
 @@ -1,5 +1,6 @@
@@ -9,7 +60,7 @@ index 276d28fb18..5994594809 100644
  use std::io::Read;
 
  use crate::{Error, tree};
-@@ -30,6 +31,31 @@ pub struct Placed {
+@@ -32,6 +33,31 @@ pub struct Placed {
      pub x0: u64,
  }
 
@@ -39,9 +90,9 @@ index 276d28fb18..5994594809 100644
 +}
 +
  impl Linux {
-     /// The device tree goes first, then the kernel, then the first programs.
+     /// The device tree goes first, then the kernel, then the first programs. `cpus` says how many there are, and how they are numbered.
      ///
-@@ -66,7 +92,11 @@ impl Linux {
+@@ -68,7 +94,11 @@ impl Linux {
              ));
          }
          let shown = (files.len > 0).then_some(files);

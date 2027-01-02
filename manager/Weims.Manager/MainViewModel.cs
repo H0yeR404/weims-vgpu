@@ -12,9 +12,19 @@ public sealed class MainViewModel : Observable
     public ObservableCollection<VmConfig> Machines { get; } = new();
     public EngineSettings Engine { get; }
     VmConfig? selected; bool busy, canEdit, isRunning; int page; string status = Text.Get("请选择虚拟机", "Select a virtual machine", "仮想マシンを選択してください"), message = Text.Get("欢迎使用 Weims。导入已有虚拟机，或通过恢复镜像开始。", "Welcome to Weims. Import a VM or start with a recovery image.", "Weims へようこそ。VM をインポートするか、復元イメージから始めてください。"), details = "";
-    public VmConfig? Selected { get => selected; set { if (Set(ref selected, value)) { Changed(nameof(HasVm)); Changed(nameof(ShowIntel)); Changed(nameof(ShowArm)); Changed(nameof(Platform)); Changed(nameof(CanConfigure)); Changed(nameof(CanIntegrate)); ClipboardChanged(); SharesChanged(); PairingOpen = false; PairingDigits = ""; PairingPrompt = ""; } } }
+    public VmConfig? Selected { get => selected; set { if (Set(ref selected, value)) { Changed(nameof(HasVm)); Changed(nameof(ShowIntel)); Changed(nameof(ShowArm)); Changed(nameof(SelectedArm)); Changed(nameof(CpuChoices)); Changed(nameof(MemoryChoices)); Changed(nameof(Platform)); Changed(nameof(CanConfigure)); Changed(nameof(CanIntegrate)); ClipboardChanged(); SharesChanged(); PairingOpen = false; PairingDigits = ""; PairingPrompt = ""; } } }
     public bool ShowIntel => Selected?.IsArm64 != true;
     public bool ShowArm => Selected?.IsArm64 == true;
+    public VmConfig? SelectedArm => ShowArm ? Selected : null;
+    // Switching architectures must keep custom values, including those from older controllers.
+    static int[] Presets(int[] choices, int? current) =>
+        current is > 0 && !choices.Contains(current.Value) ? choices.Append(current.Value).Order().ToArray() : choices;
+
+    public int[] CpuChoices => Presets(ShowArm ? [1, 2, 4, 6, 8, 12, Arm64Control.MaxCpus]
+        : [2, 4, 6, 8, 12, 16, 24, 32, 48, 64], Selected?.Cpus);
+    public int[] MemoryChoices => Presets([4096, 8192, 12288, 16384, 24576, 32768, 49152, 65536, 98304, 131072,
+        ShowArm ? Arm64Control.RootstockMaxGiB * 1024 : 262144], Selected?.MemoryMiB);
+
     public string Platform => Selected?.IsArm64 != true ? "Windows · WHPX" : (Running ? Selected.ArmSource?.Accelerator : null) switch
     {
         "rootstock" => "Windows · Rootstock",

@@ -44,12 +44,15 @@ Copy-Item -LiteralPath "$root/licenses/GPL-3.0-or-later.txt" -Destination "$smb/
 Copy-Item -LiteralPath "$PSScriptRoot/third_party/SMBLibrary/README.md" -Destination "$smb/README.md"
 Copy-Item -LiteralPath "$root/LICENSE" -Destination "$out/LICENSE"
 Copy-Item -LiteralPath "$root/NOTICE.md" -Destination "$out/NOTICE.md"
-Copy-Item -LiteralPath "$PSScriptRoot/README.zh-CN.md" -Destination "$out/使用说明.md"
-Copy-Item -LiteralPath "$PSScriptRoot/README.md" -Destination "$out/README.md"
-Copy-Item -LiteralPath "$PSScriptRoot/README.ja.md" -Destination "$out/README.ja.md"
+# The archive puts all three guides and the notes together at its root.
+foreach ($suffix in "", ".zh-CN", ".ja") {
+    $guide = [IO.File]::ReadAllText("$PSScriptRoot/README$suffix.md").Replace('](../docs/', '](').Replace('](README.zh-CN.md)', '](使用说明.md)')
+    $filename = if ($suffix -eq '.zh-CN') { '使用说明.md' } else { "README$suffix.md" }
+    [IO.File]::WriteAllText((Join-Path $out $filename), $guide)
+    Copy-Item -LiteralPath "$root/docs/release-2.0.0$suffix.md" -Destination $out
+}
 Copy-Item -LiteralPath "$root/docs/arm64.md" -Destination $out
-Get-ChildItem "$root/docs/release-*.md" -Include "release-1.5.0*.md","release-2.0.0-preview.1*.md" | Copy-Item -Destination $out
-# For local testing before a runtime release. Only the output catalog refers to the bundled ZIP.
+# Pin the portable and setup builds to the bundled runtime without changing the source catalog.
 if ($RuntimeArchive) {
     $archive = Get-Item -LiteralPath $RuntimeArchive
     if ($archive.PSIsContainer -or $archive.Name -cnotmatch '^(weims-runtime-[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.]+)?)-win-x64\.zip$') { throw 'Expected a ZIP from package-runtime.py' }

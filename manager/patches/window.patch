@@ -1,12 +1,12 @@
 diff --git a/Cargo.lock b/Cargo.lock
-index 64124ba71b..f3da93836c 100644
+index 64124ba71b..aec9c49d55 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -172,6 +172,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
  [[package]]
  name = "metal2vulkan"
  version = "0.2.0"
-+source = "git+https://github.com/steelbrain/metal2vulkan?rev=da1d2f2621e93edd6007bd4d31a58312157bd56d#da1d2f2621e93edd6007bd4d31a58312157bd56d"
++source = "git+https://github.com/steelbrain/metal2vulkan?rev=8ae20d2afb38519216390d3154bf9636be8f1fe8#8ae20d2afb38519216390d3154bf9636be8f1fe8"
  dependencies = [
   "ash",
   "metal2vulkan-air",
@@ -14,7 +14,7 @@ index 64124ba71b..f3da93836c 100644
  [[package]]
  name = "metal2vulkan-air"
  version = "0.2.0"
-+source = "git+https://github.com/steelbrain/metal2vulkan?rev=da1d2f2621e93edd6007bd4d31a58312157bd56d#da1d2f2621e93edd6007bd4d31a58312157bd56d"
++source = "git+https://github.com/steelbrain/metal2vulkan?rev=8ae20d2afb38519216390d3154bf9636be8f1fe8#8ae20d2afb38519216390d3154bf9636be8f1fe8"
  dependencies = [
   "sha2",
  ]
@@ -22,15 +22,26 @@ index 64124ba71b..f3da93836c 100644
  [[package]]
  name = "metal2vulkan-runtime"
  version = "0.2.0"
-+source = "git+https://github.com/steelbrain/metal2vulkan?rev=da1d2f2621e93edd6007bd4d31a58312157bd56d#da1d2f2621e93edd6007bd4d31a58312157bd56d"
++source = "git+https://github.com/steelbrain/metal2vulkan?rev=8ae20d2afb38519216390d3154bf9636be8f1fe8#8ae20d2afb38519216390d3154bf9636be8f1fe8"
  dependencies = [
   "ash",
   "libc",
 diff --git a/crates/reims-ctl/src/cli.rs b/crates/reims-ctl/src/cli.rs
-index 64418f7208..38989d9ff9 100644
+index 1d01fa61b9..6178a2f7b7 100644
 --- a/crates/reims-ctl/src/cli.rs
 +++ b/crates/reims-ctl/src/cli.rs
-@@ -2590,7 +2590,8 @@ fn list(json: bool) -> Result<()> {
+@@ -1587,6 +1587,10 @@ pub struct Settings {
+     /// 16 for an arm64 VM
+     #[arg(long)]
+     pub cpus: Option<u32>,
++    /// Windows Rootstock vCPU cap for this arm64 VM. 8 restores the default host share.
++    /// 12 or 16 overrides that share and can cause stalls on a busy host
++    #[arg(long, value_name = "8|12|16")]
++    pub rootstock_cpu_limit: Option<u32>,
+     /// The threads of each of an x86-64 VM's cores, 1 or 2 (the default on a Linux host whose
+     /// cores run two threads each and are of one kind): 16 vCPUs of 2 threads each are 8 cores.
+     /// Without --cpus, the cores stay as many as they are
+@@ -2608,7 +2612,8 @@ fn list(json: bool) -> Result<()> {
      if json {
          let mut out = Vec::new();
          for e in &reg.vms {
@@ -40,7 +51,7 @@ index 64418f7208..38989d9ff9 100644
                  Ok(vm) => {
                      let (pid, paused, state) = state(&vm);
                      let why = match state {
-@@ -2599,11 +2600,32 @@ fn list(json: bool) -> Result<()> {
+@@ -2617,11 +2622,33 @@ fn list(json: bool) -> Result<()> {
                      };
                      let running = state == State::Running;
                      let headless = running && runtime::started_headless(&vm);
@@ -49,6 +60,7 @@ index 64418f7208..38989d9ff9 100644
 +                    if vm.config.profile == Profile::VmappleArm64 && e.name == vm.config.name {
 +                        arm = Some(serde_json::json!({
 +                            "cpus": vm.config.cpus,
++                            "rootstockCpuLimit": vm.config.rootstock_cpu_limit.unwrap_or(8),
 +                            "memoryMiB": vm.config.memory_mib,
 +                            "disk": vm.disk(),
 +                            "socket": vm.qmp_socket(),
@@ -75,7 +87,7 @@ index 64418f7208..38989d9ff9 100644
                  }
              };
              let mut v =
-@@ -2614,6 +2636,12 @@ fn list(json: bool) -> Result<()> {
+@@ -2632,6 +2659,12 @@ fn list(json: bool) -> Result<()> {
              if headless {
                  v["headless"] = true.into();
              }
@@ -88,11 +100,175 @@ index 64418f7208..38989d9ff9 100644
              out.push(v);
          }
          println!("{}", serde_json::to_string_pretty(&out)?);
+@@ -2740,6 +2773,7 @@ fn spec_given(a: &CreateArgs) -> Result<Spec> {
+         .map(|d| paths::absolute(&d.to_string_lossy()));
+     let given = &a.settings;
+     s.cpus = given.cpus;
++    s.rootstock_cpu_limit = given.rootstock_cpu_limit;
+     s.threads_per_core = given.threads_per_core;
+     s.memory_mib = given.memory.as_deref().map(parse_size_mib).transpose()?;
+     s.disk = match (&a.disk_size, &a.disk) {
+@@ -3294,7 +3328,7 @@ pub fn describe(vm: &Vm, host: Host, paused: Option<&runtime::Paused>) -> Vec<(S
+     let engine = engine.as_deref();
+     add("kind", c.profile.describe_on(host, engine));
+     add("directory", paths::tilde(&vm.dir));
+-    let threads = crate::engine::threads(host, engine, create::host_cpus());
++    let threads = crate::engine::vm_threads(vm, host, engine, create::host_cpus());
+     add("cpus", create::cpus_line(c, threads));
+     add("memory", format_mib(c.memory_mib));
+     // A disk in the VM's directory by its file name: the directory is the line above.
+@@ -3757,6 +3791,9 @@ fn apply_set(
+         c.cpus = create::layout_of(c).cores.saturating_mul(threads);
+         c.threads_per_core = Some(threads);
+     }
++    if let Some(limit) = given.rootstock_cpu_limit {
++        c.rootstock_cpu_limit = Some(limit);
++    }
+     if let Some(n) = given.cpus {
+         c.cpus = n;
+         c.check_cpus()?;
+@@ -6917,6 +6954,47 @@ mod tests {
+         assert!(!file.contains("refresh"), "{file}");
+     }
+
++    #[test]
++    fn rootstock_cpu_limit_is_explicit_and_belongs_to_one_arm64_vm() {
++        let env = Env::new("set-rootstock-cpu-limit");
++        let (intel, arm) = (env.root.join("vms/t"), env.root.join("vms/a"));
++        register("t", &intel, &config(""));
++        register(
++            "a",
++            &arm,
++            "name = \"a\"\nprofile = \"vmapple-arm64\"\ncpus = 16\nmemory_mib = 4096\n\
++             disk = \"disk.img\"\n[vmapple]\naux = \"aux.img\"\necid = \"0x1\"\n",
++        );
++        let flag = "--rootstock-cpu-limit";
++        let save = |name: &str, key: &str, value: &str| {
++            set(
++                set_args(&["reims-ctl", "set", name, key, value]),
++                Host::current(),
++            )
++        };
++        let get = || Vm::load(&arm).unwrap().config;
++        assert_eq!(get().rootstock_cpu_limit, None);
++        assert!(save("t", flag, "16").is_err());
++        assert_eq!(Vm::load(&intel).unwrap().config.rootstock_cpu_limit, None);
++        for limit in [12, 16, 8] {
++            save("a", flag, &limit.to_string()).unwrap();
++            save("a", "--memory", "8G").unwrap();
++            assert_eq!(get().rootstock_cpu_limit, Some(limit));
++            assert_eq!(get().cpus, 16);
++        }
++        for bad in ["0", "9", "15", "17", "32"] {
++            assert!(save("a", flag, bad).is_err());
++            assert_eq!(get().rootstock_cpu_limit, Some(8));
++        }
++        let create =
++            Cli::try_parse_from(["reims-ctl", "create", "n", "--ipsw", "latest", flag, "12"])
++                .unwrap();
++        let Some(Cmd::Create(args)) = create.command else {
++            unreachable!()
++        };
++        assert_eq!(spec_given(&args).unwrap().rootstock_cpu_limit, Some(12));
++    }
++
+     /// `set --threads-per-core` keeps the cores and changes the vCPUs, where `--cpus` gives none,
+     /// and `show` says both; an odd count of two threads each is refused, and so are an arm64 VM's
+     /// threads, saving nothing.
+diff --git a/crates/reims-ctl/src/cli/settings_tests.rs b/crates/reims-ctl/src/cli/settings_tests.rs
+index ee8d0150f8..2be26c3572 100644
+--- a/crates/reims-ctl/src/cli/settings_tests.rs
++++ b/crates/reims-ctl/src/cli/settings_tests.rs
+@@ -16,6 +16,7 @@ use std::sync::atomic::AtomicBool;
+ fn values(argument: &str) -> &'static [&'static str] {
+     match argument {
+         "cpus" => &["0", "1", "3", "4", "16", "17", "256", "257", "4294967295"],
++        "rootstock_cpu_limit" => &["0", "8", "10", "12", "16", "17"],
+         "threads_per_core" => &["1", "2"],
+         "memory" => &[
+             "0", "512M", "2047M", "2G", "3G", "8GB", "1T", "900000T", "-1", "lots",
+diff --git a/crates/reims-ctl/src/create.rs b/crates/reims-ctl/src/create.rs
+index 724259a94d..fa6a77b49d 100644
+--- a/crates/reims-ctl/src/create.rs
++++ b/crates/reims-ctl/src/create.rs
+@@ -93,6 +93,7 @@ pub struct Spec {
+     pub dir: Option<PathBuf>,
+     pub profile: Option<Profile>,
+     pub cpus: Option<u32>,
++    pub rootstock_cpu_limit: Option<u32>,
+     /// The threads of each core, of an x86-64 VM's ([`cpu_layout`]).
+     pub threads_per_core: Option<u32>,
+     pub memory_mib: Option<u64>,
+@@ -135,6 +136,7 @@ impl Spec {
+             dir: None,
+             profile: None,
+             cpus: None,
++            rootstock_cpu_limit: None,
+             threads_per_core: None,
+             memory_mib: None,
+             disk: None,
+@@ -2413,6 +2415,7 @@ fn base_config(spec: &Spec, profile: Profile, disk: PathBuf, disk_format: ImageF
+         name: spec.name.clone(),
+         profile,
+         cpus,
++        rootstock_cpu_limit: spec.rootstock_cpu_limit,
+         threads_per_core,
+         memory_mib: (spec.memory_mib)
+             .unwrap_or_else(|| default_memory_mib(profile, engine.as_deref())),
 diff --git a/crates/reims-ctl/src/engine.rs b/crates/reims-ctl/src/engine.rs
-index f1d2eb3196..a401cd883e 100644
+index 2fed0265a2..7630772655 100644
 --- a/crates/reims-ctl/src/engine.rs
 +++ b/crates/reims-ctl/src/engine.rs
-@@ -190,15 +190,19 @@ pub fn suspends(profile: Profile, host: Host) -> bool {
+@@ -12,7 +12,8 @@
+ //! VM's disk here, which it answers without starting a VM ([`checked`]). It alone knows which CPUs it
+ //! can run on and with which macOS it was tried, so reims-ctl keeps no list of either.
+ //!
+-//! Where the disk doesn't say which macOS it holds, as one may not that a macOS was cut off on, the VM
++//! On Windows, Weims requires a known release before choosing Rootstock.
++//! Elsewhere, where the disk doesn't say which macOS it holds, as one may not that a macOS was cut off on, the VM
+ //! runs on the accelerator all the same, where that can run on this computer: every arm64 macOS that
+ //! reims-ctl installs is one Rootstock runs, and TCG is far too slow to be taken by mistake. One
+ //! function answers so for a start and for all that is said of a VM ([`for_vm`]).
+@@ -67,7 +68,7 @@ pub const OWN_LEAST_MIB: u64 = 1024;
+ /// What Rootstock says on Windows as it ends a start for want of [`OWN_LEAST_MIB`].
+ pub const NO_MEMORY: &str = "of memory for the monitor beside the guest's";
+
+-/// The most vCPUs a VM on an accelerator of the QEMU's own gets on Windows: this share of the host's
++/// By default a VM on an accelerator of QEMU's own on Windows gets this share of the host's
+ /// threads, a numerator and a denominator, and never more than [`WINDOWS_CPUS_MAX`]. With one for each
+ /// of 12 threads, macOS 27.3 did not reach its desktop in four minutes there. Rootstock is to mend that:
+ /// the move of its pin to a release that has it takes both limits, and [`threads`], away.
+@@ -210,9 +211,28 @@ pub fn threads(host: Host, engine: Option<&str>, present: u32) -> Threads {
+     }
+ }
+
++/// Keep the requested vCPUs independent from the cap. The two experimental tiers
++/// replace both Windows limits but never grant more CPUs than the process can use.
++pub fn vm_threads(vm: &Vm, host: Host, engine: Option<&str>, present: u32) -> Threads {
++    let mut available = threads(host, engine, present);
++    if host.os == Os::Windows
++        && engine == Some("rootstock")
++        && vm.config.profile == Profile::VmappleArm64
++        && let Some(limit @ (12 | 16)) = vm.config.rootstock_cpu_limit
++    {
++        available.most = Some(present.clamp(1, limit));
++    }
++    available
++}
++
+ /// [`threads`] of this host for `vm`, by what runs it or would ([`of`]).
+ pub fn threads_for(vm: &Vm, host: Host) -> Threads {
+-    threads(host, of(vm, host).as_deref(), crate::create::host_cpus())
++    vm_threads(
++        vm,
++        host,
++        of(vm, host).as_deref(),
++        crate::create::host_cpus(),
++    )
+ }
+
+ /// Refuses a start of `vm` with more memory than the accelerator of QEMU's own that would run it on
+@@ -255,13 +275,17 @@ pub fn suspends(profile: Profile, host: Host) -> bool {
  }
 
  /// What `qemu` has for a VM of `profile` on `host` that holds macOS `macos`, or for one of any macOS,
@@ -110,31 +286,35 @@ index f1d2eb3196..a401cd883e 100644
 +            return found;
 +        }
      }
--    let found = ask(qemu, macos);
-+    let found = ask(qemu, macos, host.os);
+     let found = ask(host, qemu, macos);
      let mut all = FOUND.lock().unwrap_or_else(|e| e.into_inner());
-     all.get_or_insert_default()
-         .insert(question(qemu, macos), found.clone());
-@@ -221,13 +225,34 @@ pub fn for_vm(vm: &Vm, host: Host, qemu: &Path) -> Found {
+@@ -286,16 +310,41 @@ pub fn for_vm(vm: &Vm, host: Host, qemu: &Path) -> Found {
          return Found::default();
      }
      let mut now = found(profile, host, qemu, None);
 +    if host.os == Os::Windows
 +        && now.name.as_deref() == Some("rootstock")
-+        && vm.config.memory_mib > 32 * 1024
++        && vm.config.memory_mib > ROOTSTOCK_MEMORY_MAX_MIB
 +    {
 +        now.name = None;
 +        now.refused.insert(
 +            0,
 +            (
 +                "rootstock".into(),
-+                "Windows Rootstock supports up to 32 GiB of guest RAM".into(),
++                format!(
++                    "Windows Rootstock supports up to {} GiB of guest RAM",
++                    ROOTSTOCK_MEMORY_MAX_MIB >> 10
++                ),
 +            ),
 +        );
 +    }
      if let Some(name) = now.name.clone() {
          let why_not = match versions(vm) {
-             Err(why) => Some(why),
++            Err(why) if host.os == Os::Windows && name == "rootstock" => Some(why),
+             Err(why) => {
+                 now.unread = Some(why);
+                 None
+             }
              Ok(versions) => versions.iter().find_map(|v| {
 -                let refused = found(profile, host, qemu, Some(v)).refused;
 -                let refusal = refused.into_iter().find(|(of, _)| *of == name);
@@ -153,7 +333,7 @@ index f1d2eb3196..a401cd883e 100644
              }),
          };
          if let Some(why) = why_not {
-@@ -251,13 +276,24 @@ pub fn installed_for(vm: &Vm, host: Host) -> Found {
+@@ -319,13 +368,24 @@ pub fn installed_for(vm: &Vm, host: Host) -> Found {
 
  /// Each version of macOS on `vm`'s disk, or why none is known, a clause.
  fn versions(vm: &Vm) -> Result<Vec<String>, String> {
@@ -179,7 +359,7 @@ index f1d2eb3196..a401cd883e 100644
  /// What runs the VMs of a kind here, as far as this process knows without a wait: for what is drawn
  /// often. That nobody asked the QEMU yet is an answer of its own, which can't be taken for TCG.
  #[derive(Clone, Debug, PartialEq, Eq)]
-@@ -412,11 +448,31 @@ const MONITOR: &str = "reims-ctl: this start's monitor has the SHA-256 ";
+@@ -502,11 +562,31 @@ const MONITOR: &str = "reims-ctl: this start's monitor has the SHA-256 ";
  /// The SHA-256 of the monitor that the accelerator `name` of `qemu` runs in a VM: NAME.bin among the
  /// data files of its build. None where there is none.
  fn monitor(qemu: &Path, name: &str) -> Option<String> {
@@ -211,7 +391,7 @@ index f1d2eb3196..a401cd883e 100644
  /// The line on the monitor in the head of the QEMU log of a start that runs `args` with `qemu`, as an
  /// update can replace the file while the VM runs on; None where the VM has none.
  pub fn monitor_line(qemu: &Path, args: &[String]) -> Option<String> {
-@@ -486,25 +542,66 @@ fn own(name: &str) -> Option<String> {
+@@ -579,25 +659,80 @@ fn own(name: &str) -> Option<String> {
      (is_name && !QEMUS.contains(&name)).then(|| name.to_string())
  }
 
@@ -234,8 +414,29 @@ index f1d2eb3196..a401cd883e 100644
      Some(name.to_string())
  }
 
--fn ask(qemu: &Path, macos: Option<&str>) -> Found {
-+fn ask(qemu: &Path, macos: Option<&str>, os: Os) -> Found {
++/// The two success messages of tell_check in accel/rootstock/host.c. An
++/// unrecognised CPU has an extra self-test, which must also have succeeded.
++fn windows_answer(line: &str) -> bool {
++    if line == "Rootstock can run here" {
++        return true;
++    }
++    let line = line
++        .strip_suffix(". It could not use all of the CPU's cores, so some of them are untested")
++        .unwrap_or(line);
++    let Some((family, model)) = line
++        .strip_prefix("Rootstock can run here: nobody has tried it on such a CPU (family ")
++        .and_then(|s| s.strip_suffix("), and its own test found nothing wrong"))
++        .and_then(|s| s.split_once(", model "))
++    else {
++        return false;
++    };
++    [family, model]
++        .iter()
++        .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
++}
++
+ fn ask(host: Host, qemu: &Path, macos: Option<&str>) -> Found {
++    let os = host.os;
      let mut found = Found::default();
 +    if os == Os::Windows && std::env::var_os("WEIMS_FORCE_TCG").is_some() {
 +        found.refused.push((
@@ -265,15 +466,7 @@ index f1d2eb3196..a401cd883e 100644
      let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
      for name in listed.lines().filter_map(|l| own(l.trim())) {
          match checked(qemu, &name, macos) {
-+            Ok(says)
-+                if os == Os::Windows
-+                    && name == "rootstock"
-+                    && !matches!(
-+                        says.as_str(),
-+                        "Rootstock can run here"
-+                            | "Rootstock can run here (experimental Windows backend)"
-+                    ) =>
-+            {
++            Ok(says) if os == Os::Windows && name == "rootstock" && !windows_answer(&says) => {
 +                found
 +                    .refused
 +                    .push((name, "incomplete Windows Rootstock probe".to_owned()));
@@ -281,7 +474,7 @@ index f1d2eb3196..a401cd883e 100644
              Ok(says) => {
                  found.name = Some(name);
                  found.says = says;
-@@ -524,7 +621,11 @@ fn ask(qemu: &Path, macos: Option<&str>) -> Found {
+@@ -628,7 +763,11 @@ fn with_kvms_fix(host: Host, why: String) -> String {
  fn checked(qemu: &Path, name: &str, macos: Option<&str>) -> Result<String, String> {
      let mut run = Command::new(qemu);
      run.args(["-machine", "none", "-nodefaults", "-display", "none"]);
@@ -294,7 +487,7 @@ index f1d2eb3196..a401cd883e 100644
      let out = ask::ask(&mut run).map_err(|e| e.to_string())?;
      let sentence = String::from_utf8_lossy(&out.stdout).trim().to_string();
      if out.status.success() {
-@@ -579,6 +680,35 @@ mod tests {
+@@ -683,6 +822,35 @@ mod tests {
      };
      const ARM: Profile = Profile::VmappleArm64;
 
@@ -330,8 +523,41 @@ index f1d2eb3196..a401cd883e 100644
      /// A stand-in QEMU in `env`'s directory `at` that lists `names`, notes each question in `asked`,
      /// and answers whether an accelerator can run a macOS with the shell commands `check`, which have
      /// the accelerator's name in `$a` and the macOS in `$v`.
-@@ -812,6 +942,121 @@ mod tests {
+@@ -915,6 +1083,32 @@ mod tests {
          assert_eq!(for_vm(&old, LINUX, &plain), Found::default());
+     }
+
++    /// Without reading the backing file, an unknown release would get past the
++    /// accelerator's refusal of 15. The overlay has no L2 table of its own.
++    #[test]
++    fn a_backed_disk_is_asked_for_by_its_macos() {
++        let env = Env::new("engine-backed");
++        let qemu = stand_in(&env, "q", "swift\n", &format!("{NOT_15}\n{CAN}"));
++        let mut vm = vm_with(&env, "15.6.1");
++        let size = std::fs::metadata(vm.disk()).unwrap().len();
++        let mut image = crate::opencore::tests::qcow2(&[]);
++        image[8..16].copy_from_slice(&80u64.to_be_bytes());
++        image[16..20].copy_from_slice(&8u32.to_be_bytes());
++        image[20..24].copy_from_slice(&16u32.to_be_bytes());
++        image[24..32].copy_from_slice(&size.to_be_bytes());
++        image[40..48].copy_from_slice(&65536u64.to_be_bytes());
++        image[80..88].copy_from_slice(b"disk.img");
++        image.resize(65544, 0);
++        vm.config.disk = "top.qcow2".into();
++        vm.config.disk_format = crate::vm::ImageFormat::Qcow2;
++        std::fs::write(vm.disk(), image).unwrap();
++
++        let found = for_vm(&vm, WINDOWS, &qemu);
++        assert_eq!(found.unread, None);
++        assert_eq!(found.name, None);
++        assert!(found.refused[0].1.contains("15.6.1"));
++    }
++
+     /// A VM whose disk doesn't say which macOS it holds, as it can't be read or holds none that
+     /// reims-ctl finds, runs on the accelerator wherever that runs, and not on TCG: a start, what is
+     /// said of the VM and a report agree. It is on TCG where the accelerator can't run on this
+@@ -962,6 +1156,139 @@ mod tests {
+         }
      }
 
 +    #[test]
@@ -398,6 +624,24 @@ index f1d2eb3196..a401cd883e 100644
 +    }
 +
 +    #[test]
++    fn windows_only_accepts_a_complete_cpu_self_test_and_known_release() {
++        let yes = "Rootstock can run here: nobody has tried it on such a CPU (family 6, model 183), and its own test found nothing wrong";
++        assert!(windows_answer(yes));
++        assert!(windows_answer(&format!(
++            "{yes}. It could not use all of the CPU's cores, so some of them are untested"
++        )));
++        assert!(!windows_answer(&yes.replace("183", "nan")));
++        assert!(!windows_answer(&format!("{yes}?")));
++        let env = Env::new("engine-unread-windows");
++        let qemu = stand_in(&env, "q", "rootstock\n", "echo Rootstock can run here");
++        let vm = vm_with(&env, "27.2.1");
++        std::fs::remove_file(vm.disk()).unwrap();
++        let answer = for_vm(&vm, WINDOWS, &qemu);
++        assert_eq!(answer.name, None);
++        assert!(answer.refused[0].1.contains("can't tell which macOS"));
++    }
++
++    #[test]
 +    fn windows_rootstock_requires_a_positive_probe_and_explains_tcg() {
 +        let env = Env::new("engine-whp");
 +        let vm = vm_with(&env, "27.2.1");
@@ -407,7 +651,7 @@ index f1d2eb3196..a401cd883e 100644
 +            "changed",
 +            "tcg\nrootstock\n",
 +            &format!(
-+                "if [ -f {} ]; then echo 'monitor removed'; exit 1; fi\necho 'Rootstock can run here (experimental Windows backend)'",
++                "if [ -f {} ]; then echo 'monitor removed'; exit 1; fi\necho 'Rootstock can run here'",
 +                crate::testenv::sh(&missing)
 +            ),
 +        );
@@ -416,7 +660,7 @@ index f1d2eb3196..a401cd883e 100644
 +            Some("rootstock")
 +        );
 +        let mut large = vm_with(&env, "27.1");
-+        large.config.memory_mib = 32 * 1024 + 1;
++        large.config.memory_mib = ROOTSTOCK_MEMORY_MAX_MIB + 1;
 +        assert_eq!(for_vm(&large, WINDOWS, &qemu).name, None);
 +        std::fs::write(missing, "").unwrap();
 +        let changed = for_vm(&vm, WINDOWS, &qemu);
@@ -425,7 +669,7 @@ index f1d2eb3196..a401cd883e 100644
 +        for (at, check, reason) in [
 +            ("whp", "echo WHP unavailable; exit 1", "WHP unavailable"),
 +            ("missing", "echo monitor missing; exit 1", "monitor missing"),
-+            ("abi", "echo beta.2 mismatch; exit 1", "beta.2 mismatch"),
++            ("abi", "echo beta.6 mismatch; exit 1", "beta.6 mismatch"),
 +            ("empty", "exit 0", "incomplete"),
 +            ("bogus", "echo unsupported; exit 0", "incomplete"),
 +            (
@@ -452,22 +696,67 @@ index f1d2eb3196..a401cd883e 100644
      /// What is said of an accelerator that didn't start begins with its reason: QEMU 11.1's words
      /// for a KVM this user may not open.
      #[test]
+@@ -1104,6 +1431,43 @@ mod tests {
+         assert_eq!(smp(LINUX, own), "12");
+     }
+
++    #[test]
++    fn windows_rootstock_cpu_tiers_reach_smp_without_changing_other_engines() {
++        let env = Env::new("engine-cpu-tiers");
++        let mut vm = vm_with(&env, "27.3");
++        let smp = |vm: &Vm, host, engine: Option<&str>, host_cpus| {
++            let ctx = crate::qemu::Ctx {
++                host_cpus,
++                engine: engine.map(String::from),
++                ..crate::qemu::tests::arm64_ctx(host)
++            };
++            let args = crate::qemu::invocation(vm, &ctx).unwrap().args;
++            args[args.iter().position(|a| a == "-smp").unwrap() + 1].clone()
++        };
++        let rootstock = Some("rootstock");
++        vm.config.cpus = 16;
++        for (limit, present, expected) in [
++            (None, 16, "8"),
++            (None, 9, "6"),
++            (Some(12), 16, "12"),
++            (Some(16), 16, "16"),
++            (Some(16), 12, "12"),
++            (Some(12), 7, "7"),
++            (Some(16), 1, "1"),
++            (Some(8), 9, "6"),
++            (Some(8), 32, "8"),
++        ] {
++            vm.config.rootstock_cpu_limit = limit;
++            assert_eq!(smp(&vm, WINDOWS, rootstock, present), expected);
++        }
++        vm.config.rootstock_cpu_limit = Some(12);
++        assert_eq!(smp(&vm, WINDOWS, None, 16), "16");
++        assert_eq!(smp(&vm, WINDOWS, Some("swift"), 16), "8");
++        assert_eq!(smp(&vm, LINUX, rootstock, 16), "16");
++        vm.config.cpus = 4;
++        assert_eq!(smp(&vm, WINDOWS, rootstock, 16), "4");
++    }
++
+     /// A report doesn't say of the accelerator that runs the VM that it can't, as where the disk was
+     /// read while macOS wrote to it.
+     #[test]
+@@ -1302,7 +1666,10 @@ mod tests {
+             ("amd", "AMD Ryzen 5 7600 6-Core Processor"),
+         ] {
+             crate::host::tests::with_cpu_brand(Some(brand), || {
+-                env.set("REIMS_CTL_QEMU", stand_in(&env, at, "rootstock\\n", CAN));
++                env.set(
++                    "REIMS_CTL_QEMU",
++                    stand_in(&env, at, "rootstock\\n", "echo Rootstock can run here"),
++                );
+                 let found = installed(ARM, WINDOWS);
+                 assert_eq!(found.name.as_deref(), Some("rootstock"), "{at}");
+                 assert_eq!(asked(&env, at).len(), 2, "{at}");
 diff --git a/crates/reims-ctl/src/first_boot.rs b/crates/reims-ctl/src/first_boot.rs
-index 04cb6147a2..0b17b9fea1 100644
+index f1e527f3c9..fa747cb1a7 100644
 --- a/crates/reims-ctl/src/first_boot.rs
 +++ b/crates/reims-ctl/src/first_boot.rs
-@@ -350,7 +350,9 @@ impl Boots for Qemu<'_> {
- fn end_or_crash(qmp: &mut qmp::Qmp, every: Duration) -> Result<Option<String>> {
-     let mut console = Console::default();
-     loop {
--        std::thread::sleep(every);
-+        if let std::task::Poll::Ready(reason) = qmp.until_poll(every)? {
-+            return Ok(reason);
-+        }
-         let read = read_console(qmp);
-         if let Some(reason) = qmp.shut_down() {
-             return Ok(Some(reason));
-@@ -665,6 +667,40 @@ mod tests {
+@@ -759,6 +759,40 @@ mod tests {
          assert!(!unwaited(&vm, linux), "its first boot is finished");
      }
 
@@ -509,10 +798,10 @@ index 04cb6147a2..0b17b9fea1 100644
      /// turn. Where the kernel says there that the eraser crashed, in two pieces or past a zero
      /// byte here, it powers QEMU off; another program's crash is none; and it gives QEMU's own reason where the guest
 diff --git a/crates/reims-ctl/src/logs.rs b/crates/reims-ctl/src/logs.rs
-index a9dcf60cea..975c5eea95 100644
+index 008a5cb4cb..4166f880ec 100644
 --- a/crates/reims-ctl/src/logs.rs
 +++ b/crates/reims-ctl/src/logs.rs
-@@ -374,11 +374,11 @@ fn aes_in_log(log: &str) -> Option<String> {
+@@ -375,11 +375,11 @@ fn aes_in_log(log: &str) -> Option<String> {
  const UNKNOWN_MACOS: &str = "guest macOS version: unknown";
 
  /// system.txt's guest line: each macOS release `vm`'s disk holds, read from the
@@ -526,11 +815,56 @@ index a9dcf60cea..975c5eea95 100644
          Ok(found) => found,
          Err(e) => return format!("{UNKNOWN_MACOS}: reims-ctl can't read its disk: {e:#}"),
      };
+diff --git a/crates/reims-ctl/src/logs/wireless.rs b/crates/reims-ctl/src/logs/wireless.rs
+index 4aef86cfb9..82afb8b1bc 100644
+--- a/crates/reims-ctl/src/logs/wireless.rs
++++ b/crates/reims-ctl/src/logs/wireless.rs
+@@ -199,10 +199,7 @@ fn the_vm(vm: &Vm, os: Os, running: Option<i32>) -> String {
+         Profile::VmappleArm64 => "kind: arm64".into(),
+         _ => "kind: x86-64".into(),
+     });
+-    says.push(guest(
+-        c.profile,
+-        crate::macos::on_disk(&vm.disk(), c.disk_format).ok(),
+-    ));
++    says.push(guest(c.profile, crate::macos::on_vm(vm).ok()));
+     if c.profile != Profile::VmappleArm64 {
+         says.push(match crate::opencore::wifi_drivers(vm) {
+             None => "Wi-Fi drivers in its OpenCore image: not known, as it can't be read".into(),
+diff --git a/crates/reims-ctl/src/logs/wireless/glance.rs b/crates/reims-ctl/src/logs/wireless/glance.rs
+index 1a9323b302..688f6603a9 100644
+--- a/crates/reims-ctl/src/logs/wireless/glance.rs
++++ b/crates/reims-ctl/src/logs/wireless/glance.rs
+@@ -11,7 +11,7 @@ use crate::vm::Vm;
+ /// The section for `vm` on `os`, `running` where its QEMU runs.
+ pub(super) fn glance(vm: &Vm, os: Os, host: &Host, running: bool) -> String {
+     let c = &vm.config;
+-    let macos = crate::macos::on_disk(&vm.disk(), c.disk_format).ok();
++    let macos = crate::macos::on_vm(vm).ok();
+     let mut says = vec![match c.wireless {
+         true => "wireless: on",
+         false => {
 diff --git a/crates/reims-ctl/src/macos.rs b/crates/reims-ctl/src/macos.rs
-index 970459576b..9308bbecdf 100644
+index 970459576b..df5eba3695 100644
 --- a/crates/reims-ctl/src/macos.rs
 +++ b/crates/reims-ctl/src/macos.rs
-@@ -56,7 +56,7 @@ pub fn lately_on(vm: &Vm) -> Option<Vec<Macos>> {
+@@ -46,9 +46,13 @@ impl Macos {
+ /// draw; None where the disk can't be read or holds none.
+ pub fn lately_on(vm: &Vm) -> Option<Vec<Macos>> {
+     const KEPT_FOR: Duration = Duration::from_secs(60);
+-    type Kept = (Instant, PathBuf, Option<Vec<Macos>>);
++    type Kept = (
++        Instant,
++        (PathBuf, crate::host::Profile, crate::vm::ImageFormat),
++        Option<Vec<Macos>>,
++    );
+     static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+-    let disk = vm.disk();
++    let disk = (vm.disk(), vm.config.profile, vm.config.disk_format);
+     let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+     if let Some((at, of, found)) = &*kept
+         && at.elapsed() < KEPT_FOR
+@@ -56,7 +60,7 @@ pub fn lately_on(vm: &Vm) -> Option<Vec<Macos>> {
      {
          return found.clone();
      }
@@ -539,7 +873,16 @@ index 970459576b..9308bbecdf 100644
      let found = found.filter(|held| !held.is_empty());
      *kept = Some((Instant::now(), disk, found.clone()));
      found
-@@ -82,8 +82,22 @@ pub fn are_only(held: &[Macos], releases: &[&str]) -> bool {
+@@ -65,7 +69,7 @@ pub fn lately_on(vm: &Vm) -> Option<Vec<Macos>> {
+ /// Whether `vm`'s disk holds a macOS, and none but of `releases`, each a version or the first
+ /// numbers of one: "26" is 26.7.2 too. Not where its disk can't be read.
+ pub fn holds_only(vm: &Vm, releases: &[&str]) -> bool {
+-    on_disk(&vm.disk(), vm.config.disk_format).is_ok_and(|held| are_only(&held, releases))
++    on_vm(vm).is_ok_and(|held| are_only(&held, releases))
+ }
+
+ /// [`holds_only`] of the macOS releases `held`.
+@@ -82,8 +86,22 @@ pub fn are_only(held: &[Macos], releases: &[&str]) -> bool {
  /// Each macOS the disk image at `path` holds: none where it has no GPT, no APFS container, or no
  /// macOS installed on one yet.
  pub fn on_disk(path: &Path, format: crate::vm::ImageFormat) -> Result<Vec<Macos>> {
@@ -548,7 +891,7 @@ index 970459576b..9308bbecdf 100644
 +
 +/// An arm64 VM can boot a snapshot. Read the GPT, APFS checkpoint and files
 +/// through the same chain the guest sees, including changes above the base.
-+pub fn on_vm(vm: &Vm) -> Result<Vec<Macos>> {
++pub(crate) fn on_vm(vm: &Vm) -> Result<Vec<Macos>> {
 +    let format = vm.config.disk_format;
 +    match vm.config.profile {
 +        crate::host::Profile::VmappleArm64 => versions(Disk::open_arm64(&vm.disk(), format)?),
@@ -563,7 +906,7 @@ index 970459576b..9308bbecdf 100644
          let volumes = c.volumes()?;
          // The UUIDs an install's Preboot directory may be named by.
          let ids: BTreeSet<[u8; 16]> = (volumes.iter())
-@@ -116,10 +130,10 @@ pub fn is_formatted(path: &Path, format: crate::vm::ImageFormat) -> bool {
+@@ -116,10 +134,10 @@ pub fn is_formatted(path: &Path, format: crate::vm::ImageFormat) -> bool {
          .is_ok_and(|found| !found.is_empty())
  }
 
@@ -577,7 +920,7 @@ index 970459576b..9308bbecdf 100644
      (crate::opencore::apfs_partitions(&disk)?.into_iter())
          .map(|(start, len)| Ok(Container::open(disk.clone(), start, len)?))
          .collect()
-@@ -155,7 +169,7 @@ fn file(v: &Volume<'_>, path: &str) -> Result<Option<Vec<u8>>> {
+@@ -155,7 +173,7 @@ fn file(v: &Volume<'_>, path: &str) -> Result<Option<Vec<u8>>> {
  /// volume).
  fn gva_forced(vm: &Vm) -> Option<usize> {
      let read = || -> Result<Option<usize>> {
@@ -730,10 +1073,10 @@ index 5b53773556..92a2326819 100644
          }
 diff --git a/crates/reims-ctl/src/opencore/backing.rs b/crates/reims-ctl/src/opencore/backing.rs
 new file mode 100644
-index 0000000000..8d3db0c0a6
+index 0000000000..5dfbbd9262
 --- /dev/null
 +++ b/crates/reims-ctl/src/opencore/backing.rs
-@@ -0,0 +1,309 @@
+@@ -0,0 +1,418 @@
 +//! Local backing files for arm64 system disk inspection. QEMU's
 +//! docs/interop/qcow2.rst defines the format extension, relative names
 +//! and the distinction between a missing cluster and a zero cluster.
@@ -758,6 +1101,15 @@ index 0000000000..8d3db0c0a6
 +fn open_layer(path: &Path, format: Option<ImageFormat>, chain: &mut Vec<PathBuf>) -> Result<Disk> {
 +    ensure!(chain.len() < MAX_LAYERS, "qcow2 backing chain is too deep");
 +    let id = std::fs::canonicalize(path).context("resolve qcow2 image")?;
++    #[cfg(windows)]
++    if !chain.is_empty() {
++        use std::path::{Component, Prefix};
++        ensure!(
++            matches!(id.components().next(), Some(Component::Prefix(p))
++                if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))),
++            "expected a drive path for a backing file"
++        );
++    }
 +    ensure!(!chain.contains(&id), "qcow2 backing cycle");
 +    ensure!(id.is_file(), "expected a regular disk image");
 +    chain.push(id);
@@ -780,7 +1132,7 @@ index 0000000000..8d3db0c0a6
 +    if format == ImageFormat::Raw {
 +        return Disk::of(file, format);
 +    }
-+    let backing = match parent(&file)? {
++    let backing = match parent(&file, chain.len() == 1)? {
 +        Some((name, format)) => {
 +            let next = path.parent().context("missing image directory")?.join(name);
 +            Some(Box::new(open_layer(&next, format, chain)?))
@@ -792,20 +1144,24 @@ index 0000000000..8d3db0c0a6
 +
 +/// The backing name and optional format, both in the first cluster. No
 +/// protocol, device, alternate data stream or network path from the header.
-+fn parent(file: &File) -> Result<Option<(String, Option<ImageFormat>)>> {
++fn parent(file: &File, top: bool) -> Result<Option<(String, Option<ImageFormat>)>> {
 +    let mut h = [0u8; 104];
 +    file.read_exact_at(&mut h, 0)?;
 +    ensure!(&h[..4] == b"QFI\xfb", "not a qcow2 image");
 +    let bits = be32(&h, 20);
 +    ensure!((9..=21).contains(&bits), "invalid qcow2 cluster size");
 +    let cluster = 1u64 << bits;
++    // Keep the existing reader for a standalone image, including one in use.
++    if top && be64(&h, 8) == 0 && be32(&h, 16) == 0 {
++        return Ok(None);
++    }
 +    let header = match be32(&h, 4) {
 +        2 => 72,
 +        3 => {
 +            ensure!(be64(&h, 72) == 0, "unsupported qcow2 incompatible features");
 +            let length = u64::from(be32(&h, 100));
 +            ensure!(
-+                length >= 104 && length <= cluster && length % 8 == 0,
++                length >= 104 && length <= cluster && length.is_multiple_of(8),
 +                "bad qcow2 header length"
 +            );
 +            length
@@ -820,13 +1176,12 @@ index 0000000000..8d3db0c0a6
 +        l1 <= 1 << 20
 +            && u64::from(l1) >= size.div_ceil(cluster * (cluster / 8))
 +            && be64(&h, 40) >= cluster
-+            && be64(&h, 40) % cluster == 0,
++            && be64(&h, 40).is_multiple_of(cluster),
 +        "invalid qcow2 L1 table"
 +    );
 +    let offset = be64(&h, 8);
 +    let length = u64::from(be32(&h, 16));
-+    if offset == 0 {
-+        ensure!(length == 0, "missing qcow2 backing offset");
++    if offset == 0 && length == 0 {
 +        return Ok(None);
 +    }
 +    ensure!(
@@ -847,11 +1202,12 @@ index 0000000000..8d3db0c0a6
 +}
 +
 +fn local_name(name: &str) -> bool {
-+    if name.starts_with('\\')
-+        || name.starts_with("//")
-+        || name.contains('\0')
-+        || (cfg!(windows) && name.starts_with('/'))
-+    {
++    let rooted = if cfg!(windows) {
++        name.starts_with(std::path::is_separator)
++    } else {
++        name.starts_with('\\') || name.starts_with("//")
++    };
++    if rooted || name.contains('\0') {
 +        return false;
 +    }
 +    let local = if cfg!(windows) && Path::new(name).is_absolute() {
@@ -972,7 +1328,7 @@ index 0000000000..8d3db0c0a6
 +                .map(|m| m.version)
 +                .collect::<Vec<_>>()
 +        };
-+        let mut empty = layer(&[], "base.raw", b"");
++        let mut empty = layer(&[], "base.raw", b"raw");
 +        empty[20..24].copy_from_slice(&16u32.to_be_bytes());
 +        empty[24..32].copy_from_slice(&(before.len() as u64).to_be_bytes());
 +        empty[40..48].copy_from_slice(&65536u64.to_be_bytes());
@@ -988,9 +1344,101 @@ index 0000000000..8d3db0c0a6
 +        let image = layer(&bytes, base.to_str().unwrap(), b"raw");
 +        fs::write(vm.disk(), &image).unwrap();
 +        assert_eq!(versions(), ["27.2.1"]);
++        assert!(crate::macos::holds_only(&vm, &["27"]));
++        assert_eq!(crate::macos::lately_on(&vm).unwrap()[0].version, "27.2.1");
++        let mut intel = vm.clone();
++        intel.config.profile = crate::host::Profile::Q35X86_64;
++        assert!(crate::macos::lately_on(&intel).is_none());
 +        assert_eq!(fs::read(&base).unwrap(), before);
 +        fs::remove_file(&base).unwrap();
 +        assert!(crate::macos::on_vm(&vm).is_err());
++    }
++
++    #[test]
++    fn the_chain_has_a_limit_and_each_member_counts_once() {
++        let env = Env::new("backing-depth");
++        let leaf = env.root.join("0");
++        fs::write(&leaf, [9; 512]).unwrap();
++        for i in 1..=MAX_LAYERS {
++            let format = if i == 1 { &b"raw"[..] } else { &b"qcow2"[..] };
++            let layer = layer(&[0; 512], &(i - 1).to_string(), format);
++            fs::write(env.root.join(i.to_string()), layer).unwrap();
++        }
++        let open = |i: usize| Disk::open_arm64(&env.root.join(i.to_string()), ImageFormat::Qcow2);
++        let mut bytes = [0; 512];
++        open(MAX_LAYERS - 1).unwrap().read(0, &mut bytes).unwrap();
++        assert_eq!(bytes, [9; 512]);
++        assert!(open(MAX_LAYERS).is_err());
++        fs::write(&leaf, layer(&[0; 512], "./1", b"qcow2")).unwrap();
++        fs::write(env.root.join("1"), layer(&[0; 512], "0", b"qcow2")).unwrap();
++        assert!(open(1).err().unwrap().to_string().contains("cycle"));
++    }
++
++    /// Compare a mixed chain against QEMU's own view, including a v2 parent,
++    /// a zero above data and an unaligned read across unlike cluster sizes.
++    #[test]
++    fn a_chain_reads_as_qemu_img_converts_it() {
++        use crate::testenv::{qemu_img_for, run_qemu_img};
++        let env = Env::new("backing-qemu-img");
++        let Some(img) = qemu_img_for(&env, "backing") else {
++            return;
++        };
++        let raw = env.root.join("base.raw");
++        let mid = env.root.join("middle.qcow2");
++        let top = env.root.join("top.qcow2");
++        let changed = env.root.join("changed.raw");
++        let flat = env.root.join("flat.raw");
++        let mut data = vec![0x33; 256 * 1024];
++        fs::write(&raw, &data).unwrap();
++        run_qemu_img(
++            &img,
++            &[
++                "create".as_ref(),
++                "-f".as_ref(),
++                "qcow2".as_ref(),
++                "-o".as_ref(),
++                "compat=0.10,cluster_size=4096".as_ref(),
++                "-b".as_ref(),
++                "base.raw".as_ref(),
++                "-F".as_ref(),
++                "raw".as_ref(),
++                mid.as_os_str(),
++            ],
++        );
++        data[65536..131072].fill(0);
++        data[139000..139100].fill(0x77);
++        fs::write(&changed, &data).unwrap();
++        run_qemu_img(
++            &img,
++            &[
++                "convert".as_ref(),
++                "-f".as_ref(),
++                "raw".as_ref(),
++                "-O".as_ref(),
++                "qcow2".as_ref(),
++                "-B".as_ref(),
++                mid.as_os_str(),
++                "-F".as_ref(),
++                "qcow2".as_ref(),
++                changed.as_os_str(),
++                top.as_os_str(),
++            ],
++        );
++        run_qemu_img(
++            &img,
++            &[
++                "convert".as_ref(),
++                "-O".as_ref(),
++                "raw".as_ref(),
++                top.as_os_str(),
++                flat.as_os_str(),
++            ],
++        );
++        assert_eq!(fs::read(&flat).unwrap(), data);
++        let disk = Disk::open_arm64(&top, ImageFormat::Qcow2).unwrap();
++        let mut got = vec![0; data.len() - 31];
++        disk.read(31, &mut got).unwrap();
++        assert_eq!(got, &data[31..]);
 +    }
 +
 +    #[test]
@@ -1016,6 +1464,10 @@ index 0000000000..8d3db0c0a6
 +        ] {
 +            assert!(!local_name(name));
 +        }
++        assert!(!local_name(r"C:relative.raw"));
++        assert_eq!(local_name("/var/tmp/base.raw"), !cfg!(windows));
++        assert_eq!(local_name(r"C:\VMs\base.raw"), cfg!(windows));
++        assert!(local_name("../disk.raw"));
 +        for (offset, value) in [
 +            (4, 4u32),
 +            (12, 510),
@@ -1044,10 +1496,10 @@ index 0000000000..8d3db0c0a6
 +    }
 +}
 diff --git a/crates/reims-ctl/src/qemu.rs b/crates/reims-ctl/src/qemu.rs
-index 797a749db0..5aec9f2de2 100644
+index 0836467f71..647a942b91 100644
 --- a/crates/reims-ctl/src/qemu.rs
 +++ b/crates/reims-ctl/src/qemu.rs
-@@ -936,8 +936,16 @@ fn vmapple(vm: &Vm, ctx: &Ctx, a: &mut Vec<String>) -> Result<()> {
+@@ -943,8 +943,16 @@ fn vmapple(vm: &Vm, ctx: &Ctx, a: &mut Vec<String>) -> Result<()> {
      }
      let mem = format!("{}M", c.memory_mib);
      let mut push = |xs: &[&str]| a.extend(xs.iter().map(|s| s.to_string()));
@@ -1066,7 +1518,16 @@ index 797a749db0..5aec9f2de2 100644
      push(&cpu.iter().map(String::as_str).collect::<Vec<_>>());
      let mut machine = format!("vmapple,uuid=0x{:016x}", v.ecid);
      let ram = ram(c, &mem, ctx);
-@@ -1038,6 +1046,13 @@ fn vmapple(vm: &Vm, ctx: &Ctx, a: &mut Vec<String>) -> Result<()> {
+@@ -961,7 +969,7 @@ fn vmapple(vm: &Vm, ctx: &Ctx, a: &mut Vec<String>) -> Result<()> {
+     if let Some((_, object)) = &ram {
+         push(&["-object", object]);
+     }
+-    let threads = crate::engine::threads(ctx.host, engine, ctx.host_cpus);
++    let threads = crate::engine::vm_threads(vm, ctx.host, ctx.engine.as_deref(), ctx.host_cpus);
+     let cpus = crate::create::vm_cpus(c.cpus, threads);
+     push(&["-smp", &cpus.to_string()]);
+     push(&["-bios", &boot.ambrosia.to_string_lossy()]);
+@@ -1046,6 +1054,13 @@ fn vmapple(vm: &Vm, ctx: &Ctx, a: &mut Vec<String>) -> Result<()> {
          let airdrop = ctx.wireless.airdrop;
          push(&["-device", &wifi_arg(&c.network.mac, ctx.host.os, airdrop)]);
      }
@@ -1080,7 +1541,7 @@ index 797a749db0..5aec9f2de2 100644
      push(&[
          "-device",
          &format!(
-@@ -1048,6 +1063,26 @@ fn vmapple(vm: &Vm, ctx: &Ctx, a: &mut Vec<String>) -> Result<()> {
+@@ -1056,6 +1071,26 @@ fn vmapple(vm: &Vm, ctx: &Ctx, a: &mut Vec<String>) -> Result<()> {
      Ok(())
  }
 
@@ -1107,7 +1568,15 @@ index 797a749db0..5aec9f2de2 100644
  /// An arm64 VM's network card, virtio-net with the VM's MAC and no option ROM, at the same place
  /// in the command line whether networking is on or off, so the guest finds it at the same address
  /// either way. With networking on, the card is on user networking ([`netdev`]), which it shares with
-@@ -3267,6 +3302,55 @@ pub(crate) mod tests {
+@@ -1918,6 +1953,7 @@ pub(crate) mod tests {
+                 name: "t".into(),
+                 profile: Profile::Q35X86_64,
+                 cpus: 6,
++                rootstock_cpu_limit: None,
+                 threads_per_core: None,
+                 memory_mib: 12288,
+                 disk: "disk.qcow2".into(),
+@@ -3300,6 +3336,55 @@ pub(crate) mod tests {
          }
      }
 
@@ -1163,51 +1632,11 @@ index 797a749db0..5aec9f2de2 100644
      #[test]
      fn arm64_vm_on_windows_uses_tcg_and_section_ram() {
          let win = Host {
-diff --git a/crates/reims-ctl/src/qmp.rs b/crates/reims-ctl/src/qmp.rs
-index 976697bae7..9e5c5b7f9b 100644
---- a/crates/reims-ctl/src/qmp.rs
-+++ b/crates/reims-ctl/src/qmp.rs
-@@ -176,6 +176,35 @@ impl Qmp {
-         )
-     }
-
-+    /// Read events between first-boot console polls. Writing to a closed Windows
-+    /// socket can discard the final SHUTDOWN still waiting in its receive queue.
-+    /// Pending means it is time to poll again. EOF is final, never a reset.
-+    pub(crate) fn until_poll(&mut self, every: Duration) -> Result<std::task::Poll<Option<String>>> {
-+        use std::task::Poll::{Pending, Ready};
-+        let start = std::time::Instant::now();
-+        let result = loop {
-+            if let Some(reason) = self.shut_down() {
-+                break Ok(Ready(Some(reason)));
-+            }
-+            let left = every.saturating_sub(start.elapsed());
-+            if left.is_zero() {
-+                break Ok(Pending);
-+            }
-+            unless_closed(self.reader.get_ref().set_read_timeout(Some(left)))?;
-+            match self.next_line() {
-+                Ok(Some(_)) => {}
-+                Ok(None) => break Ok(Ready(None)),
-+                Err(e) if closed(&e) => break Ok(Ready(None)),
-+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-+                    break Ok(Pending);
-+                }
-+                Err(e) => break Err(self.failed(e)),
-+            }
-+        };
-+        unless_closed(self.reader.get_ref().set_read_timeout(Some(self.timeout)))?;
-+        result
-+    }
-+
-     /// Reads QEMU's events, with no timeout, until its SHUTDOWN: that event's reason, QAPI's
-     /// ShutdownCause (qapi/run-state.json), such as `guest-reset` where QEMU runs with
-     /// `-no-reboot` and the guest resets; `None` where QEMU closes the connection first, as it
 diff --git a/crates/reims-ctl/src/runtime.rs b/crates/reims-ctl/src/runtime.rs
-index 2ec4a6d215..9db81bf0df 100644
+index 07633e4ae7..90adc8bd19 100644
 --- a/crates/reims-ctl/src/runtime.rs
 +++ b/crates/reims-ctl/src/runtime.rs
-@@ -2391,7 +2391,7 @@ fn own_patches(vm: &Vm, progress: &mut dyn FnMut(&str)) -> Result<()> {
+@@ -2457,7 +2457,7 @@ fn own_patches(vm: &Vm, progress: &mut dyn FnMut(&str)) -> Result<()> {
      if vm.config.vmapple.is_none() || file.exists() {
          return Ok(());
      }
@@ -1216,11 +1645,66 @@ index 2ec4a6d215..9db81bf0df 100644
      if !read().and_then(|d| patches::needed(d)).unwrap_or(false) {
          return Ok(());
      }
+@@ -3592,7 +3592,7 @@ pub fn start_after(
+     };
+     // A VM asking for more vCPUs than this host has gets the host's count, said once; its
+     // settings keep what it asks for.
+-    let threads = crate::engine::threads(host, ctx.engine.as_deref(), ctx.host_cpus);
++    let threads = crate::engine::vm_threads(vm, host, ctx.engine.as_deref(), ctx.host_cpus);
+     if let Some(note) = crate::create::cpus_note(vm.config.cpus, threads) {
+         progress(&format!("the VM {note}"));
+     }
+@@ -4001,7 +4001,7 @@ pub fn prepare_start(
+     script_is_current(vm, &qemu::invocation(vm, &ctx)?, written_from, headless)?;
+     // A VM asking for more vCPUs than this host has gets the host's count, said as a start says
+     // it.
+-    let threads = crate::engine::threads(host, ctx.engine.as_deref(), ctx.host_cpus);
++    let threads = crate::engine::vm_threads(vm, host, ctx.engine.as_deref(), ctx.host_cpus);
+     if let Some(note) = crate::create::cpus_note(vm.config.cpus, threads) {
+         progress(&format!("the VM {note}"));
+     }
+diff --git a/crates/reims-ctl/src/vm.rs b/crates/reims-ctl/src/vm.rs
+index a5fec1c372..ca5f1d7250 100644
+--- a/crates/reims-ctl/src/vm.rs
++++ b/crates/reims-ctl/src/vm.rs
+@@ -61,6 +61,9 @@ pub struct VmConfig {
+     pub profile: Profile,
+     /// Its vCPUs, all of its cores' threads together.
+     pub cpus: u32,
++    /// Only Windows Rootstock can opt out of its usual CPU share. Absent on older VMs.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub rootstock_cpu_limit: Option<u32>,
+     /// The threads of each of an x86-64 VM's cores, 1 or 2: `cpus` is that many times the cores.
+     /// None, as every VM has where nobody chose it, lays `cpus` out by the host at each start
+     /// ([`crate::create::cpu_layout`]).
+@@ -1554,6 +1557,14 @@ impl VmConfig {
+         if self.cpus == 0 || self.cpus > 256 {
+             bail!("cpus must be 1 to 256, not {}", self.cpus);
+         }
++        if let Some(limit) = self.rootstock_cpu_limit {
++            if self.profile != Profile::VmappleArm64 {
++                bail!("--rootstock-cpu-limit is for arm64 VMs only");
++            }
++            if !matches!(limit, 8 | 12 | 16) {
++                bail!("--rootstock-cpu-limit must be 8, 12 or 16");
++            }
++        }
+         match self.threads_per_core {
+             None => {}
+             Some(_) if self.profile != Profile::Q35X86_64 => {
+@@ -3276,6 +3287,7 @@ pub(crate) mod tests {
+             name: "t".into(),
+             profile: Profile::Q35X86_64,
+             cpus: 4,
++            rootstock_cpu_limit: None,
+             threads_per_core: None,
+             memory_mib: 8192,
+             disk: "disk.qcow2".into(),
 diff --git a/crates/reims-vgpu-c/include/reims_vgpu.h b/crates/reims-vgpu-c/include/reims_vgpu.h
-index bcfa76b63f..cccdd2e49f 100644
+index ab75704f3b..a8467ed358 100644
 --- a/crates/reims-vgpu-c/include/reims_vgpu.h
 +++ b/crates/reims-vgpu-c/include/reims_vgpu.h
-@@ -1201,6 +1201,26 @@ void rvg_write_counts(void);
+@@ -1247,6 +1247,26 @@ void rvg_write_counts(void);
  // Calls back: never.
  bool rvg_check_gpu(void);
 
@@ -1248,10 +1732,10 @@ index bcfa76b63f..cccdd2e49f 100644
  // its size, a power of two. The host maps it into the guest as BAR 2, once; it is memory of the
  // host's process (on Linux a shared mapping of a memfd of the library's, on macOS private
 diff --git a/crates/reims-vgpu-c/src/graphics.rs b/crates/reims-vgpu-c/src/graphics.rs
-index 382fbc2bc9..9d1a3563bd 100644
+index d450bb599f..8644c59584 100644
 --- a/crates/reims-vgpu-c/src/graphics.rs
 +++ b/crates/reims-vgpu-c/src/graphics.rs
-@@ -984,6 +984,35 @@ pub extern "C" fn rvg_check_gpu() -> bool {
+@@ -1048,6 +1048,35 @@ pub extern "C" fn rvg_check_gpu() -> bool {
      })
  }
 
@@ -1288,10 +1772,10 @@ index 382fbc2bc9..9d1a3563bd 100644
  /// its size, a power of two. The host maps it into the guest as BAR 2, once; it is memory of the
  /// host's process (on Linux a shared mapping of a memfd of the library's, on macOS private
 diff --git a/crates/reims-vgpu-c/src/graphics/tests.rs b/crates/reims-vgpu-c/src/graphics/tests.rs
-index 84011500ce..e44cad1c5f 100644
+index 98b1ef26b6..613c4ca542 100644
 --- a/crates/reims-vgpu-c/src/graphics/tests.rs
 +++ b/crates/reims-vgpu-c/src/graphics/tests.rs
-@@ -1014,6 +1014,35 @@ fn the_host_hears_that_the_guest_sets_its_clock() {
+@@ -1071,6 +1071,35 @@ fn the_host_hears_that_the_guest_sets_its_clock() {
      assert_eq!(*said.lock(), [true, false]);
  }
 
@@ -1328,10 +1812,10 @@ index 84011500ce..e44cad1c5f 100644
  /// a guest whose driver took it since the last reset: 0 before any driver, 1 once one took it, 0
  /// again after a reset
 diff --git a/crates/reims-vgpu-c/tests/c/harness.c b/crates/reims-vgpu-c/tests/c/harness.c
-index 8325711f95..d24bd51fde 100644
+index 37bff1bef3..5be8ea298e 100644
 --- a/crates/reims-vgpu-c/tests/c/harness.c
 +++ b/crates/reims-vgpu-c/tests/c/harness.c
-@@ -781,6 +781,12 @@ int main(int argc, char **argv) {
+@@ -806,6 +806,12 @@ int main(int argc, char **argv) {
      /* As QEMU does when reims-ctl's report asks for them while the guest runs: the degradation
       * counts on stderr now, where they changed since the library last wrote them. */
      rvg_write_counts();
@@ -1345,15 +1829,16 @@ index 8325711f95..d24bd51fde 100644
       * may run; a second call answers at once, with the first answer. On false the harness ends as
       * QEMU then does: its streams flushed, then _Exit, which runs no exit handler. On Windows each
 diff --git a/crates/reims-vgpu-c/tests/c_harness.rs b/crates/reims-vgpu-c/tests/c_harness.rs
-index 89aef083fc..2765a2a827 100644
+index 552a2afc41..7c0076c240 100644
 --- a/crates/reims-vgpu-c/tests/c_harness.rs
 +++ b/crates/reims-vgpu-c/tests/c_harness.rs
-@@ -311,7 +311,7 @@ fn c_harness_calls_every_function() {
+@@ -325,7 +325,8 @@ fn c_harness_calls_every_function() {
      // A function with a form of each OS's (Windows's under `#if defined(_WIN32)`, the others'
      // under `#if !defined(_WIN32)`) is declared once per form, one after the other.
      declared.dedup();
--    assert_eq!(declared.len(), 56, "{declared:?}");
-+    assert_eq!(declared.len(), 58, "{declared:?}");
+-    assert_eq!(declared.len(), 58, "{declared:?}");
++    // In addition to upstream's 58, Weims exports the frame counter and trackpad callback.
++    assert_eq!(declared.len(), 60, "{declared:?}");
      let missing: Vec<&str> = declared
          .iter()
          .copied()
@@ -1502,7 +1987,7 @@ index 69a063a47e..3cd4da0a65 100644
      fn moved_at(&mut self, at: &At, keyboard: bool, now: MonoTime) {
          if self.is_locked() {
 diff --git a/crates/reims-vgpu-window/src/lib.rs b/crates/reims-vgpu-window/src/lib.rs
-index 887d49eb38..0ed7978560 100644
+index d5b79f8faf..128d7ef45f 100644
 --- a/crates/reims-vgpu-window/src/lib.rs
 +++ b/crates/reims-vgpu-window/src/lib.rs
 @@ -31,7 +31,8 @@
@@ -1515,19 +2000,18 @@ index 887d49eb38..0ed7978560 100644
  //! - the window itself: [`handle`] (the [`Window`] the display holds), and its OS side
  //!   (`native`, one directory per OS behind one file). On macOS (`native/macos/`) that is the
  //!   AppKit side, on the main thread but for the render thread: `main_thread` (work posted to the
-@@ -126,7 +127,11 @@ pub use config::{
+@@ -123,8 +124,11 @@ pub use config::{
  };
  pub use handle::{DrawnCursor, DrawnOverlay, FrameSink, Glyph, ImagePlace, PixelRect, Window};
  pub use keys::{guest_resumed, guest_started};
--pub use present::{Drawn, Look, PresentTimes, Presenter, Screened, VulkanTarget, WindowSystem};
 +#[cfg(windows)]
 +pub use native::sdl_os::set_trackpad_handler;
-+pub use present::{
-+    Drawn, Look, PresentTimes, Presenter, Screened, VulkanTarget, WindowSystem, frames_presented,
-+};
+ pub use present::{
+     Drawn, Look, PresentTimes, Presenter, PresentsTo, Screened, VulkanTarget, WindowSystem,
++    frames_presented,
+ };
  pub use screens::HostScreen;
  pub use touch::{HALF_HEIGHT as TOUCH_HALF_HEIGHT, HALF_WIDTH as TOUCH_HALF_WIDTH};
-
 diff --git a/crates/reims-vgpu-window/src/native/sdl_thread.rs b/crates/reims-vgpu-window/src/native/sdl_thread.rs
 index 53e18396f6..a470aad510 100644
 --- a/crates/reims-vgpu-window/src/native/sdl_thread.rs
@@ -1542,10 +2026,10 @@ index 53e18396f6..a470aad510 100644
  mod question;
  mod render;
 diff --git a/crates/reims-vgpu-window/src/native/sdl_thread/input.rs b/crates/reims-vgpu-window/src/native/sdl_thread/input.rs
-index b1518a692b..a7cb58593a 100644
+index fbf293be71..dfbec9b1ac 100644
 --- a/crates/reims-vgpu-window/src/native/sdl_thread/input.rs
 +++ b/crates/reims-vgpu-window/src/native/sdl_thread/input.rs
-@@ -99,20 +99,70 @@ use crate::config::{
+@@ -111,20 +111,70 @@ use crate::config::{
      BUTTON_EXTRA, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, BUTTON_SIDE, GuestScroll,
      PointerBeyond, PointerMotion, ScrollEvent, ScrollPhase,
  };
@@ -1560,7 +2044,7 @@ index b1518a692b..a7cb58593a 100644
  use crate::keys::{CAPS_LOCK, KeyEvent, Modifiers, USAGE_CAPS_LOCK};
 +use crate::native::sdl_thread::keymap::MediaKeys;
  use crate::scroll::POINTS_PER_LINE;
- use crate::touch::{self, Touchpad};
+ use crate::touch::{self, Kept, Made, Touchpad};
 
 +/// How soon after the window gains the keyboard a click is the one that focused it, in
 +/// nanoseconds of SDL's event clock: the compositor gives the keyboard and the click together.
@@ -1618,7 +2102,7 @@ index b1518a692b..a7cb58593a 100644
      pub(crate) held_changed: bool,
      /// The full-screen chord: the window goes into full screen, or out of it.
      pub(crate) full_screen: bool,
-@@ -221,6 +271,18 @@ pub(crate) struct Input {
+@@ -274,6 +324,18 @@ pub(crate) struct Input {
      /// The keys held as the release chord last let the keyboard grab go, in the order they went
      /// down, until the window's line of the grab's letting go takes them ([`Self::take_chord`]).
      chord: Vec<u16>,
@@ -1637,7 +2121,7 @@ index b1518a692b..a7cb58593a 100644
      /// Whether the window has the keyboard.
      focused: bool,
      /// When the last wheel event in parts of a line came, in ns.
-@@ -274,6 +336,13 @@ impl Input {
+@@ -340,6 +402,13 @@ impl Input {
      ) -> Input {
          Input {
              guest: Guest::with_links(beyond, motion),
@@ -1651,7 +2135,7 @@ index b1518a692b..a7cb58593a 100644
              ..Input::default()
          }
      }
-@@ -368,18 +437,80 @@ impl Input {
+@@ -434,18 +503,80 @@ impl Input {
      /// until the release chord, which holds until the window next gains the keyboard. The OS holds
      /// it only while the window has the keyboard.
      pub(crate) fn holds_keyboard(&self) -> bool {
@@ -1738,7 +2222,7 @@ index b1518a692b..a7cb58593a 100644
      }
 
      /// What to send, taken.
-@@ -392,7 +523,11 @@ impl Input {
+@@ -458,7 +589,11 @@ impl Input {
      pub(crate) fn moved(&mut self, at: &At) {
          self.touchpad.tell(self.guest.motion.as_deref());
          if !self.is_elsewhere() {
@@ -1751,7 +2235,7 @@ index b1518a692b..a7cb58593a 100644
          }
      }
 
-@@ -411,13 +546,45 @@ impl Input {
+@@ -477,13 +612,45 @@ impl Input {
          }
      }
 
@@ -1800,7 +2284,7 @@ index b1518a692b..a7cb58593a 100644
      }
 
      /// Button `bit` went up ([`Guest::button_up`]).
-@@ -723,6 +890,13 @@ impl Input {
+@@ -985,6 +1152,13 @@ impl Input {
                  ..Reaction::default()
              };
          }
@@ -1814,7 +2298,7 @@ index b1518a692b..a7cb58593a 100644
          if let Some(event) = self.guest.keys.key_down(usage, repeat) {
              if usage == USAGE_CAPS_LOCK {
                  CAPS_LOCK.pressed();
-@@ -730,11 +904,7 @@ impl Input {
+@@ -992,11 +1166,7 @@ impl Input {
              self.end_glide();
              self.guest.send_keys([event]);
          }
@@ -1827,7 +2311,7 @@ index b1518a692b..a7cb58593a 100644
              let held = self.guest.keys.held().to_vec();
              let reaction = self.release();
              if reaction.held_changed {
-@@ -766,6 +936,63 @@ impl Input {
+@@ -1028,6 +1198,63 @@ impl Input {
          std::mem::take(&mut self.chord)
      }
 
@@ -1891,7 +2375,7 @@ index b1518a692b..a7cb58593a 100644
      /// The window gained the keyboard: it holds the keyboard grab again after a release
      /// ([`Grab::focus_gained`]), and the title names the chord where it does.
      pub(crate) fn focus_gained(&mut self) -> Reaction {
-@@ -779,6 +1006,13 @@ impl Input {
+@@ -1041,6 +1268,13 @@ impl Input {
          }
      }
 
@@ -1905,7 +2389,7 @@ index b1518a692b..a7cb58593a 100644
      /// The window lost the keyboard: every key and button held is lifted, a game's lock and a
      /// drag gone past the edge let go, and the title names no chord. The OS lets the keyboard
      /// grab go with the keyboard.
-@@ -786,8 +1020,10 @@ impl Input {
+@@ -1048,8 +1282,10 @@ impl Input {
          self.focused = false;
          self.lift_fingers();
          self.guest.let_go();
@@ -1917,7 +2401,7 @@ index b1518a692b..a7cb58593a 100644
              ..Reaction::default()
          }
      }
-@@ -796,6 +1032,9 @@ impl Input {
+@@ -1058,6 +1294,9 @@ impl Input {
      /// ([`Grab::stands`]) nor the host's pointer meanwhile ([`Guest::stands`]).
      pub(crate) fn stands(&mut self, stands: bool) {
          self.grab.stands(stands);
@@ -1927,7 +2411,7 @@ index b1518a692b..a7cb58593a 100644
          self.guest.stands(stands);
      }
 
-@@ -839,14 +1078,19 @@ impl Input {
+@@ -1101,14 +1340,19 @@ impl Input {
      /// guest's mouse in is the tablet's ([`crate::game::Game::released`]).
      pub(crate) fn release(&mut self) -> Reaction {
          self.guest.release();
@@ -1947,9 +2431,9 @@ index b1518a692b..a7cb58593a 100644
      pub(crate) fn closing(&mut self) {
 +        self.captured = false;
          self.lift_fingers();
+         self.rests(false);
          self.end_swipe(None);
-         self.guest.let_go();
-@@ -940,6 +1184,271 @@ mod tests {
+@@ -1203,6 +1447,271 @@ mod tests {
          assert_eq!(unfocused.take(), vec![pointer(20, 20, BUTTON_LEFT)]);
      }
 
@@ -2221,7 +2705,7 @@ index b1518a692b..a7cb58593a 100644
      /// A click in the image is sent; one outside it starts nothing
      #[test]
      fn a_click_in_the_image_is_sent_and_one_outside_starts_nothing() {
-@@ -1851,7 +2360,9 @@ mod tests {
+@@ -2501,7 +3010,9 @@ mod tests {
              |input, _| {
                  input.key(0x04, true, false);
              },
@@ -2348,10 +2832,10 @@ index 62a1858471..a4a1a48d48 100644
      #[test]
      fn keys_off_the_keyboard_page_are_dropped() {
 diff --git a/crates/reims-vgpu-window/src/native/sdl_thread/sdl.rs b/crates/reims-vgpu-window/src/native/sdl_thread/sdl.rs
-index e4b2067f0e..e6d24573cb 100644
+index 28b1bc6d2c..79defa3374 100644
 --- a/crates/reims-vgpu-window/src/native/sdl_thread/sdl.rs
 +++ b/crates/reims-vgpu-window/src/native/sdl_thread/sdl.rs
-@@ -71,6 +71,18 @@
+@@ -72,6 +72,18 @@
  //! without the hook (potluck job 85443) and with it, until the Overview closed 3.8 s later
  //! (job 85904). On Wayland the compositor's keyboard leave, and on Windows `WM_KILLFOCUS`, are
  //! SDL's focus loss, which lifts them too.
@@ -2370,7 +2854,7 @@ index e4b2067f0e..e6d24573cb 100644
 
  use std::ffi::{CStr, c_int};
  use std::sync::{Arc, OnceLock};
-@@ -84,7 +96,9 @@ use super::render::Target;
+@@ -85,7 +97,9 @@ use super::render::Target;
  pub(crate) use super::ui::no_screens;
  use crate::beyond::Hold;
  use crate::close::{self, Answer};
@@ -2381,7 +2865,7 @@ index e4b2067f0e..e6d24573cb 100644
  #[cfg(target_os = "windows")]
  use crate::grab::ProgramKey;
  use crate::grab::{self, KeyboardChange};
-@@ -136,6 +150,9 @@ pub(crate) struct State {
+@@ -137,6 +151,9 @@ pub(crate) struct State {
      /// [`resized`]): what a resize's end tells which edges the person moved by.
      #[cfg(target_os = "windows")]
      placed: Option<((i32, i32), (i32, i32))>,
@@ -2391,7 +2875,7 @@ index e4b2067f0e..e6d24573cb 100644
      /// SDL's window is X11's: a window that keeps a shape takes whole steps of it once a drag
      /// ends ([`resized`]).
      #[cfg(target_os = "linux")]
-@@ -268,10 +285,8 @@ fn window_units(sdl: *mut SDL_Window) -> Units {
+@@ -269,10 +286,8 @@ fn window_units(sdl: *mut SDL_Window) -> Units {
      Units::new(density, scale)
  }
 
@@ -2404,7 +2888,7 @@ index e4b2067f0e..e6d24573cb 100644
      let mut usable = SDL_Rect {
          x: 0,
          y: 0,
-@@ -280,8 +295,7 @@ fn windowed_size(display: SDL_DisplayID, mode: (u16, u16), shape: Option<Shape>)
+@@ -281,8 +296,7 @@ fn windowed_size(display: SDL_DisplayID, mode: (u16, u16), shape: Option<Shape>)
      };
      // SAFETY: SDL's video runs on this thread.
      let known = unsafe { SDL_GetDisplayUsableBounds(display, &mut usable) };
@@ -2414,7 +2898,7 @@ index e4b2067f0e..e6d24573cb 100644
  }
 
  /// Makes and shows `window`'s SDL window (the module doc), and hands its render thread SDL's
-@@ -304,10 +318,12 @@ pub(in crate::native) fn open_for(
+@@ -305,10 +319,12 @@ pub(in crate::native) fn open_for(
          || unsafe { SDL_GetPrimaryDisplay() },
          |s| SDL_DisplayID(s.id),
      );
@@ -2429,7 +2913,7 @@ index e4b2067f0e..e6d24573cb 100644
      let min = shape.map_or_else(|| units.min_content(), |shape| units.fewest(shape));
      let title = c_string(window.title());
      let flags = surface | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN;
-@@ -323,6 +339,24 @@ pub(in crate::native) fn open_for(
+@@ -324,6 +340,24 @@ pub(in crate::native) fn open_for(
          return None;
      }
      set_icon(sdl);
@@ -2454,7 +2938,7 @@ index e4b2067f0e..e6d24573cb 100644
      let centered = SDL_WINDOWPOS_CENTERED_DISPLAY(display);
      let driver = video_driver();
      #[cfg(target_os = "linux")]
-@@ -363,6 +397,10 @@ pub(in crate::native) fn open_for(
+@@ -364,6 +398,10 @@ pub(in crate::native) fn open_for(
      // shown (SDL applies the full screen asked of a hidden window as it shows it).
      #[cfg(target_os = "windows")]
      let full_screen = unsafe { super::super::windows::FullScreenMark::of(sdl, window.title()) };
@@ -2465,7 +2949,7 @@ index e4b2067f0e..e6d24573cb 100644
      window.surface().set_target(Target(sdl));
      window.surface().set_visible(true);
      log::debug!("window {:?} on screen {}", window.title(), display.0);
-@@ -375,7 +413,7 @@ pub(in crate::native) fn open_for(
+@@ -376,7 +414,7 @@ pub(in crate::native) fn open_for(
      )
      .staying_away_after_drops(!warps);
      #[cfg(target_os = "windows")]
@@ -2474,7 +2958,7 @@ index e4b2067f0e..e6d24573cb 100644
      Some(Opened {
          sdl,
          asked: size,
-@@ -395,10 +433,179 @@ pub(in crate::native) fn open_for(
+@@ -396,10 +434,179 @@ pub(in crate::native) fn open_for(
              stepped: None,
              warps,
              pixels,
@@ -2654,7 +3138,7 @@ index e4b2067f0e..e6d24573cb 100644
  /// Makes SDL's window titled `title` (`c_title`, the string SDL takes), its content `size` in
  /// SDL's sizes, with `flags`; on Windows on screen `display` from the start (`make_on`), and
  /// with the host's input method off before it can show
-@@ -428,7 +635,9 @@ pub(crate) unsafe fn create_window(
+@@ -429,7 +636,9 @@ pub(crate) unsafe fn create_window(
              super::super::windows::input_method_off(sdl, title);
              let hwnd = super::super::windows::handle_of(sdl);
              super::super::windows::hold_session(hwnd);
@@ -2665,7 +3149,7 @@ index e4b2067f0e..e6d24573cb 100644
          }
      }
      #[cfg(not(target_os = "windows"))]
-@@ -976,9 +1185,18 @@ pub(crate) fn cursor_changed(shell: &mut Shell) {
+@@ -993,9 +1202,18 @@ pub(crate) fn cursor_changed(shell: &mut Shell) {
  /// The full-screen chord: asks SDL to take `shell`'s window out of full screen where SDL says the
  /// window system has it there, else into it (the module doc).
  fn toggle_full_screen(shell: &Shell) {
@@ -2685,7 +3169,7 @@ index e4b2067f0e..e6d24573cb 100644
      log::debug!(
          "window {:?}: the full-screen chord, {}",
          shell.window.title(),
-@@ -1055,11 +1273,12 @@ pub(crate) fn input_event(shell: &mut Shell, kind: u32, event: &SDL_Event) -> bo
+@@ -1072,11 +1290,12 @@ pub(crate) fn input_event(shell: &mut Shell, kind: u32, event: &SDL_Event) -> bo
              let at = at(shell, (b.x, b.y));
              let bit = input::button_bit(b.button);
              if b.down {
@@ -2700,7 +3184,7 @@ index e4b2067f0e..e6d24573cb 100644
          }
          k if k == SDL_EVENT_MOUSE_WHEEL.0 => {
              // SAFETY: a wheel event.
-@@ -1105,9 +1324,17 @@ pub(crate) fn input_event(shell: &mut Shell, kind: u32, event: &SDL_Event) -> bo
+@@ -1121,9 +1340,17 @@ pub(crate) fn input_event(shell: &mut Shell, kind: u32, event: &SDL_Event) -> bo
                      .input
                      .host_caps_lock((key.r#mod & SDL_KMOD_CAPS) != SDL_KMOD_NONE);
              }
@@ -2721,7 +3205,7 @@ index e4b2067f0e..e6d24573cb 100644
              if reaction.full_screen {
                  toggle_full_screen(shell);
              }
-@@ -1148,10 +1375,10 @@ pub(crate) fn apply_hold(shell: &mut Shell) {
+@@ -1164,10 +1391,10 @@ pub(crate) fn apply_hold(shell: &mut Shell) {
              let scale = if raw { c"0" } else { c"1" };
              // SAFETY: the window is SDL's, on this thread; both strings are NUL-terminated, and
              // SDL copies them.
@@ -2735,7 +3219,7 @@ index e4b2067f0e..e6d24573cb 100644
              log::debug!(
                  "window {:?}: the pointer {} (locked: {locked})",
                  shell.window.title(),
-@@ -1179,8 +1406,8 @@ pub(crate) fn apply_hold(shell: &mut Shell) {
+@@ -1195,8 +1422,8 @@ pub(crate) fn apply_hold(shell: &mut Shell) {
              // SAFETY: as above; in relative mode the warp sets where the pointer goes as it ends.
              unsafe {
                  SDL_WarpMouseInWindow(shell.sdl, x, y);
@@ -2745,7 +3229,7 @@ index e4b2067f0e..e6d24573cb 100644
              log::debug!(
                  "window {:?}: the pointer is back at {point:?}",
                  shell.window.title()
-@@ -1188,11 +1415,9 @@ pub(crate) fn apply_hold(shell: &mut Shell) {
+@@ -1204,11 +1431,9 @@ pub(crate) fn apply_hold(shell: &mut Shell) {
              shell.refresh_cursor();
          }
          Hold::Free => {
@@ -2759,7 +3243,7 @@ index e4b2067f0e..e6d24573cb 100644
              log::debug!(
                  "window {:?}: the drag past the image's edge ended, the pointer let go where it is",
                  shell.window.title()
-@@ -1349,7 +1574,9 @@ pub(crate) fn keys_follow(shell: &Shell) {
+@@ -1365,7 +1590,9 @@ pub(crate) fn keys_follow(shell: &Shell) {
      if (flags & SDL_WINDOW_INPUT_FOCUS).0 == 0 {
          return;
      }
@@ -2770,7 +3254,7 @@ index e4b2067f0e..e6d24573cb 100644
      // SAFETY: both are NUL-terminated strings SDL copies.
      unsafe { SDL_SetHint(c"SDL_WINDOWS_CLOSE_ON_ALT_F4".as_ptr(), close.as_ptr()) };
  }
-@@ -1359,7 +1586,7 @@ pub(crate) fn keys_follow(shell: &Shell) {
+@@ -1375,7 +1602,7 @@ pub(crate) fn keys_follow(shell: &Shell) {
  /// guest's trackpad lift.
  #[cfg(target_os = "windows")]
  pub(crate) fn gestures_follow(shell: &mut Shell) {
@@ -2779,7 +3263,7 @@ index e4b2067f0e..e6d24573cb 100644
      // SAFETY: SDL's window, open, on the UI thread, which made it.
      let hwnd = unsafe { super::super::windows::handle_of(shell.sdl) };
      if super::super::windows::take_shell_gestures(hwnd, takes) && !takes {
-@@ -1690,6 +1917,14 @@ pub(crate) fn close(shell: &mut Shell) -> bool {
+@@ -1706,6 +1933,14 @@ pub(crate) fn close(shell: &mut Shell) -> bool {
      }
      #[cfg(target_os = "windows")]
      drop(shell.os.full_screen.take());
@@ -2794,7 +3278,7 @@ index e4b2067f0e..e6d24573cb 100644
      // SAFETY: the window is SDL's, on this thread.
      unsafe { SDL_HideWindow(shell.sdl) };
      false
-@@ -2097,4 +2332,35 @@ mod tests {
+@@ -2113,4 +2348,35 @@ mod tests {
              "keyboard grab let go: the compositor's shortcuts are its own again"
          );
      }
@@ -2831,7 +3315,7 @@ index e4b2067f0e..e6d24573cb 100644
 +    }
  }
 diff --git a/crates/reims-vgpu-window/src/native/sdl_thread/ui.rs b/crates/reims-vgpu-window/src/native/sdl_thread/ui.rs
-index a061364840..d058ff6af4 100644
+index 3ef40c9f80..0f7ea3f248 100644
 --- a/crates/reims-vgpu-window/src/native/sdl_thread/ui.rs
 +++ b/crates/reims-vgpu-window/src/native/sdl_thread/ui.rs
 @@ -321,9 +321,15 @@ const HINTS: [(&CStr, &CStr); 9] = [
@@ -4244,7 +4728,7 @@ index 0000000000..83b5d174a8
 +        .collect()
 +}
 diff --git a/crates/reims-vgpu-window/src/present.rs b/crates/reims-vgpu-window/src/present.rs
-index 1eb22bbfa4..45f34b33d8 100644
+index b02ecdf6b9..67338a5b99 100644
 --- a/crates/reims-vgpu-window/src/present.rs
 +++ b/crates/reims-vgpu-window/src/present.rs
 @@ -55,7 +55,13 @@
@@ -4289,7 +4773,7 @@ index 1eb22bbfa4..45f34b33d8 100644
  /// What a draw did.
  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
  pub enum Drawn {
-@@ -306,6 +333,8 @@ pub(crate) struct Presenting {
+@@ -307,6 +334,8 @@ pub(crate) struct Presenting {
      /// Its device was lost after a frame, which the person is not told of yet
      /// ([`Presenting::take_loss`]).
      loss: bool,
@@ -4298,7 +4782,7 @@ index 1eb22bbfa4..45f34b33d8 100644
  }
 
  /// What the host is told of a window, once, on stderr (`crate::told`): the first of its first
-@@ -452,6 +481,9 @@ impl Presenting {
+@@ -453,6 +482,9 @@ impl Presenting {
              Drawn::Refused => Drawn::Retry,
              drawn => drawn,
          };
@@ -4308,7 +4792,7 @@ index 1eb22bbfa4..45f34b33d8 100644
          if drawn == Drawn::Presented && self.told.is_none() {
              self.told = Some(Told::Shown);
              told::shown(self.display);
-@@ -961,6 +993,47 @@ mod tests {
+@@ -962,6 +994,47 @@ mod tests {
          assert_eq!(told, 1);
      }
 
@@ -4357,7 +4841,7 @@ index 1eb22bbfa4..45f34b33d8 100644
      #[test]
      fn presenters_ending_in_a_row_leave_the_window_as_it_is() {
 diff --git a/crates/reims-vgpu-window/src/sdl/shell.rs b/crates/reims-vgpu-window/src/sdl/shell.rs
-index b049bdf792..cba00277a6 100644
+index 56d4e11004..6e1810032a 100644
 --- a/crates/reims-vgpu-window/src/sdl/shell.rs
 +++ b/crates/reims-vgpu-window/src/sdl/shell.rs
 @@ -64,7 +64,7 @@ use super::cursor::CursorCache;
@@ -4369,7 +4853,7 @@ index b049bdf792..cba00277a6 100644
  use crate::grab::{self, KeyboardChange};
  use crate::handle::Window;
  use crate::input::ToHost;
-@@ -493,7 +493,9 @@ impl Shell {
+@@ -495,7 +495,9 @@ impl Shell {
              }
              k if k == SDL_EVENT_WINDOW_FOCUS_GAINED.0 => {
                  self.shown_again();
@@ -4380,7 +4864,7 @@ index b049bdf792..cba00277a6 100644
                  self.input.host_caps_lock(os::caps_lock());
                  held_changed
              }
-@@ -519,6 +521,15 @@ impl Shell {
+@@ -521,6 +523,15 @@ impl Shell {
          if let Some(gained) = focus {
              self.log_focus(gained);
          }
@@ -4396,7 +4880,7 @@ index b049bdf792..cba00277a6 100644
      }
 
      /// Logs at info that the window gained the keyboard (`gained`) or lost it, with whether SDL
-@@ -574,9 +585,34 @@ impl Shell {
+@@ -576,9 +587,34 @@ impl Shell {
              self.grab_asked = wanted;
              os::grab_keyboard(self, wanted);
          }
@@ -4431,7 +4915,7 @@ index b049bdf792..cba00277a6 100644
      }
 
      /// Whether the VM or its picture stands may have changed: the window holds neither the keyboard
-@@ -650,6 +686,9 @@ impl Shell {
+@@ -652,6 +688,9 @@ impl Shell {
              self.layout = layout;
              self.density = density;
              self.refresh_cursor();
@@ -4441,7 +4925,7 @@ index b049bdf792..cba00277a6 100644
          }
          self.window.surface().set_layout(layout);
          #[cfg(target_os = "linux")]
-@@ -728,6 +767,23 @@ fn cursor_step(has_pointer: bool, over_image: bool, hidden: bool) -> CursorStep
+@@ -730,6 +769,23 @@ fn cursor_step(has_pointer: bool, over_image: bool, hidden: bool) -> CursorStep
      }
  }
 
@@ -4465,7 +4949,7 @@ index b049bdf792..cba00277a6 100644
  /// Logs that SDL refused `what` for the window titled `title`.
  pub(crate) fn refused(what: &str, title: &str) {
      log::warn!(
-@@ -791,6 +847,9 @@ trait Closing {
+@@ -793,6 +849,9 @@ trait Closing {
  impl Closing for Shell {
      fn let_go(&mut self) {
          self.input.closing();
@@ -4475,7 +4959,7 @@ index b049bdf792..cba00277a6 100644
      }
 
      fn flush(&mut self) {
-@@ -798,6 +857,7 @@ impl Closing for Shell {
+@@ -800,6 +859,7 @@ impl Closing for Shell {
      }
 
      fn ungrab(&mut self) {
@@ -4573,10 +5057,10 @@ index c078bfcda4..584c473e65 100644
      #[test]
      fn a_left_or_top_edge_drag_trims_the_edge_dragged() {
 diff --git a/crates/reims-vgpu/src/lib.rs b/crates/reims-vgpu/src/lib.rs
-index af1ee57cb1..620c195fc6 100644
+index fd97596bd7..b1fd595c98 100644
 --- a/crates/reims-vgpu/src/lib.rs
 +++ b/crates/reims-vgpu/src/lib.rs
-@@ -74,5 +74,8 @@ pub use reims_vgpu_window::geometry::{SHAPE_STEP_MAX, Shape, ShapeRefused};
+@@ -75,5 +75,8 @@ pub use reims_vgpu_window::geometry::{SHAPE_STEP_MAX, Shape, ShapeRefused};
  pub use reims_vgpu_window::{
      BUTTON_EXTRA, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, BUTTON_SIDE, CloseFn, KeyFn,
      MomentumPhase, PointerFn, ResumeFn, ScrollEvent, ScrollFn, ScrollPhase, WindowCallbacks,
@@ -4587,10 +5071,18 @@ index af1ee57cb1..620c195fc6 100644
 +#[cfg(windows)]
 +pub use reims_vgpu_window::set_trackpad_handler;
 diff --git a/scripts/install-ctl.sh b/scripts/install-ctl.sh
-index 295eedec8b..de019f729e 100755
+index a020f4e309..98f4462671 100755
 --- a/scripts/install-ctl.sh
 +++ b/scripts/install-ctl.sh
-@@ -872,8 +872,11 @@ if [[ $WINDOWS == 1 ]]; then
+@@ -637,6 +637,7 @@ not_installed() {
+ offer_missing() {
+   ((${#missing[@]})) || return 0
+   say "Missing packages: ${missing[*]}"
++  [[ ${WEIMS_OFFLINE_BUILD:-} != 1 ]] || die "install the dependencies before building offline"
+   ask "Install them with $1?" || die "install them ($2 ${missing[*]}), then run this again"
+   "${@:3}" "${missing[@]}"
+ }
+@@ -886,8 +887,11 @@ if [[ $WINDOWS == 1 ]]; then
    CHANNEL="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$ROOT/rust-toolchain.toml")"
    [[ -n $CHANNEL ]] || die "$(shown "$ROOT/rust-toolchain.toml") names no channel"
    export RUSTUP_TOOLCHAIN="$CHANNEL-x86_64-pc-windows-gnullvm"
@@ -4604,37 +5096,47 @@ index 295eedec8b..de019f729e 100755
    # Every C and C++ build below runs CLANG64's clang and llvm-ar, whatever
    # compiler the environment names. A user's CC named Visual Studio's cl.exe:
    # cc-rs gave SDL3's CMake build (sdl3-sys, through the cmake crate) MSVC's C
-@@ -1048,7 +1051,11 @@ if [[ $SKIP_QEMU == 0 ]]; then
+@@ -1038,6 +1042,9 @@ if [[ $SKIP_QEMU == 0 ]]; then
+   [[ -x "$DIST/bin/$HELPER" ]] || die "cargo xtask dist wrote no $(shown "$DIST/bin/$HELPER")"
+
+   BUILD="$QEMU_BUILDS/qemu-build-$PLATFORM"
++  if [[ ${WEIMS_BUILD_ONLY:-} == 1 && ${WEIMS_ROOTSTOCK_BUILD:-} == 1 ]]; then
++    BUILD="$ROOT/../../build/p2/qemu"
++  fi
+   PC="$DIST/lib/pkgconfig"
+   # QEMU's install prefix: never used where it is, since QEMU finds its files
+   # relative to its binary; the build is staged with DESTDIR and moved.
+@@ -1062,10 +1069,19 @@ if [[ $SKIP_QEMU == 0 ]]; then
    # Rootstock, which runs arm64 VMs on x86-64 in TCG's place, where this QEMU's
    # source has it for this system.
    ROOTSTOCK=""
 -  [[ $PLATFORM != *-x86_64 ]] || ROOTSTOCK="$("$ROOT/scripts/rootstock.sh" option "$ROOT/vendor/qemu" "$PLATFORM")"
-+  # Weims stages the Windows experiment separately. Never add a monitor
-+  # to its normal runtime, even if the backend is present in the sources.
-+  if [[ $PLATFORM == *-x86_64 && ! ( $WINDOWS == 1 && ${WEIMS_BUILD_ONLY:-} == 1 ) ]]; then
++  # Weims packages the verified release archive locally after the build.
++  if [[ $PLATFORM == *-x86_64 && ( ${WEIMS_BUILD_ONLY:-} != 1 || ${WEIMS_ROOTSTOCK_BUILD:-} == 1 ) ]]; then
 +    ROOTSTOCK="$("$ROOT/scripts/rootstock.sh" option "$ROOT/vendor/qemu" "$PLATFORM")"
 +  fi
    CONFIGURE=("$ROOT/vendor/qemu/configure" --prefix="$PREFIX" "${QEMU_CONFIGURE[@]}" ${ROOTSTOCK:+"$ROOTSTOCK"}
      --enable-reims-vgpu --disable-docs --disable-tests --disable-werror
      --disable-containers --container-command=no)
-@@ -1071,14 +1078,14 @@ if [[ $SKIP_QEMU == 0 ]]; then
-   # A build that stops configures again on the next run: when ninja has meson
-   # regenerate build.ninja, meson reuses the dependencies it found before, a
-   # removed one too, which the dry run above does not catch.
--  ninja -C "$BUILD" || { rm -f "$BUILD/configured-with"; die "QEMU's build stopped; the next run configures it again"; }
-+  ninja ${WEIMS_NINJA_JOBS:+-j"$WEIMS_NINJA_JOBS"} -C "$BUILD" || { rm -f "$BUILD/configured-with"; die "QEMU's build stopped; the next run configures it again"; }
-   STAGE="$QEMU_BUILDS/qemu-stage"
-   rm -rf "$STAGE"
-   if [[ $WINDOWS == 1 ]]; then
-     # QEMU's meson, a Windows program, gets the prefix as MSYS2 hands it a path,
-     # under MSYS2's own folder (C:/msys64/reims-ctl-qemu), which the stage holds
-     # without its drive.
--    DESTDIR="$(cygpath -w "$STAGE")" ninja -C "$BUILD" install >/dev/null
-+    DESTDIR="$(cygpath -w "$STAGE")" ninja ${WEIMS_NINJA_JOBS:+-j"$WEIMS_NINJA_JOBS"} -C "$BUILD" install >/dev/null
-     staged="$(find "$STAGE" -path "*/bin/$QEMU_BINARY" -print -quit)"
-     [[ -n $staged ]] || die "QEMU's install has no bin/$QEMU_BINARY"
-     PREFIX="${staged%/bin/*}" PREFIX="${PREFIX#"$STAGE"}"
-@@ -1142,6 +1149,14 @@ else
++  [[ ${WEIMS_OFFLINE_BUILD:-} != 1 ]] || CONFIGURE+=(--disable-download)
++  weims_jobs=${WEIMS_NINJA_JOBS:-}
++  if [[ -n $weims_jobs ]]; then
++    [[ $weims_jobs =~ ^[1-9][0-9]*$ ]] || die "WEIMS_NINJA_JOBS must be positive"
++    ninja() { command ninja -j "$weims_jobs" "$@"; }
++  fi
+   CONFIGURED="PKG_CONFIG_PATH=$PC ${CONFIGURE[*]}"
+   # Configure again when the source, the options, the package's directory, or
+   # the package itself changed: meson keeps the package's flags from configure
+@@ -1124,7 +1140,7 @@ if [[ $SKIP_QEMU == 0 ]]; then
+     [[ $OS != Linux ]] || cp "$DIST/bin/reims-vgpu-bt-arbiter" "$DIST/bin/reims-vgpu-awdl-radio" "$STAGE$PREFIX/bin/"
+   fi
+   # Its other half, from Rootstock's release, beside the QEMU of its version.
+-  [[ -z $ROOTSTOCK ]] ||
++  [[ -z $ROOTSTOCK || ${WEIMS_BUILD_ONLY:-} == 1 ]] ||
+     "$ROOT/scripts/rootstock.sh" monitor "$ROOT/crates/reims-ctl/src/rootstock.rs" "$STAGE$PREFIX/share/qemu"
+   if [[ $OS == Darwin ]]; then
+     mac_vulkan_links "$STAGE$PREFIX/lib"
+@@ -1156,6 +1172,14 @@ else
    kept_qemu "$QEMU_DIR" | while read -r why; do warn "$why"; done
  fi
 
@@ -4653,7 +5155,9 @@ diff --git a/scripts/rootstock.sh b/scripts/rootstock.sh
 index 0dea5d6736..a39d867ca1 100755
 --- a/scripts/rootstock.sh
 +++ b/scripts/rootstock.sh
-@@ -27,5 +27,7 @@ none() { echo "arm64 VMs will run on TCG, which is slower: $*" >&2; exit 0; }
+@@ -25,9 +25,11 @@ pinned() { sed -n "s/^pub const $2: &str = \"\\(.*\\)\";\$/\\1/p" "$1"; }
+ none() { echo "arm64 VMs will run on TCG, which is slower: $*" >&2; exit 0; }
+
  option() {
    grep -qs "^option('rootstock'" "$1/meson_options.txt" || return 0
 -  [[ $2 != windows-* || -f $1/accel/rootstock/rootstock-windows.c ]] || return 0
@@ -4662,3 +5166,5 @@ index 0dea5d6736..a39d867ca1 100755
 +  fi
    echo --enable-rootstock
  }
+
+ monitor() {

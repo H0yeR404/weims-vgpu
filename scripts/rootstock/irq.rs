@@ -2,7 +2,7 @@
 //! Process-local tests of QEMU's producer and Rootstock's receiver.
 use abi::Shared;
 use el1::psci::{Call, Power, hvc};
-use gic::{Cpu, Frame, Gic, Kicks, REDISTRIBUTOR_SIZE, Signal, Spi};
+use gic::{Cpu, Frame, Gic, Kicks, Numbering, REDISTRIBUTOR_SIZE, Signal, Spi};
 use state::Vcpu;
 use std::sync::atomic::Ordering;
 
@@ -11,34 +11,40 @@ mod mmio;
 mod mov;
 
 unsafe extern "C" {
-    fn weims_mpidr(cpu: u32) -> u64;
+    fn weims_mpidr(cpu: u32, linear: bool) -> u64;
     fn weims_pulse(s: *mut Shared, spi: u32) -> bool;
     fn weims_line(s: *mut Shared, spi: u32, high: bool) -> bool;
 }
 
 #[test]
-fn qemu_mpidrs_select_the_same_vcpu_and_context_in_both_clusters() {
+fn qemu_mpidrs_match_vmapple_and_legacy_clusters() {
+    for numbering in [Numbering::InARow, Numbering::By16] {
+        check_cpu_on(numbering);
+    }
+}
+
+fn check_cpu_on(numbering: Numbering) {
     const LIMIT: usize = 32;
     let cpus = [const { Cpu::new() }; LIMIT];
-    let gic = Gic::new(&cpus, &[]).unwrap();
+    let gic = Gic::new(&cpus, &[]).unwrap().numbered(numbering);
     let mut caller = Box::new(Vcpu::RESET);
     let mut target = Box::new(Vcpu::RESET);
     el1::set_state(&mut caller, 5, [0, 0]).unwrap();
     let power: [_; LIMIT] = std::array::from_fn(|i| Power::new(i == 0));
     caller.cpu.x[0] = 0x8400_0000;
-    assert_eq!(hvc(&mut caller, 0, &power), Call::Done);
+    assert_eq!(hvc(&mut caller, 0, numbering, &power), Call::Done);
     assert_eq!(caller.cpu.x[0], 0x0001_0001); // PSCI 1.1
     for number in 0..LIMIT {
         // SAFETY: the pure QEMU affinity function takes a valid CPU index.
-        let mpidr = unsafe { weims_mpidr(number as u32) };
-        assert_eq!(mpidr, u64::from(gic::affinity(number)));
+        let mpidr = unsafe { weims_mpidr(number as u32, numbering == Numbering::InARow) };
+        assert_eq!(mpidr, u64::from(gic.numbering().affinity(number)));
         if number == 0 {
             continue;
         }
         let entry = 0x1_0010_0000 + (number as u64 * 0x4000);
         let opaque = 0xabcd_0000_0000_0000 | mpidr;
         caller.cpu.x[..4].copy_from_slice(&[0xc400_0003, mpidr, entry, opaque]);
-        assert_eq!(hvc(&mut caller, 0, &power), Call::Wake(number));
+        assert_eq!(hvc(&mut caller, 0, numbering, &power), Call::Wake(number));
         let (pc, x0) = power[number].orders().unwrap();
         let machine = el1::Machine {
             number,
@@ -46,6 +52,8 @@ fn qemu_mpidrs_select_the_same_vcpu_and_context_in_both_clusters() {
             now: 0,
             identity: el1::Identity {
                 pa_bits: 40,
+                numbering,
+                wide: false,
                 counter_hz: 24_000_000,
                 midr: el1::identity::MIDR,
                 code_line: 64,
@@ -210,16 +218,19 @@ fn psci_cpu_on_preserves_the_entry_and_full_context() {
         let entry = 0x1_0000_4000 + (cpu as u64 * 0x4000);
         let context = 0xffff_0000_0000_0000 | cpu as u64;
         vcpu.cpu.x[..4].copy_from_slice(&[0xc400_0003, cpu as u64, entry, context]);
-        assert_eq!(hvc(&mut vcpu, 0, &power), Call::Wake(cpu));
+        assert_eq!(
+            hvc(&mut vcpu, 0, Numbering::InARow, &power),
+            Call::Wake(cpu)
+        );
         assert_eq!(vcpu.cpu.x[0], 0);
         // The first start still owns the opaque 64-bit argument.
         vcpu.cpu.x[..4].copy_from_slice(&[0xc400_0003, cpu as u64, 0x8000, 0]);
-        assert_eq!(hvc(&mut vcpu, 0, &power), Call::Done);
+        assert_eq!(hvc(&mut vcpu, 0, Numbering::InARow, &power), Call::Done);
         assert_eq!(vcpu.cpu.x[0] as i64, -5); // ON_PENDING
         assert_eq!(power[cpu].orders(), Some((entry, context)));
         assert_eq!(power[cpu].orders(), None);
         vcpu.cpu.x[0] = 0xc400_0003;
-        assert_eq!(hvc(&mut vcpu, 0, &power), Call::Done);
+        assert_eq!(hvc(&mut vcpu, 0, Numbering::InARow, &power), Call::Done);
         assert_eq!(vcpu.cpu.x[0] as i64, -4); // ALREADY_ON
     }
 }
@@ -229,9 +240,11 @@ fn psci_rejects_bad_starts_and_distinguishes_power_events() {
     let mut vcpu = Box::new(Vcpu::RESET);
     el1::set_state(&mut vcpu, 5, [0, 0]).unwrap();
     let power: [_; CPUS] = std::array::from_fn(|i| Power::new(i == 0));
-    for (target, entry, error) in [(4, 0x1000, -2), (1, 0x1002, -9)] {
+    for (target, entry, error, expected) in
+        [(4, 0x1000, -2, Call::NoCpu(4)), (1, 0x1002, -9, Call::Done)]
+    {
         vcpu.cpu.x[..4].copy_from_slice(&[0xc400_0003, target, entry, 0]);
-        assert_eq!(hvc(&mut vcpu, 0, &power), Call::Done);
+        assert_eq!(hvc(&mut vcpu, 0, Numbering::InARow, &power), expected);
         assert_eq!(vcpu.cpu.x[0] as i64, error);
         assert_eq!(power[1].orders(), None);
     }
@@ -242,6 +255,6 @@ fn psci_rejects_bad_starts_and_distinguishes_power_events() {
         (0x8400_0009, Call::SystemReset),
     ] {
         vcpu.cpu.x[0] = function;
-        assert_eq!(hvc(&mut vcpu, 0, &power), expected);
+        assert_eq!(hvc(&mut vcpu, 0, Numbering::InARow, &power), expected);
     }
 }

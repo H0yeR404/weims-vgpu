@@ -35,8 +35,8 @@ foreach ($s in (Get-Content "$root/sources.json" -Raw | ConvertFrom-Json)) {
 
 # Use the same immutable archive as reims-ctl. Never substitute the development monitor.
 $pin = Get-Content -Raw -LiteralPath "$Destination/reims-vgpu/crates/reims-ctl/src/rootstock.rs"
-$name = 'rootstock-0.1.0-beta.2-x86_64.tar.gz'
-$url = "https://github.com/steelbrain/rootstock/releases/download/v0.1.0-beta.2/$name"
+$name = 'rootstock-0.1.0-beta.7-x86_64.tar.gz'
+$url = "https://github.com/steelbrain/rootstock/releases/download/v0.1.0-beta.7/$name"
 if (!$pin.Contains($url) -or $pin -cnotmatch 'pub const SHA256: &str = "([0-9a-f]{64})"') { throw 'Unexpected controller monitor pin.' }
 $expected = $Matches[1]
 $folder = Join-Path $root 'build/preview'

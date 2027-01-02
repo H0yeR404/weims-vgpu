@@ -47,10 +47,15 @@ class MonitorTests(unittest.TestCase):
         record = lab.monitor_info(image(flags=0x301), 8)
         self.assertTrue(record['finds_kvm'] and record['looks_only'])
         self.assertEqual(record['own_cpus'], 1)
+        release = lab.monitor_info(image(flags=0x603700), 8)
+        self.assertTrue(release['numbers_cpus'] and release['counts'])
+        self.assertEqual(release['own_cpus'], 0)
+        self.assertTrue(release['names_cpu'])
+        self.assertEqual(release['kernel_mib'], 96)
 
     def test_header_and_memory_extent(self):
         for data in [b'', image()[:-1], image(magic=b'other'), image(abi=7), image(flags=2),
-                     image(flags=0x400), image(memory=1), image(memory=4097),
+                     image(flags=0x8000), image(memory=1), image(memory=4097),
                      image(memory=0xf01000), image() + bytes(4096)]:
             with self.subTest(header=data[:32]), self.assertRaises(ValueError):
                 lab.monitor_info(data, 8)

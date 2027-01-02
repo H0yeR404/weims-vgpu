@@ -234,7 +234,18 @@ internal static class Program
             // The overview's monitor: dashes, and why, while the VM does not run; figures, units and bars from a reading.
             enModel.Page = 0; Pump();
             Check(enModel.Monitor is { Cpu: "—", Gpu: "—", Memory: "—", Frames: "—" } && ((TextBlock)english.FindName("MonitorNote")).Text.Contains("While the VM runs") && ((FrameworkElement)english.FindName("MonitorPanel")).IsVisible, "the overview's monitor says what it shows while the VM does not run");
-            var sample = new VmReading(24.4, 38.2, (long)(8.2 * 1024 * 1024 * 1024), 32L << 30, 59.6);
+            var sample = new VmReading(24.4, 38.2, (long)(8.2 * 1024 * 1024 * 1024), 32L << 30, 59.6)
+            {
+                ActiveProcessors = 8,
+                Diagnostics = VmDiagnostics.Describe("display 0 refreshes at 119.88 Hz, which the guest chose")
+            };
+            enModel.Monitor.Show(sample, true); Pump();
+            var frameLabel = (TextBlock)english.FindName("FramesFigure");
+            Check(((TextBlock)english.FindName("CpuFigure")).ToolTip is "8 active vCPUs", "CPU tooltip uses the measured vCPU count");
+            Check(frameLabel.ToolTip is string details && details.Contains("119.88 Hz") && frameLabel.Text.Contains("60"),
+                "FPS and the display refresh tooltip are separate");
+            enModel.Monitor.Show(null, false); Pump();
+            Check(frameLabel.ToolTip == null, "previous VM's display measurements are cleared");
             enModel.Monitor.Show(sample, true); Pump();
             Check(enModel.Monitor is { Cpu: "24", CpuUnit: "%", Gpu: "38", GpuUnit: "%", Memory: "8.2", MemoryUnit: " / 32 GiB", Frames: "60", FramesUnit: " FPS" } && Math.Abs(enModel.Monitor.MemoryLevel - 25.625) < 0.01 && Math.Abs(enModel.Monitor.FramesLevel - 59.6 / 60 * 100) < 0.01 && enModel.Monitor.Note.Contains("Task Manager"), "a reading shows as figures, units and bars");
             Check(((TextBlock)english.FindName("CpuFigure")).Inlines.OfType<System.Windows.Documents.Run>().Select(r => r.Text).SequenceEqual(new[] { "24", "%" }), "the CPU tile shows the reading");
@@ -517,6 +528,27 @@ internal static class Program
             Check(!File.ReadAllText(Path.Combine(enModel.DataDirectory, "library.json")).Contains(".weims-arm64")
                 && !File.Exists(armConfig.ConfigPath), "ARM64 and Intel registries stay independent");
             Touch("qemu-system-aarch64.exe"); Touch("reims-ctl.exe");
+            var cpuLimit = (ComboBox)english.FindName("RootstockLimit");
+            enModel.Page = 1; enModel.Selected = armConfig; Pump();
+            enModel.CanEdit = true; Pump();
+            Check(cpuLimit.IsVisible && cpuLimit.IsEnabled && Equals(cpuLimit.SelectedItem, 8)
+                && cpuLimit.Items.Cast<int>().SequenceEqual([8, 12, 16]), "a legacy ARM64 VM keeps the default Rootstock limit");
+            foreach (int cap in new[] { 12, 16, 8 })
+            {
+                cpuLimit.SetCurrentValue(ComboBox.SelectedItemProperty, cap); Pump();
+                Check(armConfig.RootstockCpuLimit == cap && armConfig.Cpus == 4, "the Rootstock limit leaves requested vCPUs unchanged");
+                var mode = english.FindResource(cap == 8 ? "ArmDefault" : "ArmExperimental");
+                Check(Descendants(cpuLimit).OfType<TextBlock>().Any(block => Equals(block.Text, mode)),
+                    "the selected Rootstock policy shows its default or experimental label");
+                enModel.Selected = intel; Pump();
+                Check(!cpuLimit.IsVisible && !cpuLimit.IsEnabled && enModel.SelectedArm == null
+                    && !intel.Data.ContainsKey("rootstock_cpu_limit"), "switching to Intel disconnects the Rootstock setting");
+                enModel.Selected = armConfig; Pump();
+                Check(Equals(cpuLimit.SelectedItem, cap), "switching back restores the ARM64 limit");
+            }
+            enModel.Busy = true; Pump();
+            Check(!cpuLimit.IsEnabled, "the Rootstock limit is read-only during an operation");
+            enModel.Busy = false;
             foreach (var (locale, index) in new[] { ("zh", 0), ("en", 1), ("ja", 2) })
             foreach (var paint in new[] { "light", "dark" })
             {
@@ -524,17 +556,25 @@ internal static class Program
                 var stem = $"{locale}-{paint}";
                 foreach (var machine in new[] { intel, armConfig })
                 {
+                    var beforeCpus = machine.Cpus;
+                    var beforeMemory = machine.MemoryMiB;
                     enModel.Selected = machine; Pump();
                     enModel.CanEdit = true;
+                    var cpuOptions = ((ComboBox)english.FindName("Cpus")).Items.Cast<int>().ToArray();
+                    Check(cpuOptions.Max() == (machine.IsArm64 ? 16 : 64) && cpuOptions.Contains(machine.Cpus)
+                        && machine.Cpus == beforeCpus, stem + " " + machine.Architecture + " CPU choices match the controller");
+                    var presets = ((ComboBox)english.FindName("Memory")).Items.Cast<int>().ToArray();
+                    Check(presets.Max() == (machine.IsArm64 ? 192512 : 262144) && machine.MemoryMiB == beforeMemory,
+                        stem + " " + machine.Architecture + " memory presets preserve the current VM");
                     Check(((TextBlock)english.FindName("PlatformText")).Text == (machine.IsArm64 ? "Windows · ARM64" : "Windows · WHPX"),
                         stem + " selected VM determines the platform");
                     english.ShowUsb([stick, uasDisk, camera], [], false);
                     Pump();
                     Check(english.UsbRows.First(x => x.Device.InstanceId == stick.InstanceId).UsbOnly == machine.IsArm64,
                         stem + " USB modes depend on architecture");
-                    foreach (var id in new[] { "ModelSettings", "RecoverySettings", "IntelBootNote", "IntelRecoveryHelp", "ArmSound" })
+                    foreach (var id in new[] { "ModelSettings", "RecoverySettings", "IntelBootNote", "IntelRecoveryHelp", "ArmSound", "ArmLimits" })
                         Check((((FrameworkElement)english.FindName(id)).Visibility == Visibility.Visible)
-                            == (id == "ArmSound" ? machine.IsArm64 : machine.IsIntel), stem + " " + machine.Architecture + " " + id);
+                            == (id is "ArmSound" or "ArmLimits" ? machine.IsArm64 : machine.IsIntel), stem + " " + machine.Architecture + " " + id);
                     for (int page = 0; page < 8; page++)
                     {
                         enModel.Page = page; Pump();
@@ -618,6 +658,20 @@ internal static class Program
                 Check(!start.IsEnabled && !shutdown.IsEnabled && ((CheckBox)window.FindName("Network")).IsChecked == true, "no default boot and networking on");
                 var ipsw = (ComboBox)window.FindName("Ipsw");
                 Check(ipsw.IsEditable && ipsw.Text == "latest" && ipsw.Items.Contains("27.2.1"), "IPSW accepts a local path, latest and versions");
+                var limit = (ComboBox)window.FindName("RootstockLimit");
+                Check(Equals(limit.SelectedItem, 8) && limit.Items.Cast<int>().SequenceEqual([8, 12, 16])
+                    && System.Windows.Automation.AutomationProperties.GetHelpText(limit).Contains("TCG"),
+                    language + " creation offers the localized safe and experimental Rootstock limits");
+                var create = typeof(Arm64Window).GetMethod("CreatePlan", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+                foreach (var value in new[] { 8, 12, 16 })
+                {
+                    limit.SelectedItem = value;
+                    var plan = (System.Diagnostics.ProcessStartInfo)create.Invoke(window, ["alpha", Path.Combine(fixture, "alpha")])!;
+                    var flags = plan.ArgumentList;
+                    int at = flags.IndexOf("--rootstock-cpu-limit");
+                    Check((value == 8 ? at < 0 : at >= 0 && flags[at + 1] == value.ToString()) && flags[flags.IndexOf("--cpus") + 1] == "4",
+                        language + " create forwards only an explicit limit and retains the CPU request");
+                }
                 var idle = new Arm64Control.Guest("alpha", fixture, "stopped");
                 var live = new Arm64Control.Guest("beta", fixture, "running");
                 window.ShowGuests([idle]);

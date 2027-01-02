@@ -3,6 +3,7 @@
 """Stage the controller-pinned Windows monitor, its provenance and notices."""
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import re
 import tarfile
@@ -10,8 +11,8 @@ import tarfile
 ROOT = Path(__file__).resolve().parents[1]
 PIN = ROOT / 'sources/reims-vgpu/crates/reims-ctl/src/rootstock.rs'
 HEADER = ROOT / 'sources/reims-vgpu/vendor/qemu/accel/rootstock/monitor_abi.h'
-VERSION = '0.1.0-beta.2'
-IMAGE = '4d8eba897058c2549848413f458d883dfd409c4036273438acdd49e8cdb23598'
+VERSION = '0.1.0-beta.7'
+IMAGE = 'b54be38c78cbb39fa1a8d73e1cd4bdd38b563e104941006823f2fdc44d0bcea0'
 
 
 def stage(archive, destination):
@@ -27,6 +28,11 @@ def stage(archive, destination):
             file, = [item for item in tar if item.name == prefix + name and item.isfile()]
             return tar.extractfile(file).read()
 
+        commit = next(s['base'] for s in json.loads((ROOT / 'sources.json').read_text(encoding='utf-8'))
+                      if s['name'] == 'rootstock')
+        version = content('VERSION').decode('ascii').splitlines()
+        if version[:2] != ['version: ' + VERSION, 'commit: ' + commit]:
+            raise ValueError('Monitor release differs from the pinned source')
         if content('include/monitor_abi.h') != HEADER.read_bytes():
             raise ValueError('Wrong Rootstock ABI header')
         image = content('monitor/monitor.bin')

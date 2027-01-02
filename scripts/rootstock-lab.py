@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import re
 import shlex
-import shutil
 import struct
 import subprocess
 import tarfile
@@ -36,10 +35,12 @@ def monitor_info(image, abi):
     require(magic == b'monitor\0' and version == abi, 'Invalid monitor magic or ABI')
     # AT_HEAP - AT_IMAGE in the paired QEMU accelerator.
     require(len(image) <= memory <= 0xf00000 and memory % 4096 == 0, 'Invalid monitor extent')
-    require(flags & ~0x301 == 0, 'Unreviewed monitor capability bits')
+    require(flags & 0xffff & ~0x3701 == 0, 'Unreviewed monitor capability bits')
     return dict(sha256=hashlib.sha256(image).hexdigest(), bytes=len(image), abi=version,
                 memory=memory, own_cpus=flags & 1, finds_kvm=bool(flags & 0x100),
-                looks_only=bool(flags & 0x200))
+                looks_only=bool(flags & 0x200), numbers_cpus=bool(flags & 0x400),
+                names_cpu=bool(flags & 0x1000), counts=bool(flags & 0x2000),
+                kernel_mib=flags >> 16)
 
 
 def official(archive, pin, abi):
@@ -132,9 +133,9 @@ def windows_profile(tools, env, backend):
             'Review the Windows ARM64 runtime and accelerator selection')
     if backend:
         monitor = runtime / 'rootstock.bin'
-        require(arm['monitor_version'] == '0.1.0-beta.2' and arm['monitor_abi'] == 8 and
+        require(arm['monitor_version'] == '0.1.0-beta.7' and arm['monitor_abi'] == 8 and
                 hashlib.sha256(monitor.read_bytes()).hexdigest() == arm['monitor_sha256'] ==
-                '4d8eba897058c2549848413f458d883dfd409c4036273438acdd49e8cdb23598',
+                'b54be38c78cbb39fa1a8d73e1cd4bdd38b563e104941006823f2fdc44d0bcea0',
                 'Preview requires the pinned monitor')
     else:
         require(not any(f.name.lower() in ('rootstock.bin', 'monitor.bin') for f in runtime.rglob('*')),
@@ -180,73 +181,86 @@ def controller_tests(tools, env, version):
 
 
 def headers(clang, env):
-    # The newer standalone source consumes a reserved word at offset 168 for
-    # LOOKS. The QEMU in Reims still uses the older form. Check all common
-    # fields, constants and offsets, not just the ABI version.
-    def checked(header):
-        subprocess.run([clang, '-std=c11', '-fsyntax-only', '-x', 'c', header],
-                       env=env, check=True)
-        text = re.sub(r'/\*.*?\*/', '', header.read_text(encoding='utf-8'), flags=re.S)
-        return ' '.join(text.split())
-    old, new = checked(QEMU_HEADER), checked(RUST_HEADER)
-    for extra in ['#define MONITOR_LOOKS 0x200 ', 'MONITOR_CALL_FITS = 11, ',
-                  'static_assert(offsetof(MonitorBoot, looks_only) == 168, "looks_only"); ']:
-        new = new.replace(extra, '')
-    new = new.replace('uint32_t looks_only; uint32_t reserved;', 'uint64_t reserved;')
-    require(old == new, 'Unreviewed C ABI difference between Rootstock and QEMU')
+    require(QEMU_HEADER.read_bytes() == RUST_HEADER.read_bytes(),
+            'QEMU and Rootstock must agree on the complete boot layout')
+    subprocess.run([clang, '-std=c11', '-fsyntax-only', '-x', 'c', QEMU_HEADER],
+                   env=env, check=True)
 
 
-def windows_tests(tools, env, archive, image):
-    """Link the exact WHP object used by the lab QEMU to an in-process fake."""
-    build = REPO / 'build/p2/qemu'
-    runtime = REPO / 'build/preview/runtime'
-    db = json.loads((build / 'compile_commands.json').read_text(encoding='utf-8'))
-    entry, = [e for e in db if e['file'].replace('\\', '/').endswith('/rootstock/windows-whp.c')]
-    args = shlex.split(entry['command'])
-    obj = build / entry['output']
-    require(obj.resolve().is_relative_to(build.resolve()), 'Object outside QEMU build tree')
+def ring_test(env):
+    """Force the page-log wrap in the pinned host model, without starting a vCPU."""
+    model = SOURCE / 'crates/monitor/src/orders'
+    with tempfile.TemporaryDirectory(dir=LAB) as tmp:
+        root = Path(tmp)
+        pages = root / 'pages'
+        pages.mkdir()
+        (root / 'lib.rs').write_text('mod tlb;\nmod pages;\n', encoding='utf-8')
+        (root / 'tlb.rs').write_bytes((model / 'tlb.rs').read_bytes())
+        (root / 'pages.rs').write_bytes((model / 'pages.rs').read_bytes() + b'\nmod ring;\n')
+        (pages / 'histories.rs').write_bytes((model / 'pages/histories.rs').read_bytes())
+        (pages / 'ring.rs').write_bytes((REPO / 'scripts/rootstock/test-ring.rs').read_bytes())
+        exe = root / 'ring.exe'
+        subprocess.run(['rustc', '--edition=2024', '--test', 'lib.rs', '-o', exe],
+                       cwd=root, env=env, check=True, timeout=120)
+        name = 'pages::ring::full_ring_rechecks_the_overwritten_page_before_the_head_moves'
+        output = subprocess.check_output([exe, '--exact', name], cwd=root, env=env,
+                                         text=True, timeout=30)
+        print(output, flush=True)
+        require('1 passed' in output and name + ' ... ok' in output, 'Missing page ring test')
+        return name
+
+
+def windows_tests(tools, env, archive):
+    """Compile the production functions with only local, typed WHP test doubles."""
+    build, cc, libs = qemu_flags(tools, True)
     src = REIMS / 'vendor/qemu/accel/rootstock'
-    require(all(obj.stat().st_mtime_ns >= (src / name).stat().st_mtime_ns
-                for name in ('windows-whp.c', 'windows-whp.h', 'monitor_abi.h')), 'Rebuild QEMU')
+    source = (src / 'rootstock-windows.c').read_text(encoding='utf-8')
+    functions = ('each_piece', 'find_slot', 'make_slot', 'drop_slot', 'is_memory',
+                 'write_tables', 'segment', 'start_vcpu', 'read_mov', 'access_again',
+                 'read_rom_mov', 'do_access', 'handle_exit', 'gate_kick', 'clock_stop',
+                 'clock_go_on', 'load_monitor')
+    # Use this revision's private layouts, constants, and WHP function types.
+    declarations = source[source.index('#define LOW_SIZE'):source.index('struct RootstockState {')]
+    declarations += source[source.index('typedef struct Mov {'):source.index('static bool read_mov(')]
+    declarations += re.search(r'^#define MAX_AGAINS \d+$', source, re.M)[0] + '\n'
+    bodies = []
+    for name in functions:
+        body, = re.findall(r'^static [^\n]*?\b' + name + r'\([^;]*?\n\{.*?^\}', source, re.M | re.S)
+        bodies.append(body)
     with tempfile.TemporaryDirectory(dir=LAB) as tmp:
         folder = Path(tmp)
-        # The caller already checked the archive hash and its exact QEMU ABI header.
+        (folder / 'types.inc').write_text(declarations, encoding='utf-8')
+        (folder / 'backend.inc').write_text('\n'.join(bodies) + '\n', encoding='utf-8')
+        pinned = folder / 'rootstock.bin'
         with tarfile.open(archive, 'r:gz') as tar:
             member, = [m for m in tar if m.isfile() and m.name.endswith('/monitor/monitor.bin')]
-            pinned = folder / 'beta2.bin'
             pinned.write_bytes(tar.extractfile(member).read())
+        damaged = folder / 'damaged.bin'
+        data = bytearray(pinned.read_bytes())
+        data[-1] ^= 1
+        damaged.write_bytes(data)
         test = folder / 'test-whp.exe'
-        source = (src / 'rootstock-windows.c').read_text(encoding='utf-8')
-        preflight = source[source.index('static bool load_monitor('):
-                           source.index('unsigned int rootstock_pa_bits(')]
-        require('static bool probe(' in preflight and 'rs_create(' not in preflight,
-                'Review the Windows preflight boundary')
-        (folder / 'probe.inc').write_text(preflight, encoding='utf-8', newline='')
-        for name in ('libglib-2.0-0', 'libintl-8', 'libiconv-2', 'libpcre2-8-0',
-                     'libwinpthread-1', 'libz-1'):
-            shutil.copyfile(runtime / (name + '.dll'), folder / (name + '.dll'))
-        subprocess.run([tools / 'clang.exe', *args[1:args.index('-MD')], '-Werror',
-                        '-I' + str(src), '-I' + str(folder),
-                        REPO / 'scripts/rootstock/test-whp.c', obj, '-o', test, '-lglib-2.0'],
+        subprocess.run([*cc, '-Werror', '-I' + str(src), '-I' + str(folder),
+                        REPO / 'scripts/rootstock/test-whp.c',
+                        *sorted((build / 'libqom.a.p').glob('*.obj')), *libs, '-o', test],
                        cwd=build, env=env, check=True)
-        for binary in (test, runtime / 'qemu-system-aarch64.exe'):
+        for binary in (test, build / 'qemu-system-aarch64.exe'):
             imports = subprocess.check_output([tools / 'llvm-readobj.exe', '--coff-imports', binary],
                                               env=env, text=True, timeout=30)
             require('winhvplatform.dll' not in imports.lower(), 'Static WHP dependency')
-        output = subprocess.check_output([test, pinned, image], cwd=folder, env=env,
+        output = subprocess.check_output([test, pinned, damaged], cwd=folder, env=env,
                                          text=True, timeout=90)
         print(output, flush=True)
         cases = [line[5:] for line in output.splitlines() if line.startswith('PASS ')]
-        require(len(set(cases)) == 23, 'Missing offline WHP cases')
-        return dict(cases=cases, object_sha256=hashlib.sha256(obj.read_bytes()).hexdigest(),
+        require(len(set(cases)) == 24, 'Missing offline WHP cases')
+        return dict(cases=cases, source_sha256=hashlib.sha256(source.encode()).hexdigest(),
                     partition_created=False)
 
 
-def qemu_tests(tools, env, stela, backend):
+def qemu_flags(tools, backend):
     """Compile the actual QEMU host helpers with that build's generated headers."""
     build = REPO / ('build/p2/qemu' if backend else
                     'build/upstream/cache/reims-ctl/qemu-build-windows-x86_64')
-    qemu = REIMS / 'vendor/qemu'
     db = json.loads((build / 'compile_commands.json').read_text(encoding='utf-8'))
     command = next(e['command'] for e in db if e['file'].replace('\\', '/').endswith('util/qemu-thread-win32.c'))
     # Reuse only compilation flags, never execute the command from the database.
@@ -256,9 +270,48 @@ def qemu_tests(tools, env, stela, backend):
     libs = ['libqemuutil.a', '-lsynchronization', '-lpathcch', '-lglib-2.0', '-lwinmm',
             '-lws2_32', '-liphlpapi', '-lsetupapi', '-lbcrypt', '-luserenv', '-lintl',
             '-liconv', '-lz', '-lgmodule-2.0', '-lgio-2.0', '-lgobject-2.0', '-lgthread-2.0']
-    for name in ('ahead', 'lines', 'pages', 'whole'):
-        source = qemu / f'tests/unit/test-rootstock-{name}.c'
-        objects = sorted((build / 'libqom.a.p').glob('*.obj')) if name == 'whole' else []
+    return build, cc, libs
+
+
+def import_check(tools, env):
+    """Exercise QEMU's Windows gate on a private section, without a partition."""
+    build, cc, libs = qemu_flags(tools, True)
+    source = REPO / 'scripts/import-check'
+    gate = build / 'libsystem.a.p/accel_vcpu-gate.c.obj'
+    require(gate.stat().st_mtime_ns >= (REIMS / 'vendor/qemu/accel/vcpu-gate.c').stat().st_mtime_ns,
+            'Rebuild QEMU for the current gate')
+    dll = LAB / 'weims-test-gate.dll'
+    implib = LAB / 'libweims-test-gate.dll.a'
+    subprocess.run([*cc, '-shared', source / 'gate.c', gate,
+                    *sorted((build / 'libqom.a.p').glob('*.obj')), *libs, '-o', dll,
+                    '-Wl,--out-implib,' + str(implib)], cwd=build, env=env, check=True)
+    env = dict(env, PATH=str(LAB) + os.pathsep + env['PATH'], CARGO_TARGET_DIR=str(source / 'target'))
+    subprocess.run(['cargo', 'rustc', '--frozen', '--release', '--features', 'qemu-gate',
+                    '--', '-Lnative=' + str(LAB)], cwd=source, env=env, check=True)
+    subprocess.run([source / 'target/release/weims-import-check.exe'], cwd=LAB, env=env,
+                   check=True, timeout=90)
+
+
+def qemu_tests(tools, env, stela, backend):
+    """Compile the actual QEMU host helpers with that build's generated headers."""
+    build, cc, libs = qemu_flags(tools, backend)
+    qemu = REIMS / 'vendor/qemu'
+    names = ('rootstock-ahead', 'rootstock-around', 'rootstock-lines', 'rootstock-pages',
+             'rootstock-store-windows', 'rootstock-timer', 'arm-gtimer',
+             'whpx-dirty', 'whpx-mmio', 'reims-keys', 'reims-pointer', 'reims-pool-asks',
+             'reims-ram-prefault', 'vcpu-gate')
+    for name in names:
+        source = qemu / f'tests/unit/test-{name}.c'
+        # Windows headers define far, also the name of a MonitorRegisters field.
+        # Match rootstock-windows.c before including the unmodified ABI header.
+        if name == 'rootstock-timer':
+            wrapper = LAB / 'timer-windows.c'
+            wrapper.write_text(f'#include "qemu/osdep.h"\n#undef far\n#include "{source.as_posix()}"\n',
+                               encoding='utf-8')
+            source = wrapper
+        objects = sorted((build / 'libqom.a.p').glob('*.obj'))
+        if name == 'vcpu-gate':
+            objects.append(build / 'libsystem.a.p/accel_vcpu-gate.c.obj')
         out = LAB / (source.stem + '.exe')
         subprocess.run([*cc, source, *objects, *libs, '-o', out], cwd=build, env=env, check=True)
         subprocess.run([out], cwd=LAB, env=env, check=True, timeout=180)
@@ -271,7 +324,7 @@ def qemu_tests(tools, env, stela, backend):
     (LAB / 'mmio.inc').write_text(mmio + '\n', encoding='utf-8')
     # Compare all possible vmapple CPU IDs across the 16-core cluster boundary.
     machine = (qemu / 'hw/vmapple/vmapple.c').read_text(encoding='utf-8')
-    require('arm_build_mp_affinity(n, GICV3_TARGETLIST_BITS)' in machine and
+    require('ms->possible_cpus->cpus[n].arch_id = n;' in machine and
             'mc->max_cpus = 32;' in machine, 'Review the vmapple CPU topology')
     snippets = []
     for path, pattern in [
@@ -330,6 +383,8 @@ def main():
     parser.add_argument('--qemu-tests', action='store_true', help='check host helpers after building Windows QEMU')
     parser.add_argument('--windows-backend', action='store_true', help='check the default Windows Preview runtime')
     parser.add_argument('--stela-client', type=Path, help='also compare a local crates/stela-reims directory')
+    parser.add_argument('--import-check', action='store_true',
+                        help='exercise concurrent imports on an RTX 4090 using the built QEMU gate')
     args = parser.parse_args()
     if args.windows_backend and not (args.qemu_tests and args.release_archive):
         parser.error('--windows-backend requires --qemu-tests and --release-archive')
@@ -345,6 +400,8 @@ def main():
                RUSTUP_TOOLCHAIN=channel + '-x86_64-pc-windows-gnullvm',
                CARGO_TARGET_DIR=str(TARGET), CARGO_NET_OFFLINE='true', RUSTC_WRAPPER='')
     # The source's default rustc wrapper is a POSIX shell script.
+    if args.import_check:
+        import_check(tools, env)
     headers(tools / 'clang.exe', env)
     pin = (REIMS / 'crates/reims-ctl/src/rootstock.rs').read_text(encoding='utf-8')
     abi = int(re.search(r'pub const ABI: u32 = (\d+);', pin)[1])
@@ -376,9 +433,10 @@ def main():
         report['controller_tests'] = controller_tests(tools, env, report['windows']['version'])
         qemu_tests(tools, env, args.stela_client, args.windows_backend)
         if args.windows_backend:
-            report['offline_whp'] = windows_tests(tools, env, args.release_archive, image)
+            report['offline_whp'] = windows_tests(tools, env, args.release_archive)
     report['stela_client_test'] = bool(args.stela_client)
     if args.test:
+        report['page_ring'] = ring_test(env)
         report['standalone_whp_link'] = whp_link(tools, env)
         # Only run host unit tests. Never start a partition or the monitor.
         cargo('test', '--release', '-p', 'abi', '--test', 'header')

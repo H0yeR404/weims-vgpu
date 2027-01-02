@@ -12,6 +12,49 @@ void Reject(Action action, string name) { try { action(); } catch (Exception) { 
 var temp = Path.Combine(Path.GetTempPath(), "weims-contract-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(temp);
 try
 {
+    var samples = Path.Combine(temp, "diagnostics");
+    Directory.CreateDirectory(samples);
+    Check(VmDiagnostics.Recent(samples, true) == "" && !Directory.EnumerateFiles(samples).Any(),
+        "diagnostics leave a stopped VM without logs untouched");
+    var observed = """
+        display 0 refreshes at 60.00 Hz, which the guest chose
+        display 0 refreshes at 119.88 Hz, which the guest chose (its screen's is 120.00 Hz)
+        the guest's CPUs waited 12 ms in all for one of the host's, the host's CPUs under them at 46% of their top clock at the guest's late frames
+        a make of rt's pool, number 3 of those of 20 ms or more: 124.071 ms, at most
+        the guest stood still for 37 ms, for an import of 65536 KiB of its memory
+        reims-vgpu: counts: guest-held-most-us 37000, rt-pipeline-cache-hits 2, rt-pipeline-cache-part-read-ns 137, rt-pipeline-cache-misses 1
+        reims-vgpu: counts: rt-pipeline-cache-hits 7, rt-pipeline-cache-part-read-max-ns 110, guest-holds-ran-out 1, guest-holds-refused 3
+        the touchpad: a gesture of two fingers goes to the guest's trackpad (told once)
+        reims-vgpu: counts: region-ahead-import-max-ns 7532100, rt-imports 24, rt-imports-held 23, rt-pipeline-cache-bytes-most 24873363
+        reims-vgpu: degradation counts: rt-device-lost 4
+        unrelated free text must stay out
+        """;
+    var measured = VmDiagnostics.Describe(observed);
+    Check(measured.Contains("119.88 Hz") && !measured.Contains("60.00") && !measured.Contains("120.00"),
+        "display refresh follows the latest guest display rate and not the host rate");
+    Check(measured.Contains("12 ms") && measured.Contains("46%") && measured.Contains("124.071 ms"),
+        "scheduler samples and slow pool allocation use upstream units");
+    Check(measured.Contains("37 ms") && measured.Contains("37000 µs") && measured.Contains("timeouts  1") &&
+        measured.Contains("refused  3"), "distinguish import delay, maximum hold, refused and expired holds");
+    Check(measured.Contains("137 ns") && measured.Contains("110 ns") && measured.Contains("hits  7") &&
+        measured.Contains("misses  1") && !measured.Contains("hits  2"), "pipeline totals are never summed twice");
+    Check(measured.Contains("imports of host memory  24") && measured.Contains("7.532 ms")
+        && measured.Contains("23.72 MiB"), "real C harness import and cache counters use ms and MiB");
+    Check(measured.Contains("forwarded") && measured.Contains("lost  4") && !measured.Contains("unrelated"),
+        "gesture and device loss summary excludes arbitrary log text");
+    Check(VmDiagnostics.Describe("the touchpad: a pinch is not on the guest's trackpad: more").Contains("withheld") &&
+        VmDiagnostics.Describe("rt-device-lost 18446744073709551616, rt-pipeline-cache-hits n/a") == "",
+        "withheld gestures and malformed samples do not imply success");
+    File.WriteAllText(Path.Combine(samples, "stderr.log"), "display 0 refreshes at 10.00 Hz\n" + new string(' ', 66000) + "rt-device-lost 3");
+    File.WriteAllText(Path.Combine(samples, "qemu.log"), observed);
+    Check(VmDiagnostics.Recent(samples, false).EndsWith("lost  3") && !VmDiagnostics.Recent(samples, false).Contains("Hz") &&
+        VmDiagnostics.Recent(samples, true) == measured, "bounded tail from the correct architecture");
+    Text.Current = Language.Chinese;
+    Check(VmDiagnostics.Describe(observed).Contains("管线缓存命中"), "Chinese runtime measurements");
+    Text.Current = Language.Japanese;
+    Check(VmDiagnostics.Describe(observed).Contains("仮想画面 0"), "Japanese runtime measurements");
+    Text.Current = Language.English;
+
     var profiles = Path.Combine(temp, "profiles");
     var application = Path.Combine(temp, "application"); Directory.CreateDirectory(application);
     var stable = Path.Combine(profiles, "Weims", "Manager");
@@ -42,6 +85,25 @@ try
         var ipsw = FileAt("mac OS 测试.ipsw");
         string vm = Path.Combine(temp, "ARM VM");
         string[] create = ["create", "--name", "arm-27", "--destination", vm, "--ipsw", ipsw];
+        Check(Plan([..create, "--cpus", "16"]).ArgumentList.Contains("16")
+            && Plan("set", "--name", "arm-27", "--cpus", "1").ArgumentList.Contains("1"), "ARM64 vCPU limits include both endpoints");
+        const string cap = "--rootstock-cpu-limit";
+        foreach (var limit in new[] { "8", "12", "16" })
+        {
+            Check(Plan([..create, "--cpus", "16", cap, limit]).ArgumentList.TakeLast(4).SequenceEqual(["--cpus", "16", cap, limit]),
+                $"ARM64 create keeps the vCPU request separate from the {limit} cap");
+            Check(Plan("set", "--name", "arm-27", cap, limit).ArgumentList.SequenceEqual(["set", "arm-27", cap, limit]),
+                $"ARM64 set accepts a standalone Rootstock cap of {limit}");
+        }
+        foreach (var bad in new[] { "0", "9", "12.0", "+12", "016", "17", "16,threads=2" })
+            Reject(() => Plan([..create, cap, bad]), "invalid Rootstock cap rejected before restore: " + bad);
+        Reject(() => Plan("set", "--name", "arm-27", cap, "12", cap, "16"), "duplicate CPU cap rejected");
+        Reject(() => Plan("start", "--name", "arm-27", cap, "16"), "start cannot silently change the saved CPU cap");
+        Reject(() => Plan([..create, "--cpus", "17"]), "ARM64 create rejects more than 16 vCPUs before restore");
+        Reject(() => Plan("set", "--name", "arm-27", "--cpus", "24"), "ARM64 set rejects a larger Intel preset");
+        Check(Plan([..create, "--memory-gib", "188"]).ArgumentList.Contains("188G") &&
+            Plan("set", "--name", "arm-27", "--memory-gib", "256").ArgumentList.Contains("256G"),
+            "Rootstock memory ceiling is selectable and existing TCG settings are not clamped");
         var p = Plan([..create, "--network", "false", "--memory-gib", "8", "--cpus", "4", "--disk-gib", "128"]);
         Check(p.FileName == ctl && !p.UseShellExecute && p.WorkingDirectory == temp && p.Environment["REIMS_CTL_QEMU"] == qemu,
             "ARM64 runs only the selected controller and aarch64 QEMU");
@@ -125,6 +187,42 @@ try
         Reject(() => LaunchPlan.Build(armVm, engine, temp, "", "Intel"), "ARM64 never enters the Intel launch path");
         Reject(() => Arm64Machines.Project(arm with { Arm64 = settings with { Bridged = true } }), "unsupported bridged profile cannot silently switch to NAT");
         Check(Arm64Machines.Changes(armVm, settings).Length == 0, "ARM64 leaves controller defaults and disk metadata untouched");
+        var legacyGuest = Arm64Control.ParseGuests("""
+            [{"name":"old","dir":"F:/old","state":"stopped","arm64":{"cpus":16}}]
+            """).Single();
+        Check(legacyGuest.Arm64!.RootstockCpuLimit == 8 && armVm.RootstockCpuLimit == 8, "legacy ARM64 VMs retain the safe Windows default");
+        foreach (var limit in new[] { 12, 16 })
+        {
+            armVm.RootstockCpuLimit = limit;
+            Check(Arm64Machines.Changes(armVm, settings).SequenceEqual([cap, limit.ToString()])
+                && armVm.Cpus == 4, "a cap edit alone never raises the vCPU request");
+            var raised = settings with { RootstockCpuLimit = limit, Cpus = 16 };
+            var projected = Arm64Machines.Project(arm with { Arm64 = raised });
+            Check(projected.RootstockCpuLimit == limit && Arm64Machines.Changes(projected, raised).Length == 0,
+                "a saved Rootstock cap survives refresh without edits");
+            projected.RootstockCpuLimit = 8;
+            Check(Arm64Machines.Changes(projected, raised).SequenceEqual([cap, "8"]) && projected.Cpus == 16,
+                "return to default preserves a 16 vCPU request");
+        }
+        armVm.RootstockCpuLimit = 10;
+        Reject(() => armVm.Validate(), "an unsupported CPU cap cannot reach an ARM64 save");
+        armVm.RootstockCpuLimit = 8;
+        armVm.Cpus = 1;
+        armVm.Save();
+        Check(VmConfig.Load(armVm.ConfigPath).Cpus == 1, "ARM64 single-core settings can be saved");
+        armVm.Cpus = 17;
+        Reject(() => armVm.Validate(), "a new ARM64 vCPU request cannot exceed 16");
+        armVm.Cpus = settings.Cpus;
+        var oldArm = Arm64Machines.Project(arm with { Dir = Path.Combine(temp, "old-arm"), Arm64 = settings with { Cpus = 24 } });
+        oldArm.Validate();
+        Check(oldArm.Cpus == 24 && oldArm.RootstockCpuLimit == 8, "older requests remain editable without unlocking");
+        oldArm.Save();
+        oldArm.ClipboardFiles = false;
+        oldArm.RootstockCpuLimit = 12;
+        oldArm.SaveOnly("clipboard_files");
+        var retained = VmConfig.Load(oldArm.ConfigPath);
+        Check(retained.Cpus == 24 && !retained.ClipboardFiles && retained.RootstockCpuLimit == 8,
+            "saving Guest Tools on a legacy ARM64 VM preserves the old CPU count and excludes pending cap edits");
         armVm.IntegrationEnabled = true;
         armVm.SaveOnly("integration_enabled");
         Check(Arm64Machines.Project(arm).IntegrationEnabled, "a new ARM64 profile persists opt-in services separately");
@@ -150,6 +248,9 @@ try
         Reject(() => UsbPorts.Address(armVm, new(), 4), "USB redirection cannot reserve the installer port");
         using (var image = Arm64Control.VerifiedMedia(InstallMedia.ImagePath(armVm), InstallMedia.ArmImage).GetAwaiter().GetResult())
             Check(image.Position == 0 && image.Length >= 1 << 20, "read-only ARM64 installer matches its embedded digest");
+        var unavailable = new Arm64Machines(Path.Combine(temp, "removed-runtime"), temp);
+        Check(unavailable.RuntimeSummary(armVm).GetAwaiter().GetResult().Contains("ARM64"),
+            "missing runtime files do not prevent reading prior guest logs");
         var manifestPath = Path.Combine(temp, "weims-runtime.json");
         string Hash(string path) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)));
         void Manifest(string version, int abi, string hash) => File.WriteAllText(manifestPath, System.Text.Json.JsonSerializer.Serialize(new
@@ -160,10 +261,18 @@ try
         (bool Devices, bool Rootstock) Support() => Arm64Control.RuntimeSupport(boot).GetAwaiter().GetResult();
         Check(Support() == (false, false), "no manifest cannot opt in to ARM devices or Rootstock");
         Manifest("0.1.0-beta.2", 8, Arm64Control.MonitorHash);
+        Check(Support() == (true, false), "the old monitor also used ABI 8 but cannot run on this backend");
+        Manifest("0.1.0-beta.6", 8, Arm64Control.MonitorHash);
+        Check(Support() == (true, false), "the preceding timer layout cannot opt into beta.7");
+        Manifest("0.1.0-beta.7", 8, Arm64Control.MonitorHash);
+        var diagnostics = Arm64Control.RuntimeSummary(boot, temp).GetAwaiter().GetResult();
+        Check(diagnostics.Contains("TCG") && diagnostics.Contains(Arm64Control.MonitorVersion) &&
+            !diagnostics.Contains(temp) && !File.Exists(Path.Combine(temp, "translated-code")),
+            "diagnostics never start a VM or create the translation cache");
         Check(Support() == (true, false), "a missing monitor keeps compatible devices on TCG");
         var badMonitor = FileAt("rootstock.bin");
         Check(Support() == (true, false), "a changed monitor forces TCG");
-        Manifest("0.1.0-beta.2", 8, Hash(badMonitor));
+        Manifest("0.1.0-beta.7", 8, Hash(badMonitor));
         Check(Support() == (true, false), "a modified manifest cannot bless a substituted monitor");
         Manifest("0.1.0-beta.3", 9, Arm64Control.MonitorHash);
         Check(Support() == (true, false), "incompatible monitor ABI and version stay out of automatic selection");
@@ -286,6 +395,17 @@ try
     c.DisplayMode="auto"; c.Save(); Check(VmConfig.Load(c.ConfigPath).DisplayMode=="auto", "display mode key persists for earlier versions");
     var record = Path.Combine(temp,"weims-runtime.json");
     JsonFiles.Write(record, new { format=1, capabilities=new[] { "free-pointer", "whpx-nested-virt" }, qemu_bytes=new FileInfo(engine.Qemu).Length });
+    c.Cpus = 1;
+    Reject(() => c.Validate(), "Intel still requires at least two CPUs");
+    foreach (int cores in new[] { 2, 12, 16, 64 })
+    {
+        c.Cpus = cores;
+        c.Validate();
+        var intelArgs = LaunchPlan.Build(c,engine,temp,"","test").Arguments;
+        Check(intelArgs[intelArgs.IndexOf("-smp") + 1] == $"{cores},sockets=1,cores={cores},threads=1"
+            && !c.Data.ContainsKey("rootstock_cpu_limit"), $"Intel WHPX keeps its own {cores}-core layout");
+    }
+    c.Cpus = 8;
     var whpxArgs = LaunchPlan.Build(c,engine,temp,"","test").Arguments;
     Check(whpxArgs[whpxArgs.IndexOf("-accel") + 1] == "whpx,nested-virt=off", "disable unused nested virtualization on runtimes supporting the WHPX option");
     const string legacyVmx = "Skylake-Client-noTSX-IBRS,kvm=on,vendor=GenuineIntel,+invtsc,vmware-cpuid-freq=on,vmx=on,+ssse3,+sse4.2,+popcnt,+avx,+aes,+xsave,+xsaveopt,check";
@@ -468,9 +588,31 @@ try
     var serve=Task.Run(async()=>{
         using var peer=await server.AcceptTcpClientAsync(timeout.Token); using var r=new StreamReader(peer.GetStream()); using var w=new StreamWriter(peer.GetStream(),new UTF8Encoding(false)){AutoFlush=true};
         await w.WriteLineAsync("{\"QMP\":{\"version\":{}}}");
-        for(int i=0;i<3;i++) { var request=JsonNode.Parse((await r.ReadLineAsync(timeout.Token))!)!; await w.WriteLineAsync("{\"event\":\"STOP\"}"); var result=new JsonObject { ["return"]=request["execute"]!.GetValue<string>()=="query-name"?new JsonObject{["name"]="expected"}:new JsonObject(), ["id"]=request["id"]!.DeepClone()}; await w.WriteLineAsync(result.ToJsonString()); }
+        for (int i = 0; i < 4; i++)
+        {
+            var request = JsonNode.Parse((await r.ReadLineAsync(timeout.Token))!)!;
+            await w.WriteLineAsync("{\"event\":\"STOP\"}");
+            JsonNode reply = request["execute"]!.GetValue<string>() switch
+            {
+                "query-name" => new JsonObject { ["name"] = "expected" },
+                "query-cpus-fast" => new JsonArray(new JsonObject(), new JsonObject()),
+                _ => new JsonObject()
+            };
+            var result = new JsonObject { ["return"] = reply, ["id"] = request["id"]!.DeepClone() };
+            await w.WriteLineAsync(result.ToJsonString());
+        }
     });
-    using(var q=await QmpClient.Connect(port,timeout.Token)) { await q.VerifyName("expected",timeout.Token); Check(true,"QMP event filtering and response IDs"); bool rejected=false; try { await q.VerifyName("wrong",timeout.Token); } catch(IOException) { rejected=true; } Check(rejected,"QMP rejects wrong VM identity"); }
+    using (var q = await QmpClient.Connect(port, timeout.Token))
+    {
+        await q.VerifyName("expected", timeout.Token);
+        Check(true, "QMP event filtering and response IDs");
+        var active = await VmMonitor.ProcessorCount(q, timeout.Token);
+        Check(active == 2 && VmMonitor.CpuPercent(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), active.Value) == 50,
+            "QMP reports the running vCPU count when Rootstock caps the request");
+        bool rejected = false;
+        try { await q.VerifyName("wrong", timeout.Token); } catch (IOException) { rejected = true; }
+        Check(rejected, "QMP rejects wrong VM identity");
+    }
     await serve;
     using var stalled=new TcpListener(IPAddress.Loopback,0); stalled.Start(); int stalledPort=((IPEndPoint)stalled.LocalEndpoint).Port;
     using var deadline=new CancellationTokenSource(TimeSpan.FromMilliseconds(200)); bool timedOut=false;
@@ -726,6 +868,30 @@ try
         "C5 --as for a way the device is not given, an unknown word, and --read-only for a device given as itself are refused");
     UsbSessions.Detach(usbVm, 1);
     Check(File.Exists(UsbSessions.StopPath(usbVm, 1)), "taking a device back asks its forwarder through a file beside the VM's state");
+    if (args is ["--runtime", var stagedPath])
+    {
+        var stagedDirectory = Path.GetFullPath(stagedPath);
+        var stagedInstalled = new EngineSettings
+        {
+            Qemu = Path.Combine(stagedDirectory, "qemu-system-x86_64.exe"), RuntimeBin = stagedDirectory
+        };
+        Check(stagedInstalled.SupportsWhpxNestedOption && stagedInstalled.SupportsMacModels && stagedInstalled.SupportsUsbRedir,
+            "staged Intel runtime keeps WHPX configuration, Mac models and USB redirection");
+        Check(stagedInstalled.SupportsFrameCount && stagedInstalled.SupportsStopRequest && stagedInstalled.SupportsFullScreen,
+            "staged Intel runtime keeps monitoring, guest stop and full screen");
+        Check(stagedInstalled.SupportsFreePointer && stagedInstalled.SupportsSystemKeys && stagedInstalled.SupportsSuperKey &&
+            stagedInstalled.SupportsMediaKeys && stagedInstalled.SupportsTrackpadGestures, "staged runtime keeps input features");
+        var stagedPlan = Arm64Control.Plan(["list", "--runtime", stagedDirectory, "--data-dir", temp], application);
+        Check(Arm64Control.RuntimeSupport(stagedPlan).GetAwaiter().GetResult() == (true, true),
+            "staged ARM64 QEMU, controller and pinned release monitor match");
+        var stagedFixture = Directory.CreateDirectory(Path.Combine(temp, "cache-size")).FullName;
+        var stagedCacheFile = Path.Combine(stagedFixture, "translated-code");
+        using (var stagedStream = File.Create(stagedCacheFile)) stagedStream.SetLength(2 * 1048576);
+        var stagedSummary = Arm64Control.RuntimeSummary(stagedPlan, stagedFixture).GetAwaiter().GetResult();
+        Check(stagedSummary.Contains(Arm64Control.MonitorVersion) && stagedSummary.Contains("GPU") &&
+            stagedSummary.Contains("MiB") && !stagedSummary.Contains("TCG") && !stagedSummary.Contains(stagedFixture),
+            "file verification reports cache length without probing WHP or exposing paths");
+    }
     Console.WriteLine($"{passed} contract checks passed.");
 }
 finally { Directory.Delete(temp,true); }

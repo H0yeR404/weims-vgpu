@@ -1,5 +1,159 @@
 # Validation scope
 
+## Weims Manager 2.0.0 local release candidate, 2027-01-02
+
+The Windows x64 installer and portable ZIP were built locally. The four
+Windows applications and the installer report product version `2.0.0` and
+file version `2.0.0.0`. The installer retains the stable 1.5.0 application ID
+and directory and checks for a separate Preview installation. The packaged
+catalog points to the bundled runtime. The source catalog describes the
+planned release asset. No update was published.
+
+### Offline results
+
+| Area | Verified on this build |
+| --- | --- |
+| Manager | Core passed 343 checks. The run against the extracted runtime passed 348 including those 343. Broker passed 345, USB 151 and offline runtime setup 10. |
+| Updater | 49 checks passed, including stable and preview selection, drafts and downgrade prevention. Both Windows PowerShell 5.1 and PowerShell 7 passed the same 11 mocked handoff checks in isolated directories. Neither invoked the installer. |
+| Desktop UI | 333 general WPF and 83 ARM64 checks passed on a separate Windows desktop. The three languages share 337 keys. PNG integrity and coverage checks passed on 272 images across both themes, both architectures, eight pages and recovery wizards. |
+| Portable CLI | Nine current-controller checks and three older-controller checks passed on inert fixtures. The older controller refused the new CPU option without changing settings. |
+| Reims and recovery | 5,270 Reims tests passed, 149 ignored. The controller passed 1,423 with four QEMU or radio cases disabled. Restore passed 211 with live signing disabled, APFS 28 and reims-util 96. |
+| Graphics and input | The host C harness exercised 60 exports, including repeated opens, GPU detection and shutdown. Metal2Vulkan reported a device sampling precision difference. The two trackpad runs passed 532 and 712 overlapping checks. |
+| QEMU and Rootstock | Four patches applied and reversed on the pinned sources. Host checks covered 85 QEMU C cases, 24 Windows backend cases with mock WHP, nine IRQ and PSCI cases, six monitor packaging tests and a page-log wraparound regression. Rootstock host suites passed 916 tests. The monitor model passed 370 tests. A separate run passed four optional mutations and repeated one control. |
+
+The runtime contains 1,050 files. Compared with the CPU test build, 327
+files match byte for byte, including both QEMU executables, the controller,
+guest drivers and the pinned Rootstock 0.1.0-beta.7 monitor (ABI 8).
+Only `NOTICE.md` changed among the earlier files. The 722 additions are
+721 license files and the dependency inventory. All 67 dependency archive
+hashes and four patch hashes matched the accompanying runtime source ZIP.
+
+The portable ZIP's 450 files matched both the staging directory and the
+extracted copy. The four Guest Tools files and the libusb driver matched
+their pinned digests. The installer compiled from the same staging directory.
+The release workflow leaves the bundled artifacts for `v2.0.0` to the
+maintainer. Its CI test job stays enabled.
+
+### Guest evidence and remaining checks
+
+Before packaging, a development build booted macOS 27.2.1 with 12 and
+16 vCPUs, 8 GiB and Rootstock beta.7. It passed three Metal 3 pixel checks.
+With 16 workers and all 32 host logical processors available to QEMU,
+two 20-second Finder drags at 1664 × 1054 averaged 47.90 and 49.55 visible
+moves per second. The lowest one-second counts were 42 and 45. Those
+measurements describe visible movement on one host, not GPU throughput.
+
+This candidate has not booted a guest. The next step is to test ARM64
+macOS 27 and Intel macOS 26 on separate fresh overlays with the packaged
+runtime. Check graphics, input, integration, USB and shutdown. Real WHP
+partitions, physical devices, Apple signing, Windows installation and a
+live update from 1.5.0 were outside this offline run. Earlier guest results
+below refer to their own builds.
+
+## Windows Rootstock CPU settings, 2027-01-02
+
+The local Manager still identifies as `2.0.0-preview.2`. Its bundled runtime
+uses the separate identifier `2.0.0-preview.2.cpu1` so that a previous local
+runtime remains distinguishable. The public catalog has not changed.
+
+- The controller passed 1,423 tests in one run. Four QEMU or radio checks
+  remained disabled. The tests compared generated `-smp` arguments with
+  1, 7, 9, 12, 16 and 32 available threads. With 16 requested and available,
+  Windows Rootstock used 8 by default and 12 or 16 with the corresponding
+  override. Selecting 8 restored the default share. TCG and Linux retained
+  their prior behavior. Intel WHPX command checks covered 2, 12, 16 and 64.
+- The built CLI edited two isolated configurations with inert placeholder
+  files. Status, the controller settings and the Manager copy agreed on
+  the requested count and limit. An unrelated edit kept the limit. Invalid
+  values and duplicates left both VMs untouched. The older local controller
+  accepted standard edits and rejected the new flag without changing the VM.
+- Core passed 343 checks plus five with the unpacked runtime. These cover a
+  one-vCPU ARM64 VM and a legacy 24-vCPU configuration whose Guest Tools
+  settings can still be saved without applying a pending CPU edit. Broker
+  passed 345, USB 151, updater 43, mocked handoff 11 and offline setup 10.
+- WPF passed 333 general and 83 ARM64 checks on an isolated desktop. The
+  three languages have 337 matching keys. All 272 screenshots passed PNG
+  integrity checks. The new CPU controls were spot-checked across languages.
+- All four patches passed forward and reverse replay. Of 328 runtime files,
+  only `reims-ctl.exe` and `weims-runtime.json` changed from the earlier local
+  build below. Both QEMU executables, the beta.7 monitor and the four Guest
+  Tools files matched the prior build.
+
+These results cover configuration, command generation and packaging.
+This configuration test ran before the guest measurements reported above. See [the CPU settings](arm64.md#rootstock-vcpu-limit-on-windows).
+
+## Weims Manager 2.0.0 development build on Windows x64, 2027-01-02
+
+This revision identifies itself as `2.0.0-preview.2` for local testing. The
+released Preview 1 and stable update catalog are unchanged. No VM, WHP
+partition, macOS installer or Windows installer ran in this round. The
+results under Preview 1 below apply only to that older build.
+
+### What was built
+
+- Reims `11e90c2c120b`, its QEMU gitlink `a5c3a4f942d9` (11.2.0), reims-util
+  `18fa104d6bcc`, Metal2Vulkan `8ae20d2afb38` and Rootstock `5078370405c7`.
+  All four patches applied to the pinned trees, matched the build checkouts
+  and reversed to their original Git trees in separate indexes.
+- The output includes both QEMU system targets, qemu-img, the controller,
+  reims-util, the shader compiler and the self-contained Windows applications.
+  Build and test processes used the same 16 logical processors with affinity
+  `0xff00ff00`. Windows, Intel and ARM64 checks refer to an x64 host.
+- The controller's official `0.1.0-beta.7` monitor matches its archive, the
+  pinned image hash and the QEMU ABI header. The host lab also built a local
+  image for comparison. Its digest differs. Only the official image is in
+  the runtime. Beta.2 and beta.6 also use ABI number 8 with different layouts.
+
+### Offline checks
+
+| Area | Result |
+| --- | --- |
+| Reims | 5,270 passed across 11 libraries on a separate native Windows desktop. 149 ignored. A dummy video driver failed two window checks. The native run covered all 5,270 in one pass. |
+| Controller and recovery | 1,421 controller tests passed, four real QEMU or radio checks excluded. reims-util passed 96, restore passed 211 and APFS passed 28. One live Apple signing test stayed disabled. CDN tests used simulated answers. |
+| Graphics | The C harness covered all 60 exports. Startup, a rejected create, repeated opens, GPU check and shutdown passed. Metal2Vulkan reported precision differences. Application rendering still needs guest tests. |
+| QEMU and Rootstock | 85 QEMU C checks, 24 Windows backend cases with a mock WHP table, nine IRQ and PSCI checks, 916 Rootstock host checks and a fixed page-log race passed. The five targeted controller checks overlap the controller suite. |
+| Monitor | 370 standard host checks passed. After adding a test history, all seven affected page tests and all four optional mutation tests passed again. The monitor image itself was never executed. |
+| Weims | Core passed 311 checks plus five with the built runtime, Broker 345, USB 151, updater 43, mocked update handoff 11 and offline component setup 10. The two trackpad runs passed 532 and 712 checks, with overlap. |
+| Windows UI | 319 WPF checks and 71 ARM64-specific checks passed. All three languages have the same 334 resource keys. The 272 screenshot files passed PNG checks, including eight pages and two recovery wizards across both themes and three languages. |
+| Packaging | Both local runtime archives had the same SHA-256. All 328 entries passed CRC checks. Files matched staging, all 11 prior capabilities remain, and the four Guest Tools media files match Preview 1. Of 15 Intel and seven ARM64e driver records, only ReimsGraphics and RgfxGate changed on each architecture. |
+
+The page-log mutation test originally failed to detect a missing strict
+bound even with a search limit of 120,000 orders per history. A new
+two-vCPU history fills the ring, then replaces the oldest entry before
+publishing its head. Order 1405 now detects stale code when the test
+removes the bound. The intact model passed the same order. The full
+page-mark check and all four mutation tests passed at the higher limit.
+This change adds test input and preserves production logic and assertions.
+
+### Windows GPU imports
+
+On an NVIDIA GeForce RTX 4090 Laptop GPU, a host writer touched offsets 0,
+1, 64 and 4095 of each of 256 pages. Each mode ran for about three seconds.
+No rendering commands were submitted. The numbers below are observations
+of mismatched bytes. A page can be counted more than once.
+
+| API | Unprotected imports | Mismatches | Imports with the QEMU gate | Mismatches |
+| --- | ---: | ---: | ---: | ---: |
+| Vulkan | 6,704 | 23,855 | 6,896 | 0 |
+| D3D12 | 5,731 | 29,051 | 4,962 | 0 |
+
+All mismatches were at offset zero. The two gated runs had no overlapping
+writers or deferred imports. The separate QEMU gate tests cover timeout
+handling. A writer can resume on timeout, so those zero counts do not
+establish safety under arbitrary load, with other drivers or during a GPU
+reset. The Manager parser also read 24 host-memory imports, a 7.532 ms
+longest advance import and a 23.72 MiB peak pipeline cache from a separate
+C harness log.
+
+### Remaining guest checks
+
+Boot a fresh ARM64 overlay to check Rootstock selection, cache reuse, Metal,
+audio, input, USB, Guest Tools and orderly shutdown. Repeat on Intel with
+WHPX and OpenCore. Check live restore, real downloads, application rendering
+including Chromium, and frame pacing separately. The local archive was
+built with `--runtime-only`. Release notices, distribution archives, an
+installer and publication are outside this validation run.
+
 ## Weims Manager 2.0.0-preview.1 on Windows x64, 2026-12-31
 
 The Preview booted installed copies of macOS 27.2.1 (26B131) and

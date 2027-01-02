@@ -39,4 +39,7 @@ $abi = Read-PinnedValue "$ctl/rootstock.rs" 'pub const ABI: u32 = (\d+);'
 $header = Read-PinnedValue "$reims/vendor/qemu/accel/rootstock/monitor_abi.h" '#define MONITOR_VERSION (\d+)'
 $monitor = Read-PinnedValue "$Destination/rootstock/crates/abi/src/lib.rs" 'pub const VERSION: u32 = (\d+);'
 if (!$pins['rootstock'] -or $abi -ne $header -or $abi -ne $monitor) { throw 'Rootstock ABI mismatch between controller, QEMU and monitor.' }
+$sourceHeader = "$Destination/rootstock/crates/abi/include/monitor_abi.h"
+$qemuHeader = "$reims/vendor/qemu/accel/rootstock/monitor_abi.h"
+if ((Get-FileHash $sourceHeader).Hash -ne (Get-FileHash $qemuHeader).Hash) { throw 'Rootstock boot layout mismatch.' }
 Write-Host "Verified source pins and patches. Metal $metal. Rootstock ABI $abi."

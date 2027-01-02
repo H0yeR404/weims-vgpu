@@ -18,6 +18,17 @@ public sealed class Arm64Machines(string runtime, string profile)
     ProcessStartInfo Command(params string[] args) =>
         Plan([..args, "--runtime", runtime, "--data-dir", profile], AppContext.BaseDirectory);
 
+    public Task<string> RuntimeSummary(VmConfig vm)
+    {
+        // Keep prior guest logs readable when the runtime has been removed.
+        static Task<string> Missing() => Task.FromResult(Text.Get(
+            "ARM64 运行组件不完整，无法核对加速器。", "Incomplete ARM64 runtime. Cannot verify the accelerator.",
+            "ARM64 ランタイムが不完全なため、アクセラレータを確認できません。"));
+        if (string.IsNullOrWhiteSpace(runtime)) return Missing();
+        try { return Arm64Control.RuntimeSummary(Command("list"), vm.DirectoryPath); }
+        catch (FileNotFoundException) { return Missing(); }
+    }
+
     public async Task<Guest[]> List() => ParseGuests(await RunHidden(Command("list")));
 
     public static VmConfig Project(Guest guest)
@@ -33,6 +44,7 @@ public sealed class Arm64Machines(string runtime, string profile)
             throw new InvalidDataException(Text.Get("ARM64 配置与所选虚拟机不匹配。", "ARM64 settings do not match this VM.", "ARM64 設定が VM と一致しません。"));
         vm.Disk = settings.Disk;
         vm.Cpus = settings.Cpus;
+        vm.RootstockCpuLimit = settings.RootstockCpuLimit;
         vm.MemoryMiB = settings.MemoryMiB;
         vm.NetworkEnabled = settings.Network;
         vm.SshPort = settings.SshPort ?? 0;
@@ -86,6 +98,7 @@ public sealed class Arm64Machines(string runtime, string profile)
         var args = new List<string>();
         void Add(string name, object value) { args.Add(name); args.Add(Convert.ToString(value, CultureInfo.InvariantCulture)!.ToLowerInvariant()); }
         if (before.Cpus != vm.Cpus) Add("--cpus", vm.Cpus);
+        if (before.RootstockCpuLimit != vm.RootstockCpuLimit) Add("--rootstock-cpu-limit", vm.RootstockCpuLimit);
         if (before.MemoryMiB != vm.MemoryMiB) Add("--memory-gib", vm.MemoryMiB / 1024);
         if (before.Network != vm.NetworkEnabled) Add("--network", vm.NetworkEnabled);
         if ((before.SshPort ?? 0) != vm.SshPort) Add("--ssh-port", vm.SshPort);

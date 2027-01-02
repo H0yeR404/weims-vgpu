@@ -25,6 +25,18 @@ Check(ManagerUpdates.Select(Json(Release("v1.2.0-pre.2", true), Release("v1.2.0"
 Check(ManagerUpdates.Select(Json(Release("v1.3.0-pre.2", true), Release("v1.2.1")), "1.3.0-pre.1", false) == null, "leaving the preview channel never offers an older stable release");
 Check(ManagerUpdates.Select(Json(Release("v1.3.0", true)), "1.2.0", false) == null, "a release GitHub marks as prerelease stays off the stable channel");
 {
+ // A local candidate is invisible until its GitHub release is public and stable.
+ var candidate = Json(Release("v2.0.0", draft: true), Release("v2.0.0-preview.1", pre: true), Release("v1.5.0"));
+ Check(ManagerUpdates.Select(candidate, "1.5.0") == null, "draft 2.0.0 and Preview 1 stay off stable 1.5.0");
+ var promoted = Json(Release("v2.0.0"), Release("v2.0.0-preview.1", pre: true), Release("v1.5.0"));
+ foreach (var from in new[] { "1.5.0", "2.0.0-preview.1", "2.0.0-preview.2" })
+  Check(ManagerUpdates.Select(promoted, from)?.Tag == "v2.0.0", $"stable 2.0.0 upgrades {from}");
+ Check(ManagerUpdates.Select(promoted, "2.0.0", true) == null, "no downgrade or reinstall after 2.0.0");
+ Check(ManagerUpdates.AppId(ReleaseVersion.Parse("2.0.0")) == ManagerUpdates.AppId(ReleaseVersion.Parse("1.5.0")) &&
+       ManagerUpdates.AppId(ReleaseVersion.Parse("2.0.0")) != ManagerUpdates.AppId(ReleaseVersion.Parse("2.0.0-preview.1")),
+       "2.0.0 retains the stable installer identity and stays separate from Preview");
+}
+{
  // Installing an earlier version: the older releases, newest first, by channel.
  var listing = Json(Release("v1.3.1"), Release("v1.2.3-pre.1", true), Release("v1.4.0-pre.1", true), Release("v1.3.0"), Release("v1.2.0", false, true), Release("v1.4.0-pre.2", true), Release("v1.1.0"));
  var stableOnly = ManagerUpdates.SelectOlder(listing, "1.4.0-pre.1", false).Select(r => r.Tag).ToArray();

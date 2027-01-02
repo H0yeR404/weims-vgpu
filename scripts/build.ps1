@@ -15,9 +15,9 @@ if ($TcgOnly -and $RootstockLab) { throw 'Choose -TcgOnly or -RootstockLab.' }
 $preview = !$TcgOnly -and !$RootstockLab
 $withBackend = !$TcgOnly
 if ($preview) {
-    if (!$RootstockArchive) { $RootstockArchive = "$Root\build\preview\rootstock-0.1.0-beta.2-x86_64.tar.gz" }
+    if (!$RootstockArchive) { $RootstockArchive = "$Root\build\preview\rootstock-0.1.0-beta.7-x86_64.tar.gz" }
     if (!(Test-Path -LiteralPath $RootstockArchive -PathType Leaf)) {
-        throw "Pass -RootstockArchive with the pinned 0.1.0-beta.2 x86_64 tar.gz. See docs/reproduce.md"
+        throw "Pass -RootstockArchive with the pinned 0.1.0-beta.7 x86_64 tar.gz. See docs/reproduce.md"
     }
     $RootstockArchive = (Resolve-Path -LiteralPath $RootstockArchive).Path
 }
@@ -71,10 +71,6 @@ if (!$AssembleOnly) {
     }
     foreach ($name in $set.Keys) { $saved[$name] = [Environment]::GetEnvironmentVariable($name); [Environment]::SetEnvironmentVariable($name, $set[$name]) }
     try {
-        if ($preview -and !(Test-Path "$Upstream\cache\reims-ctl\qemu-build-windows-x86_64\config.status")) {
-            & "$Msys\usr\bin\bash.exe" -lc "cd '$unix' && scripts/install-ctl.sh --yes" *> "$Logs\bootstrap.log"
-            if ($LASTEXITCODE) { throw "Runtime dependencies failed. See $Logs\bootstrap.log" }
-        }
         $build = if ($withBackend) { 'bash ../../scripts/rootstock/build-windows.sh' } else { 'scripts/install-ctl.sh --yes' }
         & "$Msys\usr\bin\bash.exe" -lc "cd '$unix' && $build" *> "$Logs\upstream-build.log"
         if ($LASTEXITCODE -ne 0) { Get-Content "$Logs\upstream-build.log" -Tail 30; throw "Upstream build failed (log: $Logs\upstream-build.log)" }
@@ -84,7 +80,7 @@ if (!$AssembleOnly) {
         $ctlCommand = "cd '$unix' && export PATH='$(& $path "$env:USERPROFILE\.cargo\bin")':`$PATH RUSTUP_TOOLCHAIN=$channel-x86_64-pc-windows-gnullvm REIMS_VGPU_VERSION=$ctlVersion CC=clang CXX=clang++ AR=llvm-ar && cargo build --locked --release --manifest-path crates/reims-ctl/Cargo.toml --target-dir '$(& $path $ctlTarget)'"
         & "$Msys\usr\bin\bash.exe" -lc $ctlCommand *> "$Logs\ctl-build.log"
         if ($LASTEXITCODE -ne 0) { Get-Content "$Logs\ctl-build.log" -Tail 30; throw "reims-ctl build failed" }
-        $command = "cd '$(& $path $Util)' && export PATH='$(& $path "$env:USERPROFILE\.cargo\bin")':`$PATH RUSTUP_TOOLCHAIN=$channel-x86_64-pc-windows-gnullvm CC=clang CXX=clang++ AR=llvm-ar CARGO_TARGET_DIR='$(& $path $UtilTarget)' && cargo build --locked --release"
+        $command = "cd '$(& $path $Util)' && export PATH='$(& $path "$env:USERPROFILE\.cargo\bin")':`$PATH RUSTUP_TOOLCHAIN=$channel-x86_64-pc-windows-gnullvm CC=clang CXX=clang++ AR=llvm-ar CARGO_TARGET_DIR='$(& $path $UtilTarget)' && unset CARGO_PROFILE_DEV_RUSTFLAGS CARGO_PROFILE_RELEASE_RUSTFLAGS && cargo build --locked --release"
         & "$Msys\usr\bin\bash.exe" -lc $command *> "$Logs\util-build.log"
         if ($LASTEXITCODE -ne 0) { Get-Content "$Logs\util-build.log" -Tail 30; throw "reims-util build failed (log: $Logs\util-build.log)" }
     }
@@ -115,7 +111,7 @@ foreach ($name in 'qemu-system-x86_64.exe', 'qemu-system-aarch64.exe', 'qemu-img
             else { "$lab\qemu" }
     Copy-Item -LiteralPath "$from\$name" $stage
 }
-foreach ($name in 'bios-256k.bin', 'kvmvapic.bin', 'efi-virtio.rom', 'pxe-virtio.rom') { Copy-Item -LiteralPath "$qemu\share\$name" "$stage\pc-bios" }
+foreach ($name in 'bios-256k.bin', 'kvmvapic.bin', 'efi-virtio.rom', 'pxe-virtio.rom') { Copy-Item -LiteralPath "$qemu\share\qemu\$name" "$stage\pc-bios" }
 Copy-Item -LiteralPath $ctl $stage
 Copy-Item -LiteralPath "$UtilTarget\release\reims-util.exe" $stage
 $bundles = foreach ($line in (Get-Content "$Source\guest\prebuilt\set.toml")) {
@@ -163,10 +159,10 @@ if ($preview -or $RootstockMonitor) {
     $monitor = "$stage\rootstock.bin"
     if ($RootstockMonitor) { Copy-Item -LiteralPath $RootstockMonitor -Destination $monitor }
     # The QEMU backend pins both the SHA-256 and the ABI. This exits before
-    # even loading WHP. The LOOKS build is also ABI 8 and must be refused.
+    # even loading WHP. ABI 8 alone does not identify the boot layout.
     $escaped = $monitor.Replace(',', ',,')
     & "$stage\qemu-system-aarch64.exe" -machine none -nodefaults -display none -accel "rootstock,monitor=$escaped,check=abi" *> "$Logs\monitor.log"
-    if ($LASTEXITCODE -or (Get-Content -Raw "$Logs\monitor.log").Trim() -cne 'Rootstock beta.2 monitor SHA-256 and ABI 8 match') {
+    if ($LASTEXITCODE -or (Get-Content -Raw "$Logs\monitor.log").Trim() -cne 'This monitor and this QEMU go together: both speak version 8 of the interface') {
         throw "Unverified Rootstock monitor. See $Logs\monitor.log"
     }
 }
@@ -185,12 +181,14 @@ $exe = Get-Item "$stage\qemu-system-x86_64.exe"
     format = 1
     source = "reims-vgpu " + $revision
     sources_sha256 = $sourceDigest
-    capabilities = @('free-pointer', 'full-screen', 'super-key', 'system-keys', 'media-keys', 'mac-models', 'stop-request', 'frame-count', 'usb-redir', 'trackpad-gestures', 'whpx-nested-virt')
+    capabilities = @('free-pointer', 'full-screen', 'super-key', 'system-keys', 'media-keys', 'mac-models', 'stop-request', 'frame-count', 'usb-redir', 'trackpad-gestures', 'whpx-nested-virt', 'gpu-import-gate')
     arm64 = [ordered]@{
         accelerator = if ($preview -or $RootstockMonitor) { 'auto' } else { 'tcg' }
         rootstock_compiled = $withBackend
         rootstock_available = $preview -or [bool]$RootstockMonitor
-        monitor_version = if ($monitor) { '0.1.0-beta.2' }
+        translation_cache = $withBackend
+        gpu_import_gate = $withBackend
+        monitor_version = if ($monitor) { '0.1.0-beta.7' }
         monitor_abi = if ($monitor) { 8 }
         monitor_sha256 = if ($monitor) { (Get-FileHash $monitor -Algorithm SHA256).Hash.ToLowerInvariant() }
         usb_bus = if ($preview) { 'weims.0' }

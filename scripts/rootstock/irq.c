@@ -15,13 +15,13 @@ static_assert(offsetof(MonitorRegisters, far) == 888, "FAR_EL1");
 uint64_t arm_build_mp_affinity(int idx, uint8_t clustersz);
 #include "affinity.inc"
 
-uint64_t weims_mpidr(unsigned int cpu);
+uint64_t weims_mpidr(unsigned int cpu, bool linear);
 bool weims_pulse(MonitorShared *s, unsigned int spi);
 bool weims_line(MonitorShared *s, unsigned int spi, bool high);
 
-uint64_t weims_mpidr(unsigned int cpu)
+uint64_t weims_mpidr(unsigned int cpu, bool linear)
 {
-    return arm_build_mp_affinity(cpu, GICV3_TARGETLIST_BITS);
+    return linear ? cpu : arm_build_mp_affinity(cpu, GICV3_TARGETLIST_BITS);
 }
 
 bool weims_pulse(MonitorShared *s, unsigned int spi)

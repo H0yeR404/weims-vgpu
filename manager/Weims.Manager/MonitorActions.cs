@@ -27,6 +27,9 @@ public sealed class LiveFigures : Observable
     public string Frames { get => frames; private set => Set(ref frames, value); }
     public string FramesUnit { get => framesUnit; private set => Set(ref framesUnit, value); }
     public double FramesLevel { get => framesLevel; private set => Set(ref framesLevel, value); }
+    string? diagnostics, processorNote;
+    public string? ProcessorNote { get => processorNote; private set => Set(ref processorNote, value); }
+    public string? Diagnostics { get => diagnostics; private set => Set(ref diagnostics, value); }
     public string Note { get => note; private set => Set(ref note, value); }
 
     VmReading? last;
@@ -41,6 +44,9 @@ public sealed class LiveFigures : Observable
     public void Show(VmReading? reading, bool framesCounted)
     {
         last = reading;
+        Diagnostics = string.IsNullOrEmpty(reading?.Diagnostics) ? null : reading.Diagnostics;
+        ProcessorNote = reading?.ActiveProcessors is int n
+            ? Text.Get($"实际使用 {n} 个虚拟核心", $"{n} active vCPUs", $"使用中の vCPU は {n} 個です") : null;
         counted = framesCounted;
         var invariant = CultureInfo.InvariantCulture;
         (Cpu, CpuUnit, CpuLevel) = Percent(reading?.Cpu);

@@ -100,6 +100,16 @@ public partial class Arm64Window : Window
     }
     async void Refresh(object sender, RoutedEventArgs e) => await Work(() => Task.CompletedTask);
 
+    ProcessStartInfo CreatePlan(string name, string path)
+    {
+        // Older runtimes know only the default policy.
+        var limit = (int)RootstockLimit.SelectedItem;
+        string[] advanced = limit == 8 ? [] : ["--rootstock-cpu-limit", limit.ToString(System.Globalization.CultureInfo.InvariantCulture)];
+        return Plan(["create", "--name", name, "--destination", path, "--ipsw", Ipsw.Text.Trim(),
+            "--disk-gib", Disk.Text.Trim(), "--cpus", Cpus.Text.Trim(), "--memory-gib", Memory.Text.Trim(),
+            "--network", Network.IsChecked == true ? "true" : "false", "--audio", "true", ..advanced]);
+    }
+
     async void CreateGuest(object sender, RoutedEventArgs e)
     {
         if (busy) return;
@@ -108,12 +118,7 @@ public partial class Arm64Window : Window
         if (!Path.IsPathFullyQualified(folder)) { Status.Text = Label("S173"); return; }
         var path = Path.Combine(folder, name);
         ProcessStartInfo plan;
-        try
-        {
-            plan = Plan("create", "--name", name, "--destination", path, "--ipsw", Ipsw.Text.Trim(),
-                "--disk-gib", Disk.Text.Trim(), "--cpus", Cpus.Text.Trim(), "--memory-gib", Memory.Text.Trim(),
-                "--network", Network.IsChecked == true ? "true" : "false", "--audio", "true");
-        }
+        try { plan = CreatePlan(name, path); }
         catch (Exception) { Status.Text = Label("ArmInvalid"); return; }
         if (Directory.Exists(path) || File.Exists(path)) { Status.Text = Label("S174"); return; }
         if (!ConfirmDialog.Ask(this, Label("S27"), $"{path}\n{Ipsw.Text.Trim()}\n\n{Label("ArmCreateInfo")}",

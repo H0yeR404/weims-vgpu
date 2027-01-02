@@ -204,7 +204,7 @@
 <sys:String x:Key="S200">詳細設定 · 自分の起動ファイルを使用</sys:String>
 <sys:String x:Key="S201">自動準備の代わりに、自分の起動ファイルとポートを使用</sys:String>
 <sys:String x:Key="S202">準備が終わったら macOS 復元を起動し、専用のウィンドウで macOS をインストールします。</sys:String>
-<sys:String x:Key="S203">2.0.0-preview.1 · 大切なデータはバックアップしてください。</sys:String>
+<sys:String x:Key="S203">2.0.0 · 大切なデータはバックアップしてください。</sys:String>
  <sys:String x:Key="UpdateTitle">ソフトウェア・アップデート</sys:String>
  <sys:String x:Key="UpdateCheck">アップデートを確認</sys:String>
  <sys:String x:Key="UpdateAuto">アップデートを自動的に確認</sys:String>
@@ -217,11 +217,12 @@
  <sys:String x:Key="UpdateInstall">今すぐアップデート</sys:String>
  <sys:String x:Key="UpdateNotes">リリースノート</sys:String>
  <sys:String x:Key="UpdateHelp">公式の GitHub リポジトリからダウンロードし、SHA256 を検証してからインストールします。インストールの前にすべての VM を終了してください。マネージャーは再起動します。ポータブル版は、ユーザーごとの Weims Manager フォルダーにインストールされます。VM のディスクとランタイムのパスは保持されます。</sys:String>
- <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 2.0.0-preview.1
+ <sys:String x:Key="UpdateCurrentNotes" xml:space="preserve">Weims Manager 2.0.0
 
 • Intel と ARM64 を同じ一覧で管理できます。Intel は OpenCore と WHPX を維持し、復元は 6 バージョンに対応します。
 • macOS 27 は IPSW から復元します。Rootstock と Metal を優先し、TCG では音声が無効になります。
-• ARM64 Guest Tools はペアリング、共有、クリップボード、スナップ回避に対応します。コピーでお試しください。</sys:String>
+• ARM64 Guest Tools はペアリング、共有、クリップボード、スナップ回避に対応します。W メニューで有効にし、アクセシビリティへのアクセスを許可してください。
+• Windows で GPU メモリの取り込み時に同時書き込みを抑止します。Rootstock beta.7 は変換したコードを VM フォルダーに保存できます。</sys:String>
  <sys:String x:Key="RuntimeWelcome">セットアップは Weims にお任せください</sys:String>
  <sys:String x:Key="RuntimeAutomatic">必要なコンポーネントを検証してパスを保存します。同梱のランタイムがあればそれを使い、不足する依存関係は必要に応じてダウンロードします。</sys:String>
  <sys:String x:Key="RuntimeComponents">仮想マシンのコンポーネント</sys:String>
@@ -303,11 +304,15 @@
 <sys:String x:Key="UpdateOlderInstall">このバージョンをインストール</sys:String>
 <sys:String x:Key="ArmTitle">macOS 27 · Apple Silicon（ARM64）</sys:String>
 <sys:String x:Key="ArmManage">IPSW 復元</sys:String>
-<sys:String x:Key="ArmHint">オンライン版またはローカル IPSW を選択します。Rootstock が利用できない場合は低速な TCG に切り替わります。</sys:String>
+<sys:String x:Key="ArmHint">オンライン版またはローカル IPSW を選択します。Rootstock が利用できない場合は TCG に切り替わります。</sys:String>
+<sys:String x:Key="ArmCpuLimit">Rootstock コア上限（詳細）</sys:String>
+<sys:String x:Key="ArmDefault">既定</sys:String>
+<sys:String x:Key="ArmExperimental">試験的</sys:String>
+<sys:String x:Key="ArmLimits">既定の上限は使用可能なスレッド数の 2/3（1～8 コア）です。12 または 16 コアを使うには、CPU コア数も変更し、ホストのスレッドを確保してください。上限を上げると起動が遅れたり動作が止まったりすることがあります。TCG には影響しません。Rootstock のメモリ上限は 188 GiB（192512 MiB）です。</sys:String>
 <sys:String x:Key="ArmIpsw">IPSW ファイル、バージョン番号または latest</sys:String>
 <sys:String x:Key="ArmDisk">ディスク (GiB)</sys:String>
 <sys:String x:Key="ArmMemory">メモリ (GiB)</sys:String>
-<sys:String x:Key="ArmCpus">CPU コア</sys:String>
+<sys:String x:Key="ArmCpus">CPU コア（1～16）</sys:String>
 <sys:String x:Key="ArmNetwork">ゲストのネットワークを有効化</sys:String>
 <sys:String x:Key="ArmCreateInfo">バージョン番号や latest は数十 GB をダウンロードする場合があります。復元時に Apple に署名を要求します。復元後に VM は起動しません。</sys:String>
 <sys:String x:Key="ArmToolsHint">Guest Tools の接続にはネットワークと連携をオンにします。ログイン後、W メニューでスナップの回避を有効にできます。</sys:String>

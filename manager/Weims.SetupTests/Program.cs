@@ -36,7 +36,18 @@ if (File.Exists(Path.Combine(dir, "reims-ctl.exe")) || File.Exists(Path.Combine(
     var support = await Arm64Control.RuntimeSupport(list);
     if (lab)
     {
-        if (!support.Rootstock || !support.Devices) throw new Exception("The Preview must ship a matched controller, monitor and QEMU.");
+        if (!support.Rootstock || !support.Devices) throw new Exception("The Windows runtime must ship a matched controller, monitor and QEMU.");
+        var manifestPath = Path.Combine(dir, "weims-runtime.json");
+        var originalManifest = File.ReadAllBytes(manifestPath);
+        var older = System.Text.Json.Nodes.JsonNode.Parse(originalManifest)!;
+        try
+        {
+            // The former monitor has the same numeric ABI and a different boot layout.
+            older["arm64"]!["monitor_version"] = "0.1.0-beta.2";
+            File.WriteAllText(manifestPath, older.ToJsonString());
+            if (await Arm64Control.RuntimeSupport(list) != (true, false)) throw new Exception("Version mismatch did not select TCG.");
+        }
+        finally { File.WriteAllBytes(manifestPath, originalManifest); }
         var monitor = Path.Combine(dir, "rootstock.bin");
         var saved = File.ReadAllBytes(monitor);
         try
@@ -51,7 +62,7 @@ if (File.Exists(Path.Combine(dir, "reims-ctl.exe")) || File.Exists(Path.Combine(
         var devices = await ProcessRunner.Run(qemu, ["-device", "help"], env, timeout.Token);
         foreach (var expected in new[] { "qemu-xhci", "usb-redir", "usb-weims-trackpad", "virtio-sound-pci" })
             if (!devices.Contains(expected)) throw new Exception("Missing ARM64 device " + expected);
-        Console.WriteLine("PASS Rootstock beta.2, ARM64 devices and missing/damaged monitor fallback");
+        Console.WriteLine($"PASS Rootstock {Arm64Control.MonitorVersion}, ARM64 devices and missing, damaged or mismatched monitor fallback");
     }
     else if (arm.GetProperty("accelerator").GetString() != "tcg" || support.Rootstock || File.Exists(Path.Combine(dir, "rootstock.bin")))
         throw new Exception("TCG-only build unexpectedly includes Rootstock.");
